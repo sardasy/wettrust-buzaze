@@ -265,14 +265,20 @@ function inferBrand(code: string, name?: string | null): Exclude<BrandKey, "ALL"
 
 interface Props {
   onNotify: (msg: { type: "ok" | "err"; text: string } | null) => void;
+  defaultSubTab?: SubTab;
+  visibleSubTabs?: SubTab[];
 }
 
-export function M7WorkbenchPanel({ onNotify }: Props) {
+export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTabs }: Props) {
   const [data, setData] = useState<M7Overview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [subTab, setSubTab] = useState<SubTab>("bom");
+  const [subTab, setSubTab] = useState<SubTab>(defaultSubTab);
   const [actorId, setActorId] = useState<string>("scm-staff");
   const [expandedBomId, setExpandedBomId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSubTab(defaultSubTab);
+  }, [defaultSubTab]);
 
   // Country / Brand / Status filters & Search
   const [countryFilter, setCountryFilter] = useState<CountryKey>("ALL");
@@ -743,28 +749,32 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            ["bom", `1. BOM 업로드·승인 (${data?.bomVersions.length ?? 0})`],
-            ["mrp", `2. 생산발주·MRP 네팅 (${data?.productionOrders.length ?? 0})`],
-            ["deductions", `3. 사급재고 차감·예외 (${data?.postings.length ?? 0})`],
-          ] as [SubTab, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setSubTab(key)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-              subTab === key
-                ? "bg-violet-600 text-white shadow-xs"
-                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {(!visibleSubTabs || visibleSubTabs.length > 1) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              ["bom", `1. BOM 업로드·승인 (${data?.bomVersions.length ?? 0})`],
+              ["mrp", `2. 생산발주·MRP 네팅 (${data?.productionOrders.length ?? 0})`],
+              ["deductions", `3. 사급재고 차감·예외 (${data?.postings.length ?? 0})`],
+            ] as [SubTab, string][]
+          )
+            .filter(([key]) => !visibleSubTabs || visibleSubTabs.includes(key))
+            .map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSubTab(key)}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  subTab === key
+                    ? "bg-violet-600 text-white shadow-xs"
+                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+        </div>
+      )}
 
       {/* Country / Brand / Status Filter & Search Bar */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
@@ -899,7 +909,7 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600 whitespace-nowrap">
                   <tr>
                     <th className="px-3 py-2">국가 · 브랜드</th>
                     <th className="px-3 py-2">완제품명 (규격 · 품번)</th>

@@ -14,7 +14,16 @@ import {
 } from "lucide-react";
 
 import { ErpDraftModal } from "./closing/ErpDraftModal";
+import { WettrustAppShell, type NavKey } from "./layout/WettrustAppShell";
 import { M7WorkbenchPanel } from "./m7/M7WorkbenchPanel";
+import { ExecutiveDashboardView } from "./views/ExecutiveDashboardView";
+import {
+  DocumentSearchView,
+  LotTrackingView,
+  ModulePlaceholderView,
+  ProductionScheduleView,
+  StockDiffView,
+} from "./views/OperationalSubViews";
 import { PurchaseOrderPanel } from "./procurement/PurchaseOrderPanel";
 import { AllocationLedgerPanel, type AllocationItemView } from "./procurement/AllocationLedgerPanel";
 import { ConfirmationReplyPanel } from "./procurement/ConfirmationReplyPanel";
@@ -172,7 +181,16 @@ export function ClosingWorkbench() {
     new Date().toISOString().slice(0, 10)
   );
   const [exceptionReceipts, setExceptionReceipts] = useState<ExceptionReceiptView[]>([]);
-  const [activeTab, setActiveTab] = useState<TabKey>("orders");
+  const [activeNav, setActiveNav] = useState<NavKey>("executive");
+  const [activeTab, setActiveTab] = useState<TabKey>("reconcile");
+  const [unreceivedSub, setUnreceivedSub] = useState<"overdue" | "exceptionReceipts">("overdue");
+  const [m7Summary, setM7Summary] = useState({
+    bomTotal: 0,
+    bomEffective: 0,
+    prodOrderCount: 0,
+    pendingPostings: 0,
+    openIssues: 0,
+  });
   const [loading, setLoading] = useState(false);
   const [showErpDraft, setShowErpDraft] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -274,6 +292,22 @@ export function ClosingWorkbench() {
     loadItems();
     loadOrders();
     loadExceptionReceipts();
+    fetch("/api/m7/overview", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        const bomVersions = d.bomVersions ?? [];
+        const postings = d.postings ?? [];
+        const issues = d.issues ?? [];
+        setM7Summary({
+          bomTotal: bomVersions.length,
+          bomEffective: bomVersions.filter((v: { status: string }) => v.status === "EFFECTIVE").length,
+          prodOrderCount: (d.productionOrders ?? []).length,
+          pendingPostings: postings.filter((p: { status: string }) => p.status === "PENDING_EXPORT").length,
+          openIssues: issues.filter((i: { status: string }) => i.status === "OPEN").length,
+        });
+      })
+      .catch(() => {});
   }, [loadPeriods, loadVendors, loadItems, loadOrders, loadExceptionReceipts]);
 
   useEffect(() => {
@@ -398,57 +432,65 @@ export function ClosingWorkbench() {
   const totalEcount = results.reduce((s, r) => s + r.ecountTotal, 0);
   const totalHometax = results.reduce((s, r) => s + r.hometaxTotal, 0);
 
+  const periodControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        value={selectedId}
+        onChange={(e) => setSelectedId(e.target.value)}
+        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-xs"
+      >
+        {periods.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.yearMonth} ({p.status})
+          </option>
+        ))}
+      </select>
+
+      <form onSubmit={handleCreatePeriod} className="flex items-center gap-1">
+        <input
+          type="text"
+          value={newYearMonth}
+          onChange={(e) => setNewYearMonth(e.target.value)}
+          placeholder="YYYY-MM"
+          className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+        />
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <Plus className="h-3.5 w-3.5" /> 회차 추가
+        </button>
+      </form>
+    </div>
+  );
+
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Header */}
-      <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
-            WETTRUST 부자재 소싱 · Slice 1 (F-14)
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-            매입 마감 3자 대사 &amp; 기안용 리스트
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            내부 매입 명세 · ECOUNT 월 구매현황(ecount-adapter) · 홈택스 매입 전자세금계산서 대조
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedId}
-            onChange={(e) => setSelectedId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-xs"
-          >
-            {periods.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.yearMonth} ({p.status})
-              </option>
-            ))}
-          </select>
-
-          <form onSubmit={handleCreatePeriod} className="flex items-center gap-1">
-            <input
-              type="text"
-              value={newYearMonth}
-              onChange={(e) => setNewYearMonth(e.target.value)}
-              placeholder="YYYY-MM"
-              className="w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
-            />
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Plus className="h-4 w-4" /> 회차 추가
-            </button>
-          </form>
-        </div>
-      </header>
-
+    <WettrustAppShell
+      activeNav={activeNav}
+      onSelectNav={(key) => {
+        setActiveNav(key);
+        setMessage(null);
+      }}
+      counts={{
+        orders: orders.length,
+        overdue: overdueOrders.length,
+        closingMatched: matchedCount,
+        closingTotal: results.length,
+        bomCount: m7Summary.bomTotal,
+        prodOrderCount: m7Summary.prodOrderCount,
+        pendingPostings: m7Summary.pendingPostings,
+        openIssues: m7Summary.openIssues,
+      }}
+      headerRight={
+        activeNav === "purch-closing" || activeNav === "purch-orders" || activeNav === "executive"
+          ? periodControls
+          : undefined
+      }
+    >
       {/* Banner Notification */}
       {message && (
         <div
-          className={`mb-6 flex items-center gap-2 rounded-lg border px-4 py-3 text-sm ${
+          className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-sm ${
             message.type === "ok"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : "border-rose-200 bg-rose-50 text-rose-800"
@@ -462,6 +504,179 @@ export function ClosingWorkbench() {
           <span>{message.text}</span>
         </div>
       )}
+
+      {/* 1. 경영현황 */}
+      {activeNav === "executive" && (
+        <ExecutiveDashboardView
+          yearMonth={detail?.yearMonth ?? "2026-11"}
+          matchedVendors={matchedCount}
+          totalVendors={results.length}
+          totalHometax={totalHometax}
+          poCount={orders.length}
+          overdueCount={overdueOrders.length}
+          bomTotal={m7Summary.bomTotal}
+          bomEffective={m7Summary.bomEffective}
+          prodOrderCount={m7Summary.prodOrderCount}
+          pendingPostings={m7Summary.pendingPostings}
+          openIssues={m7Summary.openIssues}
+          onNavigate={setActiveNav}
+        />
+      )}
+
+      {/* 2. 영업관리 (예정 모듈) */}
+      {activeNav === "sales-orders" && (
+        <ModulePlaceholderView
+          title="영업관리 · 주문현황"
+          priority="우선순위 6단계 연계"
+          sourceSystem="ECOUNT ERP (수주·매출 원본)"
+          description="국내·해외 영업 및 바이어 주문을 국가별·거래처별로 조회하고 생산계획·발주와 연계하는 화면입니다."
+          nextStep="ECOUNT 수주/주문 엑셀 양식을 연결하면 바로 통합됩니다."
+        />
+      )}
+      {activeNav === "sales-report" && (
+        <ModulePlaceholderView
+          title="영업관리 · 매출보고"
+          priority="우선순위 6단계 (높음)"
+          sourceSystem="ECOUNT ERP"
+          description="국가별·거래처별·제품별 월간/누적 매출을 자동 집계해 보고서로 생성합니다."
+          nextStep="ECOUNT 매출현황 엑셀 샘플을 제공해 주시면 자동 집계 모듈을 바로 구현합니다."
+        />
+      )}
+
+      {/* 3. 생산관리 */}
+      {activeNav === "prod-orders" && (
+        <M7WorkbenchPanel
+          onNotify={setMessage}
+          defaultSubTab="bom"
+          visibleSubTabs={["bom", "mrp"]}
+        />
+      )}
+      {activeNav === "prod-schedule" && (
+        <ProductionScheduleView mode="schedule" overdueOrders={overdueOrders} />
+      )}
+      {activeNav === "prod-delays" && (
+        <ProductionScheduleView mode="delays" overdueOrders={overdueOrders} />
+      )}
+
+      {/* 4. 구매관리 > 부자재 발주 */}
+      {activeNav === "purch-orders" && (
+        <PurchaseOrderPanel
+          vendors={vendors}
+          items={items}
+          orders={orders}
+          yearMonth={detail?.yearMonth ?? "2026-11"}
+          onCreated={refreshProcurement}
+          onNotify={setMessage}
+        />
+      )}
+
+      {/* 4. 구매관리 > 미입고현황 */}
+      {activeNav === "purch-unreceived" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setUnreceivedSub("overdue")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                unreceivedSub === "overdue"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              주간 미납 목록 (+14일 · {overdueOrders.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnreceivedSub("exceptionReceipts")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
+                unreceivedSub === "exceptionReceipts"
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              제조소 입고 확인 · 예외/반품 ({exceptionReceipts.length})
+            </button>
+          </div>
+          {unreceivedSub === "overdue" ? (
+            <OverdueUnrepliedPanel
+              overdue={overdueOrders}
+              referenceDate={overdueRefDate}
+              onChangeReferenceDate={(d: string) => {
+                setOverdueRefDate(d);
+                loadOverdue(d);
+              }}
+              onRefresh={() => loadOverdue(overdueRefDate)}
+            />
+          ) : (
+            <ExceptionReceiptPanel
+              orders={orders}
+              exceptions={exceptionReceipts}
+              onCreated={refreshProcurement}
+              onNotify={setMessage}
+            />
+          )}
+        </div>
+      )}
+
+      {/* 4. 구매관리 > 사급재고 대조 */}
+      {activeNav === "purch-consigned" && (
+        <M7WorkbenchPanel
+          onNotify={setMessage}
+          defaultSubTab="deductions"
+          visibleSubTabs={["deductions"]}
+        />
+      )}
+
+      {/* 5. 물류관리 */}
+      {activeNav === "logi-3pl" && (
+        <ModulePlaceholderView
+          title="물류관리 · 3PL 입고변환 (파이온텍 → ECOUNT)"
+          priority="우선순위 3단계 (최우선)"
+          sourceSystem="파이온텍 3PL / ECOUNT ERP"
+          description="파이온텍 3PL 입출고 및 세종 창고 이관 파일을 ECOUNT 표준 업로드 형식으로 자동 변환하고 오류를 사전 검증합니다."
+          nextStep="파이온텍 원본 파일 샘플과 ECOUNT 목표 업로드 양식을 첨부해 주시면 ecount-adapter에 바로 추가합니다."
+        />
+      )}
+      {activeNav === "logi-stock-diff" && <StockDiffView />}
+
+      {/* 6. 수출관리 */}
+      {activeNav === "export-invoice" && (
+        <ModulePlaceholderView
+          title="수출관리 · 인보이스 (Commercial Invoice)"
+          priority="우선순위 7단계 (높음)"
+          sourceSystem="ECOUNT ERP · BOM 포장 기준"
+          description="수출 주문 및 제품 단가·HS코드·포장 기준을 바탕으로 Commercial Invoice 엑셀/PDF를 자동 생성합니다."
+          nextStep="기존 수출 인보이스 양식을 공유해 주시면 자동 작성 템플릿으로 통합합니다."
+        />
+      )}
+      {activeNav === "export-packing" && (
+        <ModulePlaceholderView
+          title="수출관리 · 패킹리스트 (Packing List)"
+          priority="우선순위 7단계 (높음)"
+          sourceSystem="M7 BOM (카톤 입수 · 팔레트 기준)"
+          description="이미 등록된 96종 BOM의 카톤당 포장·제품 수량 및 팔레트 기준을 활용해 Packing List를 자동 산출합니다."
+          nextStep="수출 패킹리스트 양식을 공유해 주시면 BOM 마스터와 즉시 연동합니다."
+        />
+      )}
+
+      {/* 7. 품질관리 */}
+      {activeNav === "qa-pending" && (
+        <ModulePlaceholderView
+          title="품질관리 · 검사대기현황"
+          priority="목표 구조 연계"
+          sourceSystem="제조소 (뉴앤뉴·다이아제약) · NAS 품질문서"
+          description="제조소 생산완료 건에 대한 품질검사(QC) 대기 목록과 출하 승인 상태를 추적합니다."
+          nextStep="검사 항목 및 출하 승인 기준서를 연결해 생산완료 → QC 승인 → 직출하 흐름을 완성합니다."
+        />
+      )}
+      {activeNav === "qa-lot" && <LotTrackingView />}
+
+      {/* 8. 문서검색 */}
+      {activeNav === "docs-search" && <DocumentSearchView />}
+
+      {/* 4. 구매관리 > 매입마감 (기존 3자 대사 · 배분 · 마감확인서 · 기안 전체) */}
+      {activeNav === "purch-closing" && (
+        <>
 
       {/* Upload Cards */}
       <section className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -545,13 +760,13 @@ export function ClosingWorkbench() {
       </section>
 
       {/* Action Bar & KPIs */}
-      <section className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+      <section className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs xl:flex-row xl:items-center xl:justify-between">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <div>
+          <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">대상 업체</p>
             <p className="text-lg font-bold text-slate-900">{results.length}곳</p>
           </div>
-          <div>
+          <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">일치 / 오류·경고 / 안내</p>
             <p className="text-lg font-bold">
               <span className="text-emerald-600">{matchedCount}</span>
@@ -565,17 +780,17 @@ export function ClosingWorkbench() {
               </span>
             </p>
           </div>
-          <div>
+          <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">ECOUNT 합계 (VAT포함)</p>
             <p className="text-lg font-bold text-slate-900">{fmtWon(totalEcount)}</p>
           </div>
-          <div>
+          <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">홈택스 합계 (VAT포함)</p>
             <p className="text-lg font-bold text-indigo-700">{fmtWon(totalHometax)}</p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={handleReconcile}
@@ -619,95 +834,35 @@ export function ClosingWorkbench() {
         />
       )}
 
-      {/* Grouped Navigation: 일상 운영 (발주·배분) vs 월말 마감·대사 (fits cleanly in 1280px with zero clipping) */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xs">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="mr-1 rounded bg-indigo-50 px-2 py-1 text-[11px] font-bold text-indigo-700">
-            발주·배분
-          </span>
-          {(
-            [
-              ["orders", `1. 발주 입력 (${orders.length})`],
-              ["allocations", `2. 배분 원장·역기입 (${allocations.length})`],
-              ["confirmations", `3. 마감확인서 (${confirmations.length})`],
-              ["overdue", `4. 주간 미납 (${overdueOrders.length})`],
-              ["exceptionReceipts", `5. 예외 입고 (${exceptionReceipts.length})`],
-            ] as [TabKey, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === key
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 xl:border-l xl:border-t-0 xl:pl-3 xl:pt-0">
-          <span className="mr-1 rounded bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">
-            월말 마감·대사
-          </span>
-          {(
-            [
-              ["reconcile", `3자 대사 (${results.length})`],
-              ["exceptions", `예외·알림 (${exceptions.length})`],
-              ["draft", `기안 리스트 (${paidLines.length})`],
-              ["exclusions", `매입 제외 (${exclusionLogs.length})`],
-              ["master", `협력업체 (${vendors.length})`],
-            ] as [TabKey, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === key
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 xl:border-l xl:border-t-0 xl:pl-3 xl:pt-0">
-          <span className="mr-1 rounded bg-violet-50 px-2 py-1 text-[11px] font-bold text-violet-700">
-            BOM·MRP
-          </span>
+      {/* 매입마감 내부 서브탭 */}
+      <div className="mb-4 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
+        {(
+          [
+            ["reconcile", `3자 대사 (${results.length})`],
+            ["allocations", `배분 원장·역기입 (${allocations.length})`],
+            ["confirmations", `마감확인서 (${confirmations.length})`],
+            ["exceptions", `예외·알림 (${exceptions.length})`],
+            ["draft", `기안 리스트 (${paidLines.length})`],
+            ["exclusions", `매입 제외 (${exclusionLogs.length})`],
+            ["master", `협력업체 (${vendors.length})`],
+          ] as [TabKey, string][]
+        ).map(([key, label]) => (
           <button
+            key={key}
             type="button"
-            onClick={() => setActiveTab("m7")}
-            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-              activeTab === "m7"
-                ? "bg-violet-600 text-white shadow-xs"
+            onClick={() => setActiveTab(key)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === key
+                ? "bg-indigo-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
-            M7 BOM·MRP·사급차감
+            {label}
           </button>
-        </div>
+        ))}
       </div>
 
-      {/* Tab Content */}
-      {activeTab === "m7" && <M7WorkbenchPanel onNotify={setMessage} />}
-      {activeTab === "orders" && (
-        <PurchaseOrderPanel
-          vendors={vendors}
-          items={items}
-          orders={orders}
-          yearMonth={detail?.yearMonth ?? "2026-11"}
-          onCreated={refreshProcurement}
-          onNotify={setMessage}
-        />
-      )}
-
+      {/* 매입마감 Tab Content */}
       {activeTab === "allocations" && (
         <AllocationLedgerPanel
           yearMonth={detail?.yearMonth ?? "2026-11"}
@@ -1087,6 +1242,8 @@ export function ClosingWorkbench() {
           </form>
         </div>
       )}
-    </div>
+        </>
+      )}
+    </WettrustAppShell>
   );
 }

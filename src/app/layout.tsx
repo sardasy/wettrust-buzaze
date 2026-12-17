@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WETTRUST 부자재 소싱 — 매입 마감 대사 (F-14)",
-  description: "ECOUNT 구매현황, 홈택스 매입 세금계산서, 내부 매입 명세 3자 대사 및 기안용 부자재 리스트 생성",
+  title: "Wettrust 업무관리 시스템",
+  description: "Wettrust 통합 SCM · 생산 · 구매 · 매입마감 · 물류 · 품질 · 문서 관리 시스템",
 };
 
 export default function RootLayout({
