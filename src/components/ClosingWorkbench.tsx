@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { ErpDraftModal } from "./closing/ErpDraftModal";
+import { M7WorkbenchPanel } from "./m7/M7WorkbenchPanel";
 import { PurchaseOrderPanel } from "./procurement/PurchaseOrderPanel";
 import { AllocationLedgerPanel, type AllocationItemView } from "./procurement/AllocationLedgerPanel";
 import { ConfirmationReplyPanel } from "./procurement/ConfirmationReplyPanel";
@@ -154,7 +155,8 @@ type TabKey =
   | "exceptions"
   | "draft"
   | "exclusions"
-  | "master";
+  | "master"
+  | "m7";
 
 export function ClosingWorkbench() {
   const [periods, setPeriods] = useState<PeriodListItem[]>([]);
@@ -674,9 +676,27 @@ export function ClosingWorkbench() {
             </button>
           ))}
         </div>
+
+        <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 pt-2 xl:border-l xl:border-t-0 xl:pl-3 xl:pt-0">
+          <span className="mr-1 rounded bg-violet-50 px-2 py-1 text-[11px] font-bold text-violet-700">
+            BOM·MRP
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTab("m7")}
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === "m7"
+                ? "bg-violet-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            M7 BOM·MRP·사급차감
+          </button>
+        </div>
       </div>
 
       {/* Tab Content */}
+      {activeTab === "m7" && <M7WorkbenchPanel onNotify={setMessage} />}
       {activeTab === "orders" && (
         <PurchaseOrderPanel
           vendors={vendors}
