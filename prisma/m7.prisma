@@ -1,0 +1,538 @@
+// WETTRUST SCM M7-1(BOM 업로드·버전 승인) + M7-2(MRP 소요량·사급재고 차감) B안 스키마 조각.
+// 사용자 프로젝트의 schema.prisma에 붙여 넣습니다. generator·datasource는 사용자 프로젝트 것을 씁니다.
+// 설계 문서와 다른 점은 "구현 변경"으로 표시하고 docs/ADR-M7-구현변경.md에 적었습니다.
+// 제약·트리거 중 Prisma로 표현할 수 없는 것은 prisma/sql/m7_constraints.sql에 있습니다.
+
+// ───────── item-master ─────────
+enum ItemKind {
+  FINISHED // [제품]
+  MATERIAL // [원재료]·[부재료]·[반제품]
+  GOODS // [상품] — 구현 변경: ECOUNT 내보내기에 [상품]이 있어 추가(R02 판정용)
+}
+
+model Item {
+  id               String           @id @default(cuid())
+  ecountCode       String           @unique // ECOUNT 품목코드, 문자열 그대로(트림만)
+  kind             ItemKind
+  category         String // 구현 변경: ECOUNT 품목구분 원문
+  name             String
+  spec             String?
+  size             String?
+  stockUnit        String? // 구현 변경(I-2): 규격명이 단위일 때만. null = 모름 → BOM 단위와 같다고 봄
+  active           Boolean          @default(true)
+  inventoryTracked Boolean          @default(true) // M7-2: ECOUNT 재고수량관리 대상(A21)
+  importId         String
+  import           ItemMasterImport @relation(fields: [importId], references: [id])
+  conversions      UnitConversion[]
+  updatedAt        DateTime         @updatedAt
+}
+
+model UnitConversion {
+  id         String    @id @default(cuid())
+  itemId     String
+  item       Item      @relation(fields: [itemId], references: [id])
+  bomUnit    String
+  factor     Decimal   @db.Decimal(18, 6) // bomUnit 1 = stockUnit factor
+  verifiedBy String? // 구현 변경: 미검증 상태를 저장해야 FF-17이 확정을 막을 수 있어 null 허용
+  verifiedAt DateTime?
+
+  @@unique([itemId, bomUnit])
+}
+
+model ItemMasterImport {
+  id         String   @id @default(cuid())
+  fileName   String
+  fileSha256 String   @unique
+  rowCount   Int
+  importedBy String
+  importedAt DateTime @default(now())
+  items      Item[]
+}
+
+// ───────── bom ─────────
+enum UploadStatus {
+  VALIDATED
+  PARTIAL
+  REJECTED
+}
+
+enum Severity {
+  ERROR
+  WARNING
+  INFO
+}
+
+enum PackagingStage {
+  CONTENT // 내용물
+  PRIMARY // 1차 용기
+  POUCH // 2차 개별포장지
+  UNIT_BOX // 3차 단상자
+  INNER_BOX // 4차 인박스
+  OUTER_BOX // 5차 아웃박스
+  SHIPPING_UNIT // 출고 단위포장(벌크)
+}
+
+enum BomVersionStatus {
+  DRAFT
+  APPROVED
+  EFFECTIVE
+  SUPERSEDED
+  REJECTED
+  DISCARDED
+}
+
+model BomUploadBatch {
+  id              String               @id @default(cuid())
+  fileName        String
+  fileSha256      String               @unique // FF-04
+  fileBlobKey     String
+  templateVersion String
+  status          UploadStatus
+  header          Json // 구현 변경: 오류 보고서를 원본 머리글 그대로 만들기 위해 보관
+  uploadedBy      String
+  uploadedAt      DateTime             @default(now())
+  rows            BomStagingRow[]
+  issues          BomValidationIssue[]
+  versions        BomVersion[]
+}
+
+model BomStagingRow {
+  id           String          @id @default(cuid())
+  batchId      String
+  batch        BomUploadBatch  @relation(fields: [batchId], references: [id])
+  sheet        String
+  rowNumber    Int
+  raw          Json
+  fgCode       String?
+  fgName       String?
+  lineNo       String?
+  stage        PackagingStage?
+  materialCode String?
+  qty          Decimal?        @db.Decimal(18, 6)
+  unit         String?
+
+  @@unique([batchId, sheet, rowNumber])
+}
+
+model BomValidationIssue {
+  id        String         @id @default(cuid())
+  batchId   String
+  batch     BomUploadBatch @relation(fields: [batchId], references: [id])
+  rowNumber Int?
+  fgKey     String?
+  ruleCode  String
+  severity  Severity
+  message   String
+
+  @@index([batchId, fgKey])
+}
+
+model BomVersion {
+  id             String           @id @default(cuid())
+  finishedItemId String
+  versionNo      Int
+  status         BomVersionStatus
+  baseQty        Int
+  effectiveFrom  DateTime?        @db.Date // KST 날짜
+  contentHash    String
+  sourceDoc      String
+  changeNote     String?
+  batchId        String
+  batch          BomUploadBatch   @relation(fields: [batchId], references: [id])
+  createdBy      String
+  createdAt      DateTime         @default(now())
+  decidedAt      DateTime?
+  effectiveAt    DateTime?
+  supersededAt   DateTime?
+  lines          BomLine[]
+
+  @@unique([finishedItemId, versionNo])
+}
+
+// FF-07: BomLine에는 조달구분·공급사·단가 필드가 없습니다. 조달은 SupplyRule이 정합니다.
+model BomLine {
+  id             String            @id @default(cuid())
+  versionId      String
+  version        BomVersion        @relation(fields: [versionId], references: [id])
+  lineNo         String // 2, 5.1, 3-1, 2+3 …(A30)
+  stage          PackagingStage
+  materialItemId String
+  qtyPerBase     Decimal           @db.Decimal(18, 6)
+  unit           String
+  lossRatePct    Decimal           @default(0) @db.Decimal(5, 2)
+  note           String?
+  sourceRef      String?
+  subComponents  BomSubComponent[]
+
+  @@unique([versionId, materialItemId])
+  @@unique([versionId, lineNo])
+}
+
+model BomSubComponent {
+  id     String   @id @default(cuid())
+  lineId String
+  line   BomLine  @relation(fields: [lineId], references: [id])
+  name   String
+  spec   String?
+  qty    Decimal? @db.Decimal(18, 6)
+  unit   String?
+}
+
+// ───────── approval ─────────
+enum Decision {
+  APPROVED
+  REJECTED
+  CANCELLED // 구현 변경(I-4): 승인 후 적용 전 취소
+  BLOCKED_SELF // 구현 변경(I-4): 막힌 자기 승인 시도도 월 검토에 올림
+}
+
+model ApproverAssignment {
+  id         String    @id @default(cuid())
+  scope      String
+  approverId String
+  deputyId   String?
+  reviewerId String?
+  validFrom  DateTime
+  validTo    DateTime?
+}
+
+model ApprovalRecord {
+  id          String   @id @default(cuid())
+  subjectType String // BOM_VERSION, SUPPLY_RULE_SET, PROD_LINE_CONFIRM
+  subjectId   String
+  requestedBy String
+  decidedBy   String
+  decision    Decision
+  asDeputy    Boolean  @default(false)
+  comment     String?
+  decidedAt   DateTime @default(now())
+
+  @@index([decidedAt])
+}
+
+model MonthlyReview {
+  id         String              @id @default(cuid())
+  period     String              @unique
+  reviewerId String
+  reviewedAt DateTime
+  note       String?
+  items      MonthlyReviewItem[]
+}
+
+model MonthlyReviewItem {
+  id               String        @id @default(cuid())
+  reviewId         String
+  review           MonthlyReview @relation(fields: [reviewId], references: [id])
+  approvalRecordId String        @unique
+  flag             String
+  comment          String?
+}
+
+// ───────── supply-rule ─────────
+enum ProcurementType {
+  WT_CONSIGNED // WT 사급: WT가 사서 제조소에 보냄 → 차감·네팅 대상
+  MANUFACTURER_TURNKEY // 제조소 턴키
+  CUSTOMER_CONSIGNED // 고객사 사급
+}
+
+enum ManufacturerKind {
+  CONTRACT
+  OWN_PLANT
+}
+
+model Manufacturer {
+  id                  String           @id @default(cuid())
+  code                String           @unique
+  name                String
+  kind                ManufacturerKind
+  ecountWarehouseCode String           @unique
+  active              Boolean          @default(true)
+  ruleSets            SupplyRuleSet[]
+  orders              ProductionOrder[]
+}
+
+enum RuleSetStatus {
+  DRAFT
+  APPROVED
+  EFFECTIVE
+  SUPERSEDED
+  REJECTED
+}
+
+model SupplyRuleSet {
+  id             String           @id @default(cuid())
+  manufacturerId String
+  versionNo      Int
+  status         RuleSetStatus    @default(DRAFT)
+  effectiveFrom  DateTime?        @db.Date
+  effectiveAt    DateTime? // 구현 변경: 시점 조회(확정 당시 세트)를 위해 적용·대체 시각 저장
+  supersededAt   DateTime?
+  defaultType    ProcurementType?
+  sourceDoc      String?
+  createdBy      String
+  createdAt      DateTime         @default(now())
+  rules          SupplyRule[]
+  manufacturer   Manufacturer     @relation(fields: [manufacturerId], references: [id])
+
+  @@unique([manufacturerId, versionNo])
+}
+
+model SupplyRule {
+  id              String          @id @default(cuid())
+  ruleSetId       String
+  finishedItemId  String?
+  materialItemId  String?
+  stage           PackagingStage?
+  procurementType ProcurementType
+  leadTimeDays    Int             @default(14)
+  minOrderQty     Decimal?        @db.Decimal(18, 6)
+  orderMultiple   Decimal         @default(1) @db.Decimal(18, 6)
+  note            String?
+  ruleSet         SupplyRuleSet   @relation(fields: [ruleSetId], references: [id])
+
+  @@unique([ruleSetId, finishedItemId, materialItemId, stage])
+}
+
+// ───────── production-order ─────────
+model ProductionOrder {
+  id             String                @id @default(cuid())
+  orderNo        String                @unique
+  manufacturerId String
+  manufacturer   Manufacturer          @relation(fields: [manufacturerId], references: [id])
+  orderedOn      DateTime              @db.Date
+  createdBy      String
+  lines          ProductionOrderLine[]
+}
+
+enum ProdLineStatus {
+  DRAFT
+  CONFIRMED
+  IN_PRODUCTION
+  COMPLETED
+  CLOSED_SHORT
+  CANCELLED
+}
+
+model ProductionOrderLine {
+  id             String                 @id @default(cuid())
+  orderId        String
+  lineNo         Int
+  finishedItemId String
+  orderQty       Int
+  dueDate        DateTime               @db.Date
+  status         ProdLineStatus         @default(DRAFT)
+  confirmedAt    DateTime?
+  confirmedBy    String?
+  completedQty   Int                    @default(0)
+  order          ProductionOrder        @relation(fields: [orderId], references: [id])
+  completions    ProductionCompletion[]
+  snapshots      RequirementSnapshot[]
+
+  @@unique([orderId, lineNo])
+}
+
+model ProductionCompletion {
+  id            String               @id @default(cuid())
+  poLineId      String
+  seq           Int
+  qty           Int
+  cumulativeQty Int
+  completedOn   DateTime             @db.Date
+  lotNo         String?
+  sourceKey     String               @unique // FF-16
+  reversalOfId  String?              @unique
+  enteredBy     String
+  enteredAt     DateTime             @default(now())
+  poLine        ProductionOrderLine  @relation(fields: [poLineId], references: [id])
+  postings      ConsumptionPosting[]
+
+  @@unique([poLineId, seq])
+}
+
+// ───────── mrp ─────────
+enum SnapshotStatus {
+  ACTIVE
+  SUPERSEDED
+}
+
+enum ContainerRule {
+  PROPORTIONAL
+  PER_OUTER_BOX
+  PER_INNER_BOX
+}
+
+model RequirementSnapshot {
+  id              String              @id @default(cuid())
+  poLineId        String
+  poLine          ProductionOrderLine @relation(fields: [poLineId], references: [id])
+  bomVersionId    String
+  supplyRuleSetId String
+  orderQty        Int
+  baseQty         Int
+  calcVersion     String              @default("MRP-1")
+  status          SnapshotStatus      @default(ACTIVE)
+  fixedAt         DateTime            @default(now())
+  fixedBy         String
+  reason          String?
+  warnings        Json? // 구현 변경: 인박스 비례 대체(A24) 경고 보관
+  lines           RequirementLine[]
+}
+
+model RequirementLine {
+  id               String               @id @default(cuid())
+  snapshotId       String
+  bomLineNo        String // 구현 변경: bomLineId 대신 라인 No.(버전 ID와 함께 BomLine을 유일하게 가리킴)
+  materialItemId   String
+  stage            PackagingStage
+  procurementType  ProcurementType
+  bomUnit          String
+  qtyPerBase       Decimal              @db.Decimal(18, 6)
+  lossRatePct      Decimal              @db.Decimal(5, 2)
+  containerRule    ContainerRule
+  innerPerCarton   Int?
+  stockUnit        String
+  conversionFactor Decimal              @db.Decimal(18, 6)
+  grossStockQty    Decimal              @db.Decimal(18, 3)
+  tracked          Boolean
+  snapshot         RequirementSnapshot  @relation(fields: [snapshotId], references: [id])
+  postings         ConsumptionPosting[]
+
+  @@unique([snapshotId, materialItemId])
+}
+
+model MrpRun {
+  id             String       @id @default(cuid())
+  runAt          DateTime     @default(now())
+  asOfStockId    String
+  inputHash      String // FF-12
+  resultHash     String
+  draftReference Json // 구현 변경: 미확정 라인 참고 열
+  info           Json // 구현 변경: 턴키·고객사 사급 정보 줄
+  runBy          String
+  lines          MrpRunLine[]
+}
+
+model MrpRunLine {
+  id             String    @id @default(cuid())
+  runId          String
+  materialItemId String
+  manufacturerId String
+  grossOpen      Decimal   @db.Decimal(18, 3)
+  projectedStock Decimal   @db.Decimal(18, 3)
+  openPurchase   Decimal   @db.Decimal(18, 3)
+  netRequirement Decimal   @db.Decimal(18, 3)
+  suggestedQty   Decimal   @db.Decimal(18, 3)
+  needDate       DateTime? @db.Date // 구현 변경: 부족이 없으면 null
+  orderByDate    DateTime? @db.Date
+  urgent         Boolean   @default(false)
+  run            MrpRun    @relation(fields: [runId], references: [id])
+
+  @@unique([runId, materialItemId, manufacturerId])
+}
+
+model SuggestionAdoption {
+  id                  String   @id @default(cuid())
+  mrpRunLineId        String
+  purchaseOrderLineId String   @unique
+  adoptedBy           String
+  adoptedAt           DateTime @default(now())
+}
+
+// ───────── consumption ─────────
+enum PostingStatus {
+  PENDING_EXPORT
+  EXPORTED
+  CONFIRMED_IN_ECOUNT
+}
+
+model ConsumptionPosting {
+  id                String               @id @default(cuid())
+  completionId      String
+  completion        ProductionCompletion @relation(fields: [completionId], references: [id])
+  requirementLineId String
+  requirementLine   RequirementLine      @relation(fields: [requirementLineId], references: [id])
+  materialItemId    String
+  manufacturerId    String
+  warehouseCode     String
+  qtyStockUnit      Decimal              @db.Decimal(18, 3)
+  unit              String // 구현 변경: 엑셀·대조 표시용 재고 단위
+  postedOn          DateTime             @db.Date
+  status            PostingStatus        @default(PENDING_EXPORT)
+  exportBatchId     String?
+  exportBatch       EcountExportBatch?   @relation(fields: [exportBatchId], references: [id])
+
+  @@unique([completionId, requirementLineId])
+}
+
+model EcountExportBatch {
+  id                  String               @id @default(cuid())
+  fileSha256          String               @unique
+  blobKey             String
+  rowCount            Int
+  createdBy           String
+  createdAt           DateTime             @default(now())
+  uploadedConfirmedAt DateTime?
+  uploadedConfirmedBy String?
+  postings            ConsumptionPosting[]
+}
+
+model StockSnapshotImport {
+  id         String             @id @default(cuid())
+  fileSha256 String             @unique // FF-16
+  asOf       DateTime
+  importedBy String
+  rows       StockSnapshotRow[]
+}
+
+model StockSnapshotRow {
+  id            String              @id @default(cuid())
+  importId      String
+  warehouseCode String
+  itemCode      String
+  qty           Decimal             @db.Decimal(18, 3)
+  import        StockSnapshotImport @relation(fields: [importId], references: [id])
+
+  @@unique([importId, warehouseCode, itemCode])
+}
+
+enum IssueKind {
+  NEGATIVE_PROJECTED
+  ECOUNT_MISMATCH
+  MONTHLY_RETURN_DIFF
+  UNCONVERTED_UNIT
+}
+
+enum IssueStatus {
+  OPEN
+  RESOLVED
+  WAIVED
+}
+
+model ReconciliationIssue {
+  id             String      @id @default(cuid())
+  kind           IssueKind
+  materialItemId String
+  manufacturerId String
+  warehouseCode  String // 구현 변경: 대조는 창고 단위로 하므로 함께 저장
+  expectedQty    Decimal?    @db.Decimal(18, 3) // 구현 변경: 음수 예상만 있는 경우가 있어 null 허용
+  actualQty      Decimal?    @db.Decimal(18, 3)
+  diffQty        Decimal?    @db.Decimal(18, 3)
+  refType        String
+  refId          String
+  status         IssueStatus @default(OPEN)
+  resolution     String?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  openedAt       DateTime    @default(now())
+}
+
+model MonthlyStockReturn {
+  id             String   @id @default(cuid())
+  manufacturerId String
+  period         String
+  fileSha256     String
+  receivedOn     DateTime @db.Date
+  rows           Json
+
+  @@unique([manufacturerId, period])
+}

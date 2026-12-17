@@ -1,0 +1,48 @@
+{
+  "name": "wettrust-buzaze",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "check:deps": "depcruise src --config .dependency-cruiser.cjs",
+    "db:start": "tsx scripts/pg-local.ts",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:seed": "tsx prisma/seed.ts",
+    "fixtures:generate": "tsx scripts/generate-nov2026-fixtures.ts",
+    "test": "vitest run",
+    "test:fitness": "vitest run tests/fitness-nov2026.test.ts",
+    "verify": "npm run typecheck && npm run check:deps && npm run test"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.6.0",
+    "decimal.js": "^10.6.0",
+    "exceljs": "^4.4.0",
+    "lucide-react": "^0.511.0",
+    "next": "^15.3.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.5",
+    "@types/node": "^22.15.3",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "dependency-cruiser": "^16.10.3",
+    "embedded-postgres": "^16.6.0-beta.15",
+    "eslint": "^9.26.0",
+    "eslint-config-next": "^15.3.2",
+    "pg": "^8.23.1",
+    "prisma": "^6.6.0",
+    "tailwindcss": "^4.1.5",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}

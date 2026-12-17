@@ -1,0 +1,196 @@
+// planning-app: 생산발주 확정·완료 입력·차감 엑셀·재고 스냅숏·MRP 실행을 여러 모듈에 걸쳐 묶는 유일한 곳.
+// 각 모듈은 서로를 모르고, 이 계층만 순서와 트랜잭션 경계를 정합니다.
+import type { BomVersionRecord } from "../bom";
+import type { ItemCatalog } from "../item-master";
+import { canRefix, type Completion, type CompletionInput, planCompletion, type ProdLine } from "../production-order";
+import { effectiveRuleSet, matchRule, type Manufacturer, type SupplyRuleSet } from "../supply-rule";
+import { buildSnapshot, type MrpResult, type OpenPurchasePort, type RequirementSnapshot, runMrp, type SnapshotError } from "../mrp";
+import {
+  buildEcountExport, postingsForCompletion, type ConsumptionPosting, type ExportBatch, negativeIssues, projectedStock, type ReconIssue, type StockRow,
+} from "../consumption";
+import { sha256 } from "../shared/hash";
+import { kstDate } from "../shared/time";
+
+export interface BomQuery {
+  getEffectiveBom(fgCode: string, at: Date): Promise<BomVersionRecord | null>;
+}
+
+export interface StockSnapshot {
+  id: string;
+  fileSha256: string;
+  takenAt: Date;
+  rows: StockRow[];
+}
+
+/** 이 계층이 쓰는 저장소. Prisma 어댑터는 메서드 하나를 한 트랜잭션으로 구현합니다. */
+export interface PlanningStore {
+  getLine(id: string): Promise<ProdLine | null>;
+  listLines(): Promise<ProdLine[]>;
+  saveLine(line: ProdLine): Promise<void>;
+  activeSnapshot(lineId: string): Promise<RequirementSnapshot | null>;
+  /** 이전 ACTIVE를 SUPERSEDED로, 새 스냅숏을 ACTIVE로, 라인 상태 저장을 한 트랜잭션에서. */
+  saveSnapshot(s: RequirementSnapshot, line: ProdLine): Promise<void>;
+  completions(lineId: string): Promise<Completion[]>;
+  /** 완료·전기·예외·라인 캐시를 한 트랜잭션에서. sourceKey 고유 제약이 최종 방어선. */
+  saveCompletion(c: Completion, postings: ConsumptionPosting[], issues: ReconIssue[], line: ProdLine): Promise<void>;
+  postings(): Promise<ConsumptionPosting[]>;
+  saveExport(batch: ExportBatch, postingIds: string[]): Promise<void>;
+  getExport(id: string): Promise<ExportBatch | null>;
+  confirmExport(id: string, by: string, at: Date): Promise<void>;
+  latestStock(): Promise<StockSnapshot | null>;
+  findStockBySha(sha: string): Promise<StockSnapshot | null>;
+  saveStock(s: StockSnapshot): Promise<void>;
+  issues(): Promise<ReconIssue[]>;
+  saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string }): Promise<void>;
+}
+
+export interface PlanningDeps {
+  store: PlanningStore;
+  bom: BomQuery;
+  ruleSets: () => Promise<SupplyRuleSet[]>;
+  manufacturers: () => Promise<Manufacturer[]>;
+  catalog: () => Promise<ItemCatalog>;
+  openPurchases: OpenPurchasePort;
+  /** 라인 확정·재확정 권한(A32: M7-1 단일 승인자·대리). approval 모듈의 활성 지정으로 판정합니다. */
+  canConfirm: (actorId: string, at: Date) => Promise<boolean>;
+  now: () => Date;
+  newId: () => string;
+}
+
+export class PlanningError extends Error {
+  constructor(public code: string, message: string, public details: unknown = null) {
+    super(message);
+  }
+}
+
+export class PlanningApp {
+  constructor(private d: PlanningDeps) {}
+
+  private async mfr(id: string) {
+    const m = (await this.d.manufacturers()).find((x) => x.id === id);
+    if (!m) throw new PlanningError("NO_MANUFACTURER", "제조소가 없습니다");
+    return m;
+  }
+
+  private async snapshotFor(line: ProdLine, by: string, reason: string | null) {
+    const now = this.d.now();
+    if (!(await this.d.canConfirm(by, now))) throw new PlanningError("NOT_APPROVER", "라인 확정은 승인자 또는 대리 승인자만 할 수 있습니다");
+    const bom = await this.d.bom.getEffectiveBom(line.finishedItemCode, now);
+    if (!bom) throw new PlanningError("NO_EFFECTIVE_BOM", `${line.finishedItemCode}에 적용 중인 BOM이 없습니다`);
+    const rs = effectiveRuleSet(await this.d.ruleSets(), line.manufacturerId, now);
+    if (!rs) throw new PlanningError("NO_SUPPLY_RULE_SET", "제조소에 적용 중인 공급 규칙 세트가 없습니다");
+    const r = buildSnapshot({
+      id: this.d.newId(), newLineId: this.d.newId, poLine: line, bom, ruleSet: rs, catalog: await this.d.catalog(), fixedBy: by, fixedAt: now, reason,
+    });
+    if (!r.ok) throw new PlanningError("SNAPSHOT_REJECTED", "라인을 확정할 수 없습니다", r.errors satisfies SnapshotError[]);
+    return r.snapshot;
+  }
+
+  /** 라인 확정: 적용 중 BOM과 공급 규칙으로 스냅숏을 고정합니다(FF-13·FF-17·FF-18). */
+  async confirmLine(lineId: string, by: string) {
+    const line = await this.d.store.getLine(lineId);
+    if (!line) throw new PlanningError("NOT_FOUND", "라인이 없습니다");
+    if (line.status !== "DRAFT") throw new PlanningError("NOT_DRAFT", "초안 라인만 확정할 수 있습니다");
+    const snap = await this.snapshotFor(line, by, null);
+    const now = this.d.now();
+    const next: ProdLine = { ...line, status: "CONFIRMED", confirmedAt: now, confirmedBy: by };
+    await this.d.store.saveSnapshot(snap, next);
+    return snap;
+  }
+
+  /** 재확정: 완료 입력 전에만, 사유 필수. */
+  async refix(lineId: string, by: string, reason: string) {
+    if (!reason.trim()) throw new PlanningError("REASON_REQUIRED", "재확정 사유가 필요합니다");
+    const line = await this.d.store.getLine(lineId);
+    if (!line) throw new PlanningError("NOT_FOUND", "라인이 없습니다");
+    if (!canRefix(line, await this.d.store.completions(lineId))) throw new PlanningError("CANNOT_REFIX", "완료가 들어간 라인은 다시 확정할 수 없습니다. 남은 수량을 새 라인으로 나누세요");
+    const snap = await this.snapshotFor(line, by, reason);
+    await this.d.store.saveSnapshot(snap, line);
+    return snap;
+  }
+
+  /** 생산완료 입력 → 차감 전기 → 음수 예상 재고 예외. 같은 sourceKey는 한 번만(FF-16). */
+  async registerCompletion(lineId: string, input: CompletionInput, carton?: { cartons: number }) {
+    const line = await this.d.store.getLine(lineId);
+    if (!line) throw new PlanningError("NOT_FOUND", "라인이 없습니다");
+    const snap = await this.d.store.activeSnapshot(lineId);
+    if (!snap) throw new PlanningError("NO_SNAPSHOT", "확정 스냅숏이 없는 라인입니다");
+    const existing = await this.d.store.completions(lineId);
+    const plan = planCompletion(line, existing, input, carton ? { cartons: carton.cartons, baseQty: snap.baseQty } : undefined);
+    if (!plan.ok) {
+      if (plan.code === "DUPLICATE_SOURCE_KEY") return { duplicate: true as const, completion: existing.find((c) => c.sourceKey === input.sourceKey)! };
+      throw new PlanningError(plan.code, plan.message);
+    }
+    const completion: Completion = { ...plan.completion, id: this.d.newId() };
+    const mfr = await this.mfr(line.manufacturerId);
+    const postings = postingsForCompletionSafe(snap, completion, plan.prevCumulative, mfr.ecountWarehouseCode, this.d.newId);
+    const stock = await this.d.store.latestStock();
+    const unconfirmed = [...(await this.d.store.postings()).filter((p) => p.status !== "CONFIRMED_IN_ECOUNT"), ...postings];
+    const proj = projectedStock(stock?.rows ?? [], unconfirmed);
+    const issues = negativeIssues(proj, postings, await this.d.store.issues(), this.d.now());
+    const next: ProdLine = { ...line, completedQty: completion.cumulativeQty, status: plan.newStatus };
+    await this.d.store.saveCompletion(completion, postings, issues, next);
+    return { duplicate: false as const, completion, postings, issues };
+  }
+
+  /** 차감 엑셀 만들기. ECOUNT에는 사람이 올립니다(FF-19). */
+  async exportDeductions(by: string) {
+    const r = await buildEcountExport(await this.d.store.postings(), this.d.newId(), by, this.d.now());
+    if (!r) return null;
+    await this.d.store.saveExport(r.batch, r.batch.postingIds);
+    return r.batch;
+  }
+
+  async confirmExport(batchId: string, by: string) {
+    const b = await this.d.store.getExport(batchId);
+    if (!b) throw new PlanningError("NOT_FOUND", "차감 엑셀 배치가 없습니다");
+    if (b.confirmedAt) return;
+    await this.d.store.confirmExport(batchId, by, this.d.now());
+  }
+
+  /** ECOUNT 재고 엑셀 업로드. 같은 파일은 해시로 한 번만(FF-16). */
+  async importStockSnapshot(file: Uint8Array, rows: StockRow[]) {
+    const sha = sha256(file);
+    const dup = await this.d.store.findStockBySha(sha);
+    if (dup) return { duplicate: true as const, snapshot: dup };
+    const s: StockSnapshot = { id: this.d.newId(), fileSha256: sha, takenAt: this.d.now(), rows };
+    await this.d.store.saveStock(s);
+    return { duplicate: false as const, snapshot: s };
+  }
+
+  /** MRP 실행. 입력을 모아 순수 함수에 넘기고 결과를 저장합니다(FF-12). */
+  async runMrp(by: string) {
+    const now = this.d.now();
+    const mfrs = await this.d.manufacturers();
+    const stock = await this.d.store.latestStock();
+    const lines = (await this.d.store.listLines()).filter((l) => ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(l.status));
+    const sets = await this.d.ruleSets();
+    const demands = [];
+    for (const l of lines) {
+      const snap = await this.d.store.activeSnapshot(l.id);
+      if (!snap) continue; // 초안 라인은 확정 전이라 스냅숏이 없음 → 미확정 참고에서 제외(가정 I-8)
+      demands.push({ poLineId: l.id, manufacturerId: l.manufacturerId, dueDate: l.dueDate, status: l.status as "DRAFT" | "CONFIRMED" | "IN_PRODUCTION", orderQty: l.orderQty, completedQty: l.completedQty, lines: snap.lines });
+    }
+    const result = runMrp({
+      today: kstDate(now),
+      stockSnapshotId: stock?.id ?? "NONE",
+      warehouseOf: Object.fromEntries(mfrs.map((m) => [m.id, m.ecountWarehouseCode])),
+      stock: stock?.rows ?? [],
+      unpostedPostings: (await this.d.store.postings()).filter((p) => p.status !== "CONFIRMED_IN_ECOUNT").map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty })),
+      openPurchases: await this.d.openPurchases.listOpen(),
+      params: (material, manufacturerId) => {
+        const rs = effectiveRuleSet(sets, manufacturerId, now);
+        const m = rs && matchRule(rs, { finishedItemCode: "", materialItemCode: material, stage: "CONTENT" });
+        return m && m.matchedBy === "MATERIAL" ? { leadTimeDays: m.leadTimeDays, minOrderQty: m.minOrderQty, orderMultiple: m.orderMultiple } : undefined;
+      },
+      demands,
+    });
+    const run = { ...result, id: this.d.newId(), ranAt: now, ranBy: by };
+    await this.d.store.saveMrpRun(run);
+    return run;
+  }
+}
+
+function postingsForCompletionSafe(snap: RequirementSnapshot, c: Completion, prev: number, wh: string, newId: () => string) {
+  return postingsForCompletion({ snapshot: snap, completion: c, prevCumulative: prev, newCumulative: c.cumulativeQty, warehouseCode: wh, newId });
+}

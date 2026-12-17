@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.pgdata/
+.storage/
+.env
+*.log
+*.tsbuildinfo
+coverage/

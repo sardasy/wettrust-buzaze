@@ -1,0 +1,926 @@
+## Sheet: 품목등록
+
+회사명 : (주)웨트러스트
+품목구분	품목코드	품목명	규격명	국문명	출고단가	재고수량관리
+[원재료]	00016	브이에이 용기				수량관리대상
+[원재료]	3001	백색 삼선 용기				수량관리대상
+[원재료]	77777	제조경비				수량관리제외
+[상품]	77778	asd				수량관리대상
+[원재료]	901	배송료			3500	수량관리제외
+[상품]	AS0930	수은슬립링 4P M430K				수량관리대상
+[상품]	AS0930-2	VX-WR1-BK-34-650				수량관리대상
+[원재료]	CD0001	aG Hesperidin PS-CC	kg			수량관리제외
+[원재료]	CD0002	Aristoflex Silk	kg			수량관리제외
+[원재료]	CD0003	Aronvis MX	kg			수량관리제외
+[원재료]	CD0004	Arte-BiomeY	kg			수량관리제외
+[원재료]	CD0005	Covacryl AC	kg			수량관리제외
+[원재료]	CD0006	Fluidpure 8G	kg			수량관리제외
+[원재료]	CD0007	Mucosave CG	kg			수량관리제외
+[원재료]	CD0008	Fermentoil Artemisia	kg			수량관리제외
+[원재료]	CD0009	가드니아향_알러젠프리(Frag-Z3971)	kg			수량관리제외
+[원재료]	CD0010	앰버바닐라향_알러젠프리(Frag-Z3967)	kg			수량관리제외
+[원재료]	CD0011	Dissolvine NA2-S (Disodium EDTA)	kg			수량관리제외
+[원재료]	CD0012	Glycerin-Musim	kg			수량관리제외
+[원재료]	CD0013	M.P (Methylparaben)	kg			수량관리제외
+[원재료]	CD0014	히아루론산1%(HD)	kg			수량관리제외
+[원재료]	CD0015	Trisodium Citrate (구연산소다)	kg			수량관리제외
+[원재료]	CD0016	1,3 B.G (Butylene Glycol)	kg			수량관리제외
+[원재료]	CD0017	Sodium Benzoate 99%(삼전-EP)	kg			수량관리제외
+[원재료]	CD0018	Natrosol 250HHR PC	kg			수량관리제외
+[원재료]	CD0019	Purac PF 90 (Lactic Acid)	kg			수량관리제외
+[원재료]	CD0020	Purasal S/PF 60 (Sodium Lactate)	kg			수량관리제외
+[원재료]	CD0021	MadeWhite (N)	kg			수량관리제외
+[원재료]	CD0022	β-Glucan	kg			수량관리제외
+[원재료]	CD0023	ISI-13203-1	kg			수량관리제외
+[원재료]	CD0024	ISL-13198-1 Fruity floral musk	kg			수량관리제외
+[원재료]	CD0025	ISL-13202-1 White floral musk	kg			수량관리제외
+[원재료]	CD0026	CLEANBIO-PO	kg			수량관리제외
+[원재료]	CD0027	락토바실러스/콩발효추출물	kg			수량관리제외
+[원재료]	CD0028	락토바실러스호박발효추출물-VX-1	kg			수량관리제외
+[원재료]	CD0029	비피다발효용해물-X-1	kg			수량관리제외
+[원재료]	CD0030	달맞이꽃오일	kg			수량관리제외
+[원재료]	CD0031	L22	kg			수량관리제외
+[원재료]	CD0032	Trehalose	kg			수량관리제외
+[원재료]	CD0033	Ultramarine Pink KT-40003	kg			수량관리제외
+[원재료]	CD0034	CANOLA OIL(채종유)	kg			수량관리제외
+[원재료]	CD0035	Rucinol	kg			수량관리제외
+[원재료]	CD0036	SUNCLEAR-Z50(K)	kg			수량관리제외
+[원재료]	CD0037	SeraSense SF MTM	kg			수량관리제외
+[원재료]	CD0038	OilicoEx 1.0(B)	kg			수량관리제외
+[원재료]	CD0039	Oil Soluble Licorice (Glycyrrhiza) Extract (35%)	kg			수량관리제외
+[원재료]	CD0040	Alpha-Melight® (ECO) KFDA Grade	kg			수량관리제외
+[원재료]	CD0041	Remild CT35	kg			수량관리제외
+[원재료]	CD0042	Sunsoft M-12JW	kg			수량관리제외
+[원재료]	CD0043	Neosolue AquaS	kg			수량관리제외
+[원재료]	CD0044	EQUIBIOME	kg			수량관리제외
+[원재료]	CD0045	SOFTIGEN 767	kg			수량관리제외
+[원재료]	CD0046	애플민트추출물	kg			수량관리제외
+[원재료]	CD0047	향 (SKIN CARE F22782)	kg			수량관리제외
+[원재료]	CD0048	Sea salt	kg			수량관리제외
+[원재료]	CD0049	TEFLOSE	kg			수량관리제외
+[원재료]	CD0050	ISL-13199-1 White floral musk	kg			수량관리제외
+[원재료]	CD0051	Floralipids Macadamia Oil	kg			수량관리제외
+[부재료]	CD0052	함소아용기		EA		수량관리제외
+[원재료]	CD0053	유자 2-1	kg			수량관리제외
+[원재료]	CD0054	우디 3-8	kg			수량관리제외
+[원재료]	CD0055	히알루론산나트륨 1.4	kg			수량관리제외
+[원재료]	CD0056	RED VERRIES NATCO HYPO	kg			수량관리제외
+[부재료]	CD0057	함소아 용기 펌프캡				수량관리제외
+[제품]	CEGCM03001C0	Tea tree Feminine Mist	30ml	티트리카밍페미닌미스트30ml 영문		수량관리대상
+[제품]	CEGWF05001C0	Tea tree Feminine Foam Wash	50ml	티트리페미닌폼워시50ml 영문		수량관리대상
+[제품]	CEGWF16001C0	Tea tree Feminine Foam Wash	160ml	티트리페미닌폼워시160ml 영문		수량관리대상
+[상품]	CENCT02501A0	Wettrust Tea Tree Feminine Cleansing Tissue	25PCS	티트리 페미닌 티슈 25p		수량관리대상
+[제품]	CINI000301C0	INCLEAR	3PCS	인클리어3P(하나미스이)-인도네시아		수량관리대상
+[제품]	CINI001001C0	INCLEAR	10PCS	인클리어10P(하나미스이)-인도네시아		수량관리대상
+[제품]	CINI003001C0	INCLEAR	30PCS	인클리어30P(하나미스이)-인도네시아		수량관리대상
+[제품]	CJPFW16501C0	FEMWASH	165ml	펨워시165ml		수량관리대상
+[제품]	CJPOF16001C0	Outclear Feminine Foam wash	160ml	아웃클리어페미닌폼워시160ml		수량관리대상
+[제품]	CKRAL00101A0	Innergarm Aroma Lavender Inner Balancing Gel 1p	1PCS	이너감 아로마라벤더이너밸런싱젤 1p		수량관리대상
+[제품]	CKRAL00201A0	Innergarm Aroma Lavender Inner Balancing Gel 2P	2PCS	이너감 아로마라벤더이너밸런싱젤 2p		수량관리대상
+[제품]	CKRAL00601A0	Innergarm Aroma Lavender Inner Balancing Gel 6P	6PCS	이너감 아로마라벤더이너밸런싱젤 6p		수량관리대상
+[제품]	CKRAL00601A1	Innergarm Aroma Lavender Inner Balancing Gel 6P (뉴단상자)	6PCS	이너감 아로마라벤더이너밸런싱젤 6p		수량관리대상
+[제품]	CKRAP00101A0	Innergarm Aroma Peach Inner Balancing Gel 1p	1PCS	이너감 아로마피치이너밸런싱젤 1p		수량관리대상
+[제품]	CKRAP00201A0	Innergarm Aroma Peach Inner Balancing Gel 2P	2PCS	이너감 아로마피치이너밸런싱젤 2p		수량관리대상
+[제품]	CKRAP00601A0	Innergarm Aroma Peach Inner Balancing Gel 6P	6PCS	이너감 아로마피치이너밸런싱젤 6p		수량관리대상
+[제품]	CKRAP00601A1	Innergarm Aroma Peach Inner Balancing Gel 6P (뉴단상자)	6PCS	이너감 아로마피치이너밸런싱젤 6p		수량관리대상
+[제품]	CKRCM03001A0	Wettrust Tea Tree Calming Feminine Mist	30ml	웨트러스트티트리카밍페미닌미스트30ml		수량관리대상
+[제품]	CKRCM10001A0	Innergarm Veagn Cooling For men Foam wash 100ml	100ml	이너감 비건쿨링포맨 폼워시 100ml		수량관리대상
+[제품]	CKRCO00101B0	Care Cella ORGEL	1PCS	케어셀라 오르겔 1p		수량관리대상
+[제품]	CKRCO01001B0	Care Cella ORGEL	10PCS	케어셀라 오르겔 10p		수량관리대상
+[상품]	CKRCT00101A2	Wettrust Tea Tree Feminine Cleansing Tissue	1PCS			수량관리대상
+[상품]	CKRCT00501A2	Wettrust Tea Tree Feminine Cleansing Tissue	5PCS			수량관리대상
+[상품]	CKRCT01001A2	Wettrust Tea Tree Feminine Cleansing Tissue	10PCS			수량관리대상
+[상품]	CKRCT02501A2	Wettrust Tea Tree Feminine Cleansing Tissue	25PCS			수량관리대상
+[상품]	CKRCT05001A2	Wettrust Tea Tree Feminine Cleansing Tissue	50PCS			수량관리대상
+[제품]	CKRG000102A0	GOLD	1PCS			수량관리대상
+[제품]	CKRG000103A0	GOLD	1PCS			수량관리대상
+[제품]	CKRG000302A0	GOLD	3PCS			수량관리대상
+[제품]	CKRG000303A0	GOLD	3PCS			수량관리대상
+[제품]	CKRG000303A9	GOLD	3PCS			수량관리대상
+[제품]	CKRG000601B0	GOLD (미플러스)	6PCS			수량관리대상
+[제품]	CKRG000603A0	GOLD (WTK)	6PCS			수량관리대상
+[제품]	CKRG001002A0	GOLD	10PCS			수량관리대상
+[제품]	CKRG001003A0	GOLD	10PCS			수량관리대상
+[제품]	CKRG001003A9	GOLD	10PCS			수량관리대상
+[제품]	CKRG003003A0	GOLD	30PCS			수량관리대상
+[제품]	CKRG003003A9	GOLD	30PCS			수량관리대상
+[제품]	CKRG010003A0	GOLD	100PCS			수량관리대상
+[제품]	CKRI000102A0	INCLEAR	1PCS			수량관리대상
+[제품]	CKRI000103A0	INCLEAR	1PCS			수량관리대상
+[제품]	CKRI000302A0	INCLEAR	3PCS			수량관리대상
+[제품]	CKRI000303A0	INCLEAR	3PCS			수량관리대상
+[제품]	CKRI000601B0	INCLEAR (미플러스)	6PCS			수량관리대상
+[제품]	CKRI000603A0	INCLEAR (WTK)	6PCS			수량관리대상
+[제품]	CKRI001002A0	INCLEAR	10PCS			수량관리대상
+[제품]	CKRI001003A0	INCLEAR	10PCS			수량관리대상
+[제품]	CKRI002003A0	INCLEAR	20PCS			수량관리대상
+[제품]	CKRI010003A0	INCLEAR	100PCS			수량관리대상
+[제품]	CKRIC00101A0	Inner感 Feminine Cleansing Gel 1P	1PCS			수량관리대상
+[제품]	CKRIC00301A0	Inner感 Feminine Cleansing Gel 3P	3PCS	이너감 페미닌클렌징젤 3p(리뉴얼)		수량관리대상
+[제품]	CKRIC00302C0	Inner感 Feminine Cleansing Gel 3P	3PCS			수량관리대상
+[제품]	CKRIC00601B0	Inner感 Feminine Cleansing Gel 6P	6PCS			수량관리대상
+[제품]	CKRIC01001A0	Inner感 Feminine Cleansing Gel	10PCS	이너감 페미닌클렌징젤 10p(몽고)		수량관리대상
+[제품]	CKRIC01002C0	Inner感 Feminine Cleansing Gel	10PCS			수량관리대상
+[제품]	CKRIC02001A0	Inner感 Feminine Cleansing Gel	20PCS	이너감 페미닌클렌징젤 20p(리뉴얼)		수량관리대상
+[제품]	CKRIC03001A0	Inner感 Feminine Cleansing Gel	30PCS			수량관리대상
+[제품]	CKRIC03002C0	Inner感 Feminine Cleansing Gel	30PCS			수량관리대상
+[제품]	CKRIC05001A0	Inner感 Feminine Cleansing Gel	50PCS			수량관리대상
+[제품]	CKRIC06001A0	Inner感 Feminine Cleansing Gel	60PCS			수량관리대상
+[제품]	CKRIE00101A0	Inner感 Multicare Essence Gel	1PCS			수량관리대상
+[제품]	CKRIE00301A0	Inner感 Multicare Essence Gel	3PCS	이너감 멀티케어에센스젤 3p(리뉴얼)		수량관리대상
+[제품]	CKRIE01001A0	Inner感 Multicare Essence Gel	10PCS	이너감 멀티케어에센스젤 10p(몽고)		수량관리대상
+[제품]	CKRIE03001A0	Inner感 Multicare Essence Gel	30PCS	이너감 멀티케어에센스젤 30p리뉴얼		수량관리대상
+[제품]	CKRIE03001AC	Inner感 Multicare Essence Gel[중국용기]	30PCS	이너감멀티케어에센스젤 30p 중국용기		수량관리대상
+[제품]	CKRIE03002A0	Inner感 Multicare Essence Gel(GPGA)	30PCS			수량관리대상
+[제품]	CKRIE06001A0	Inner感 Multicare Essence Gel	60PCS	이너감 멀티케어에센스젤 60p리뉴얼		수량관리대상
+[제품]	CKRIE06001A9	Inner感 Multicare Essence Gel (Bulk)	60PCS			수량관리대상
+[제품]	CKRIE06001AC	Inner感 Multicare Essence Gel[중국용기]	60PCS	이너감멀티케어에센스젤 60p 중국용기		수량관리대상
+[제품]	CKRIM00101A0	Inner感 Moisturizing Gel	1PCS			수량관리대상
+[제품]	CKRIM00101A1	Inner感 Moisturizing Gel	1PCS			수량관리대상
+[제품]	CKRIM00101AH	Inner感 Moisturizing Gel S(High Viscovisity)	1PCS			수량관리대상
+[제품]	CKRIM00301A0	Inner感 Moisturizing Gel	3PCS	이너감 모이스처라이징젤 3p(리뉴얼)		수량관리대상
+[제품]	CKRIM00301AC	Inner感 Moisturizing Gel[중국용기]	3PCS	이너감모이스처라이징젤3p 중국용기		수량관리대상
+[제품]	CKRIM01001A0	Inner感 Moisturizing Gel	10PCS			수량관리대상
+[제품]	CKRIM03001A0	Inner感 Moisturizing Gel	30PCS			수량관리대상
+[제품]	CKRIM06001A0	Inner感 Moisturizing Gel	60PCS			수량관리대상
+[제품]	CKRIM06001AH	Inner感 Moisturizing Gel S(High Viscovisity)	60PCS			수량관리대상
+[제품]	CKRIM10001A0	Inner感 Body Massage Gel	100ml			수량관리대상
+[제품]	CKRIM12001A0	Inner感 Moisturizing Gel	120PCS			수량관리대상
+[제품]	CKRIM12001A1	Inner感 Moisturizing Gel	120PCS	이너감 모이스처라이징젤 120p		수량관리대상
+[제품]	CKRIM12001AC	Inner感 Moisturizing Gel[중국용기]	120PCS	이너감모이스처라이징젤120p 중국용기		수량관리대상
+[제품]	CKRIM20001A0	Inner感 Moisturizing Gel	200PCS	이너감 모이스처라이징젤 200p		수량관리대상
+[제품]	CKRIM20001AC	Inner感 Moisturizing Gel[중국용기]	200PCS	이너감모이스처라이징젤200p 중국용기		수량관리대상
+[제품]	CKRIM24001A0	Inner感 Moisturizing Gel	240PCS			수량관리대상
+[제품]	CKRIM25001A0	Inner感 Body Massage Gel	250ml			수량관리대상
+[상품]	CKRIS01501A0	Innergarm Vita Serum	15ml			수량관리대상
+[상품]	CKRIS01501A1	Innergarm Vita Serum	15ml	이너감 비타세럼 (리뉴얼)		수량관리대상
+[상품]	CKRIS04001A0	Its Skin Spot Out Clear	40ml			수량관리대상
+[제품]	CKRKF12001C0	Kkotsaem Feminine Gel	120PCS	웨트러스트꽃샘페미닌젤 120p		수량관리대상
+[제품]	CKRKP03001C0	Kkotsaem Prima Gel	30PCS	웨트러스트꽃샘프리마젤 30p(리뉴얼)		수량관리대상
+[제품]	CKRKR02001C0	Kkotsaem Refresh Gel	20PCS	꽃샘 리플레쉬젤 20p		수량관리대상
+[제품]	CKRMI00101A0	Inner感 Moisturizing Gel Plus 3.4g	1pcs			수량관리대상
+[제품]	CKRMI10001A0	Inner感 Moisturizing Gel Plus 3.4g	100pcs			수량관리대상
+[제품]	CKROF10001A0	Innergarm Organix Feminine Foam wash 100ml	100ml	이너감 오가닉스페미닌폼워시 100ml		수량관리대상
+[제품]	CKRPH00101A0	PRO-H	1PCS			수량관리대상
+[제품]	CKRPH00301A0	PRO-H	3PCS			수량관리대상
+[제품]	CKRPH01001A0	PRO-H (WTK)	10PCS			수량관리대상
+[제품]	CKRPH01001B0	PRO-H (미플러스)	10PCS			수량관리대상
+[제품]	CKRPH03001A0	PRO-H	30PCS			수량관리대상
+[제품]	CKRPH06001A0	PRO-H	60PCS			수량관리대상
+[제품]	CKRPH10001A0	PRO-H	100PCS			수량관리대상
+[제품]	CKRRA00301C0	RAINBOW 23 AGING	3PCS	국문 레인보우23 에이징3p		수량관리대상
+[제품]	CKRRB00301C0	RAINBOW 23 BEAUTY	3PCS	국문 레인보우23 뷰티3p		수량관리대상
+[제품]	CKRRC00201A0	RECORE Inner Gel 2p (P198)	8PCS	피일구팔 리코어 이너겔 8p		수량관리대상
+[제품]	CKRRM00301C0	RAINBOW 23 MOISTURE	3PCS	국문 레인보우23 모이스처3p		수량관리대상
+[제품]	CKRRP00301C0	RAINBOW 23 PLAIN	3PCS	국문 레인보우23 플레인3p		수량관리대상
+[제품]	CKRRR00301C0	RAINBOW 23 REFRESH	3PCS	국문 레인보우23 리프레쉬3p		수량관리대상
+[제품]	CKRRW00301C0	RAINBOW 23 WARMING	3PCS	국문 레인보우23 워밍3p		수량관리대상
+[제품]	CKRRX00301C0	RAINBOW 23 RELAX	3PCS	국문 레인보우23릴렉스3p		수량관리대상
+[상품]	CKRVBS0201A0	innergarm Vegan Feminine Barrier Biome Cleansing Bar 20g	20g	이너감 비건 베리어 클렌징바 20g		수량관리대상
+[상품]	CKRVBS0201A1	innergarm Vegan Feminine Barrier Biome Cleansing Bar 20g	20g	이너감 비건 베리어 클렌징바 20g		수량관리대상
+[상품]	CKRVBS1001A0	innergarm Vegan Feminine Barrier Biome Cleansing Bar 100g	100g	이너감 비건 베리어 클렌징바 100g		수량관리대상
+[상품]	CKRVDS0201A0	innergarm Vegan Deaging Biome Cleansing Bar 20g	20g	이너감 비건 디에이징 클렌징바 20g		수량관리대상
+[상품]	CKRVDS0201A1	innergarm Vegan D-AG Biome Feminine Cleansing Bar 20g	20g	이너감 비건 디에이지 클렌징바 20g		수량관리대상
+[상품]	CKRVDS1001A0	innergarm Vegan Deaging Biome Cleansing Bar 100g	100g	이너감비건 디에이징 클렌징바 100g		수량관리대상
+[상품]	CKRVDS1001A1	innergarm Vegan D-AG Biome Feminine Cleansing Bar 100g	100g	이너감비건 디에이지 클렌징바 100g		수량관리대상
+[제품]	CKRVF20001A0	Innergarm Vegan Moisture Feminine Foam Wash 200ml	200ml	이너감비건모이스처페미닌폼워시200ml		수량관리대상
+[상품]	CKRVFP0001A0	Innergarm Vegan Enzyme Powder Wash 1p	1p	이너감 비건 엔자임 파우더워시		수량관리대상
+[상품]	CKRVFP0030A0	Innergarm Vegan Enzyme Powder Wash 30p	30p	이너감 비건 엔자임 파우더워시 30p		수량관리대상
+[제품]	CKRVI00101A0	Innergarm Vegan Inner Balancing Gel 1p	1PCS	이너감비건이너밸런싱젤1p		수량관리대상
+[제품]	CKRVI00201A0	Innergarm Vegan Inner Balancing Gel 2p	2PCS	이너감비건이너밸런싱젤2p		수량관리대상
+[제품]	CKRVI00601A0	Innergarm Vegan Inner Balancing Gel 6p	6PCS	이너감비건이너밸런싱젤6p		수량관리대상
+[제품]	CKRVI03001A0	Innergarm Vegan Inner Balancing Gel 30p	30PCS	이너감비건이너밸런싱젤30p		수량관리대상
+[상품]	CKRVIT0051A0	Innergarm vegan feminine Cleansing Tissue 5p	5PCS	이너감 비건 페미닌 클렌징 티슈 5p		수량관리대상
+[상품]	CKRVIT0201A0	Innergarm vegan feminine Cleansing Tissue 20p	20PCS	이너감 비건페미닌 클렌징 티슈 20p		수량관리대상
+[상품]	CKRVLP0040A0	Innergarm Vegan Inner Light Up Oil 40ml	40ml	이너감 비건 라이트업 오일 40ml		수량관리대상
+[제품]	CKRVM00101A0	Innergarm Vegan Moisturizing Gel 1p	1PCS	이너감비건모이스처라이징젤 1P		수량관리대상
+[제품]	CKRVM00601A0	Innergarm Vegan Moisturizing Gel 6p	6PCS	이너감비건모이스처라이징젤 6P		수량관리대상
+[제품]	CKRVM20001A0	Innergarm Vegan Moisture For men Foam Wash 200ml	200ml	이너감비건모이스처포맨폼워시200ml		수량관리대상
+[상품]	CKRVWS0201A0	Innergarm Vegan Woody Biome Feminine Cleansing Bar 20g	20g	이너감 비건 우디 클렌징바 20g		수량관리대상
+[상품]	CKRVWS1001A0	Innergarm Vegan Woody Biome Feminine Cleansing Bar 100g	100g	이너감 비건 우디 클렌징바 100g		수량관리대상
+[상품]	CKRVWYSS1001A0	Innergarm Vegan Biome Feminine Cleansing Bar 100g+100g	[SET]	이너감 비건 우디_유자 클렌징바 세트		수량관리대상
+[상품]	CKRVYS0201A0	Innergarm Vegan Yuza Biome Feminine Cleansing Bar 20g	20g	이너감 비건 유자 클렌징바 20g		수량관리대상
+[상품]	CKRVYS1001A0	Innergarm Vegan Yuza Biome Feminine Cleansing Bar 100g	100g	이너감 비건 유자 클렌징바 100g		수량관리대상
+[제품]	CKRWF05001A1	Wettrust Tea Tree Feminine Foam Wash	50ml			수량관리대상
+[제품]	CKRWF15001A1	Wettrust Tea Tree Feminine Foam Wash	150ml		26000	수량관리대상
+[제품]	CKRWF16001A1	Wettrust Tea Tree Feminine Foam Wash	160ml	웨트러스트티트리페미닌폼워시 160ml		수량관리대상
+[제품]	CKRWH01501A0	Innergarm WH-01 Inner Light Up Cream	15ml	이너감 WH-01 이너 라이트업크림		수량관리대상
+[제품]	CKRYI00101B0	YOUTH intimate care	1PCS			수량관리대상
+[제품]	CKRYI01201B0	YOUTH intimate care	12PCS	유스인티메이트케어 12p		수량관리대상
+[제품]	CKRYI06001B0	YOUTH intimate care	60PCS	유스인티메이트케어 60p		수량관리대상
+[제품]	CNZG000301C0	GOLD	3PCS			수량관리대상
+[제품]	CNZI000301C0	INCLEAR	3PCS			수량관리대상
+[제품]	CNZPH00301C0	PRO-H	3PCS			수량관리대상
+[제품]	CNZPH03001C0	PRO-H	30PCS			수량관리대상
+[제품]	CQTM000201C0	Wettrust Massage Gel Repair Basic	2ml			수량관리대상
+[제품]	CQTM001001C0	Wettrust Massage Gel Repair Basic	10EA			수량관리대상
+[제품]	CQTM100201C0	Wettrust Massage Gel Repair Rose	2ml			수량관리대상
+[제품]	CQTM101001C0	Wettrust Massage Gel Repair Rose	10EA			수량관리대상
+[제품]	CQTM200201C0	Wettrust Massage Gel Repair Warming	2ml			수량관리대상
+[제품]	CQTM201001C0	Wettrust Massage Gel Repair Warming	10EA			수량관리대상
+[원재료]	CRMR01	사급원료	EA			수량관리제외
+[제품]	CRSI000301A0	INCLEAR	3PCS	인클리어 3p - 해외용		수량관리대상
+[제품]	CRSIC00301A0	Inner感 Feminine Cleansing Gel	3PCS			수량관리대상
+[제품]	CRSIE00301A0	Inner感 Multicare Essence Gel	3PCS			수량관리대상
+[제품]	CRSIM00301A0	Inner感 Moisturizing Gel	3PCS			수량관리대상
+[제품]	CRSM005001C0	Wettrust Massage Gel Repair Basic	50ml	리페어베이직마사지젤 50ml(러시아)		수량관리대상
+[제품]	CRSM105001C0	Wettrust Massage Gel Repair Rose	50ml	리페어로즈마사지젤 50ml(러시아)		수량관리대상
+[제품]	CRSM205001C0	Wettrust Massage Gel Repair Warming	50ml	리페어워밍마사지젤 50ml(러시아)		수량관리대상
+[제품]	CSGI001001C0	INCLEAR	10PCS			수량관리대상
+[상품]	CSGWP00101B0	TWO LIPS Wipeout	1PCS			수량관리대상
+[상품]	CSGWP16001B0	TWO LIPS Wipeout	160PCS	투립스 티슈 160P		수량관리대상
+[제품]	CUSI000301C1	INCLEAR	3PCS	인클리어3P(하나미스이)-미국용		수량관리대상
+[제품]	CUSI001001C1	INCLEAR	10PCS	인클리어10P(하나미스이)-미국용		수량관리대상
+[제품]	CVNI000301C0	INCLEAR(베트남)	3PCS	인클리어3P(베트남)		수량관리대상
+[제품]	CVNI001001C0	INCLEAR(베트남)	10PCS	인클리어10P(베트남)		수량관리대상
+[제품]	CVNIC02001A0	Inner感 Feminine Cleansing Gel	20PCS	이너감 페미닌클렌징젤 20p 베트남		수량관리대상
+[제품]	CVNIE03001A0	Inner感 Multicare Essence Gel	30PCS	이너감 멀티케어에센스젤 30p 베트남		수량관리대상
+[제품]	CVNIE06001A0	Inner感 Multicare Essence Gel	60PCS	이너감 멀티케어에센스젤 60p 베트남		수량관리대상
+[제품]	CVNIE06001AC	Inner感 Multicare Essence Gel[중국용기]	60PCS	이너감멀티케어에센스젤60p베트남중국용		수량관리대상
+[제품]	CVNIM12001A0	Inner感 Moisturizing Gel	120PCS	이너감 모이스처라이징젤 120p베트남		수량관리대상
+[제품]	CVNIM12001AC	Inner感 Moisturizing Gel[중국용기]	120PCS	이너감모이스처라이징젤120p베트남중국		수량관리대상
+[제품]	CVNIM20001A0	Inner感 Moisturizing Gel	200PCS	이너감 모이스처라이징젤 200p베트남		수량관리대상
+[제품]	CVNIM20001AC	Inner感 Moisturizing Gel[중국용기]	200PCS	이너감모이스처라이징젤200p베트남중국		수량관리대상
+[제품]	CVNMF16001C0	Misty Pure & Soft Intimate Foam	160ml	미스티퓨어소프트인티메이트폼워시160		수량관리대상
+[제품]	CVNMM03001C0	Misty The Muse Inner Mist	30ml	미스티 더 뮤즈 이너 미스트 30ml		수량관리대상
+[제품]	CkrPh12001A0	PRO-H	120PCS			수량관리대상
+[제품]	DCNI000101C0	INCLEAR	1PCS			수량관리대상
+[제품]	DCNI000301C0	INCLEAR	3PCS			수량관리대상
+[제품]	DCNI001001C0	INCLEAR	10PCS			수량관리대상
+[제품]	DCNIC00101C0	Inner感 Feminine Cleansing Gel	1PCS			수량관리대상
+[제품]	DCNIC00301C0	Inner感 Feminine Cleansing Gel	3PCS	이너감 페미닌클렌징젤 3p(트윈스타)		수량관리대상
+[제품]	DCNIC01001C0	Inner感 Feminine Cleansing Gel	10PCS	이너감 페미닌클렌징젤 10p트윈스타		수량관리대상
+[제품]	DCNIC02001C0	Inner感 Feminine Cleansing Gel	20PCS			수량관리대상
+[제품]	DCNIC06001C0	Inner感 Feminine Cleansing Gel	60PCS			수량관리대상
+[제품]	DCNKR00101C0	Kkotsaem Refresh Gel	1PCS			수량관리대상
+[제품]	DCNKR00301C0	Kkotsaem Refresh Gel	3PCS			수량관리대상
+[제품]	DCNKR01001C0	Kkotsaem Refresh Gel	10PCS			수량관리대상
+[제품]	DCNKR03001C0	Kkotsaem Refresh Gel	30PCS			수량관리대상
+[제품]	DCNKR05001C0	Kkotsaem Refresh Gel	50PCS			수량관리대상
+[부재료]	ETC-360-C50-01	인새라 미스틱360미스트 50ml 캡	EA			수량관리대상
+[부재료]	ETC-360-P50-01	인새라 미스틱360미스트 50ml 펌프	EA			수량관리대상
+[부재료]	ETC-DFP-050-01	닥터페미퓨어YZ케어의료용윤활제 50ml 용기	EA			수량관리대상
+[부재료]	ETC-DFP-050-03	닥터페미퓨어YZ케어의료용윤활제 50ml 용기(3차)	EA			수량관리대상
+[부재료]	ETC-FFW-150-01	페미닌폼워시150ml 펌프+캡	EA			수량관리대상
+[부재료]	ETC-FLW-165-02	프로라보펨워시 165ml 용기(2차)	EA			수량관리대상
+[부재료]	ETC-ING-200-01	이너감청결제 200ml 펌프(공용) 92mm	EA			수량관리대상
+[부재료]	ETC-ING-250-01	이너감바디마사지젤 250ml 펌프	EA			수량관리대상
+[부재료]	ETC-MPG-015-02	미스트폴리글루타믹애씨드15ml리필막캡(2차)	EA			수량관리대상
+[부재료]	ETC-R24-160-02	레디언스24페미닌폼워시 160ml 펌프(128mm)-2차	EA			수량관리대상
+[부재료]	ETC-TCF-030-EN02	티트리카밍페미닌미스트30ml 용기(영문)-2차	EA			수량관리대상
+[부재료]	ETC-TCF-030-TW01	티트리카밍페미닌미스트30ml 용기(영문)대만	EA			수량관리대상
+[부재료]	ETC-TFF-160-EN01	웨트러스트티트리페미닌폼워시160ml(영문) 용기	EA			수량관리대상
+[부재료]	ETC-VCF-100-B01	이너감비건쿨링포맨폼워시 100ml_용기	EA			수량관리대상
+[부재료]	ETC-VCF-100-P01	이너감비건쿨링포맨폼워시 100ml_펌프	EA			수량관리대상
+[부재료]	ETC-WT-C02-CN01	웨트러스트 2mL 캡(공용)(신형)-구매(A형)-중국	EA			수량관리대상
+[부재료]	ETC-WT-C15-C01	웨트러스트 15ml 캡	EA			수량관리대상
+[부재료]	ETC-WT-C15-C03	웨트러스트 15ml 캡 (3차)	EA			수량관리대상
+[부재료]	ETC-WT-C50-01	웨트러스트마사지젤 50ml 캡(공용)-사급	EA			수량관리대상
+[부재료]	ETC-WT-P02-CN01	웨트러스트 2mL밀대-구매(PP)-중국	EA			수량관리대상
+[부재료]	ETC-WT-P15-P01	웨트러스트 15ml 펌프	EA			수량관리대상
+[부재료]	ETC-WT-P30-P01	웨트러스트 30ml 펌프	EA			수량관리대상
+[부재료]	ETC-WT-P30-P02	웨트러스트 30ml 펌프(2차)	EA			수량관리대상
+[부재료]	ETC-WT-R02-CN01	웨트러스트2mL고무속마개(PP용)-중국	EA			수량관리대상
+[부재료]	ETC-WT-S50-01	웨트러스트마사지젤 50ml 리드씰 (공용)	EA			수량관리대상
+[제품]	GCAPB00101C0	pHemme Balance 4ml	1PCS			수량관리대상
+[제품]	GCAPB00701C0	pHemme Balance 4ml	7PCS	펨밸런스4ml 7p		수량관리대상
+[제품]	GCAPC00101C0	pHemme Fresh Vaginal Cleansing Gel	1PCS			수량관리대상
+[제품]	GCAPC01001C0	pHemme Fresh Vaginal Cleansing Gel	10PCS	펨프레쉬바지널클렌징젤10p		수량관리대상
+[제품]	GCAPC01001CC	pHemme Fresh Vagina Cleansing Gel[중국용기]	10PCS	펨프레쉬바지널클렌징젤10p 중국용기		수량관리대상
+[제품]	GCAPC02001C0	pHemme Fresh Vaginal Cleansing Gel	20PCS			수량관리대상
+[제품]	GCAPL00101C0	pHemme Intimate Personal Lubricant Gel	1PCS			수량관리대상
+[제품]	GCAPM00101C0	pHemme Restore Vaginal Moisturizing Gel	1PCS			수량관리대상
+[제품]	GCAPM00102C0	pHemme Revive Vaginal Moisturizing Gel	1PCS			수량관리대상
+[제품]	GCAPM01002C0	pHemme Revive Vaginal Moisturizing Gel	10PCS	펨리바이브바지널모이스처라이징 10p		수량관리대상
+[제품]	GCAPM01002CC	pHemme Revive Vaginal Moisturizing Gel[중국용기]	10PCS	펨리바이브바지널모이스처라이징10p중국		수량관리대상
+[제품]	GCAPM02002C0	pHemme Revive Vaginal Moisturizing Gel	20PCS			수량관리대상
+[제품]	GCNCW00201C0	Innergarm Oriental Herbs Feminine Capsule Wash	2ml			수량관리대상
+[제품]	GCNCW05001C0	Innergarm Oriental Herbs Feminine Capsule Wash	50ml			수량관리대상
+[제품]	GCNCW22001C0	Innergarm Oriental Herbs Feminine Capsule Wash	220ml			수량관리대상
+[제품]	GCNF000101C0	Kkotsaem Feminine	1PCS			수량관리대상
+[제품]	GCNF000301C0	Kkotsaem Feminine	3PCS			수량관리대상
+[제품]	GCNF012001C0	Kkotsaem Feminine	120PCS			수량관리대상
+[제품]	GCNG000101C0	GOLD	1PCS	웨트러스트골드1P 중국용		수량관리대상
+[제품]	GCNG001001C0	GOLD	10PCS	웨트러스트골드10P 중국용		수량관리대상
+[제품]	GCNG001001CB	GOLD	10PCS	웨트러스트골드10P 보세		수량관리대상
+[제품]	GCNG003001C0	GOLD	30PCS	웨트러스트 골드30P 중국용		수량관리대상
+[제품]	GCNG003001CB	GOLD	30PCS	웨트러스트 골드30P 보세		수량관리대상
+[제품]	GCNI000301C0	INCLEAR	3PCS	인클리어3P(하나미스이)-중국용		수량관리대상
+[제품]	GCNI000301CB	INCLEAR	3PCS	인클리어3P(하나미스이)-보세		수량관리대상
+[제품]	GCNI000301CC	INCLEAR[중국용기]	3PCS	인클리어3P(하나미스이)쯔텅중국용기		수량관리대상
+[제품]	GCNI001001C0	INCLEAR	10PCS	인클리어10P(하나미스이)-중국용		수량관리대상
+[제품]	GCNI001001CB	INCLEAR	10PCS	인클리어10P(하나미스이)-보세		수량관리대상
+[제품]	GCNI001001CC	INCLEAR[중국용기]	10PCS	인클리어10P(하나미스이)쯔텅중국용기		수량관리대상
+[제품]	GCNI003001C0	INCLEAR	30PCS	인클리어30P(하나미스이)-중국용		수량관리대상
+[제품]	GCNI003001CB	INCLEAR	30PCS	인클리어30p(하나미스이)-보세		수량관리대상
+[제품]	GCNIE00101C0	Inner感 Multicare Essence Gel	1PCS			수량관리대상
+[제품]	GCNIE00301C0	Inner感 Multicare Essence Gel	3PCS	이너감멀티케어에센스젤 3p(러시아)		수량관리대상
+[제품]	GCNIE01001C0	Inner感 Multicare Essence Gel	10PCS			수량관리대상
+[제품]	GCNIE03001C0	Inner感 Multicare Essence Gel	30PCS			수량관리대상
+[제품]	GCNIE06001C0	Inner感 Multicare Essence Gel	60PCS			수량관리대상
+[제품]	GCNIF00101C0	Innergarm Herb-Ex Revitalizing Gel	1PCS	이너감허브-이엑스 1P 트윈스타		수량관리대상
+[제품]	GCNIF00601C0	Innergarm Herb-Ex Revitalizing Gel	6PCS	이너감허브-이엑스 6P 트윈스타		수량관리대상
+[제품]	GCNIH000101C0	inclear HA10 1p	1PCS	인클리어HA10(중국)		수량관리대상
+[제품]	GCNIH001001C0	inclear HA10	10PCS	인클리어HA10(중국)		수량관리대상
+[제품]	GCNIH001001CB	inclear HA10	10PCS	인클리어 HA 10 (보세)		수량관리대상
+[제품]	GCNIH001001CC	inclear HA10[중국용기]	10PCS	인클리어HA10(중국)중국용기		수량관리대상
+[제품]	GCNILA1001C0	INCLEAR LA5.6	10PCS	인클리어 LA5.6 10P		수량관리대상
+[제품]	GCNILA1001CC	INCLEAR LA5.6[중국용기]	10PCS	인클리어 LA5.6 10P[중국용기]		수량관리대상
+[제품]	GCNIM00101C0	Inner感 Moisturizing Gel	1PCS			수량관리대상
+[제품]	GCNIM00301C0	Inner感 Moisturizing Gel	3PCS	이너감모이스처라이징젤 3p(러시아)		수량관리대상
+[제품]	GCNIM01001C0	Inner感 Moisturizing Gel	10PCS			수량관리대상
+[제품]	GCNIM03001C0	Inner感 Moisturizing Gel	30PCS			수량관리대상
+[제품]	GCNIM06001C0	Inner感 Moisturizing Gel	60PCS			수량관리대상
+[제품]	GCNIM12001C0	Inner感 Moisturizing Gel	120PCS			수량관리대상
+[제품]	GCNIR00101C0	Innergarm Rose-Ex Revitalizing Gel	1PCS	이너감로즈-이엑스 1P 트윈스타		수량관리대상
+[제품]	GCNIR00601C0	Innergarm Rose-Ex Revitalizing Gel	6PCS	이너감로즈-이엑스 6P 트윈스타		수량관리대상
+[제품]	GCNKF00101C0	Kkotsaem Feminine Gel	1PCS			수량관리대상
+[제품]	GCNKF00301C0	Kkotsaem Feminine Gel	3PCS			수량관리대상
+[제품]	GCNKF12001C0	Kkotsaem Feminine Gel	120PCS			수량관리대상
+[제품]	GCNKF24001C0	Kkotsaem Feminine Gel	240PCS			수량관리대상
+[제품]	GCNKF48001C0	Kkotsaem Feminine Gel	480PCS			수량관리대상
+[제품]	GCNKP00101C0	Kkotsaem Prima Gel	1PCS			수량관리대상
+[제품]	GCNKP00301C0	Kkotsaem Prima Gel	3PCS			수량관리대상
+[제품]	GCNKP01001C0	Kkotsaem Prima Gel	10PCS			수량관리대상
+[제품]	GCNKP03001C0	Kkotsaem Prima Gel	30PCS			수량관리대상
+[제품]	GCNKP05001C0	Kkotsaem Prima Gel	50PCS			수량관리대상
+[제품]	GCNP000101C0	Kkotsaem Prima	1PCS			수량관리대상
+[제품]	GCNP000301C0	Kkotsaem Prima	3PCS			수량관리대상
+[제품]	GCNP001001C0	Kkotsaem Prima	10PCS			수량관리대상
+[제품]	GCNP003001C0	Kkotsaem Prima	30PCS			수량관리대상
+[제품]	GCNP005001C0	Kkotsaem Prima	50PCS			수량관리대상
+[제품]	GCNPH00301C0	PRO-H	3PCS			수량관리대상
+[제품]	GCNPH01001C0	PRO-H	10PCS			수량관리대상
+[제품]	GCNPH03001C0	PRO-H	30PCS			수량관리대상
+[제품]	GCNPR00101C0	PRO	1PCS			수량관리대상
+[제품]	GCNPR03001C0	PRO	30PCS	웨트러스트 프로30P 중국용		수량관리대상
+[제품]	GCNPR03001CB	PRO	30PCS	웨트러스트 프로 30P 보세		수량관리대상
+[제품]	GCNPR06001C0	PRO	60PCS	웨트러스트 프로60P(하나미스이)		수량관리대상
+[제품]	GCNPR06001CB	PRO	60PCS	웨트러스트 프로 60P 보세		수량관리대상
+[제품]	GCNPR12001C0	PRO	120PCS	웨트러스트 프로120P 중국용		수량관리대상
+[제품]	GCNPR12001CB	PRO	120PCS	웨트러스트 프로 120P 보세		수량관리대상
+[제품]	GCNRA00101C1	RAINBOW 23 AGING	1PCS			수량관리대상
+[제품]	GCNRA00301C1	RAINBOW 23 AGING	3PCS	중국 레인보우23에이징3P		수량관리대상
+[제품]	GCNRB00101C1	RAINBOW 23 BEAUTY	1PCS			수량관리대상
+[제품]	GCNRB00301C1	RAINBOW 23 BEAUTY	3PCS	중국 레인보우23뷰티3P		수량관리대상
+[제품]	GCNRM00101C1	RAINBOW 23 MOISTURE	1PCS			수량관리대상
+[제품]	GCNRM00301C1	RAINBOW 23 MOISTURE	3PCS	중국 레인보우23모이스처3P		수량관리대상
+[제품]	GCNRP00101C1	RAINBOW 23 PLAIN	1PCS			수량관리대상
+[제품]	GCNRP00301C1	RAINBOW 23 PLAIN	3PCS	중국 레인보우23플레인3P		수량관리대상
+[제품]	GCNRR00101C1	RAINBOW 23 REFRESH	1PCS			수량관리대상
+[제품]	GCNRR00301C1	RAINBOW 23 REFRESH	3PCS	중국 레인보우23리프레쉬3P		수량관리대상
+[제품]	GCNRW00101C1	RAINBOW 23 WARMING	1PCS			수량관리대상
+[제품]	GCNRW00301C1	RAINBOW 23 WARMING	3PCS	중국 레인보우23워밍3P		수량관리대상
+[제품]	GCNRX00101C1	RAINBOW 23 RELAX	1PCS			수량관리대상
+[제품]	GCNRX00301C1	RAINBOW 23 RELAX	3PCS	중국 레인보우23릴렉스3P		수량관리대상
+[제품]	GCNSE00601C0	Innergarm Silver-Ex Revitalizing Gel	6PCS	이너감실버-이엑스 6P 트윈스타		수량관리대상
+[상품]	GCNSR03001C0	Out Clear OIL SERUM	30ml	아웃클리어 오일세럼(중국)		수량관리대상
+[제품]	GJPBG00101C0	BIO GEL [MOISTURIZING GEL 1PCS, BULK]	1PCS	바이오젤 1p (일본)		수량관리대상
+[제품]	GJPBG00301C0	BIO GEL [MOISTURIZING GEL 3PCS]	3PCS	바이오젤 3p (일본)		수량관리대상
+[제품]	GJPBG01001C0	BIO GEL [MOISTURIZING GEL 10PCS]	10PCS	바이오젤 10p (일본)		수량관리대상
+[제품]	GJPBP00101C0	BIOGEL PREMIUM 2.2g[MOISTURIZING GEL1pcs]	1PCS	바이오겔 프리미엄 1p		수량관리대상
+[제품]	GJPBP01001C0	BIOGEL PREMIUM 2.2g[MOISTURIZING GEL10pcs]	10PCS	바이오겔 프리미엄 10p		수량관리대상
+[제품]	GJPCR00101C0	MD CleanRich 4.0g	1PCS			수량관리대상
+[제품]	GJPCR00601C0	MD CleanRich 4.0g	6PCS	엠디 클린리치 6p		수량관리대상
+[제품]	GJPDS00101C0	Dr.Select Placenta Clear Gel 2.9g	1PCS	일본 닥터셀렉트 1p		수량관리대상
+[제품]	GJPDS00401C0	Dr.Select Placenta Clear Gel 2.9g	4PCS	일본 닥터셀렉트 4p		수량관리대상
+[제품]	GJPDS02001C0	Dr.Select Placenta Clear Gel 2.9g	20PCS	일본 닥터셀렉트 20p		수량관리대상
+[제품]	GJPEI00101C0	ESTRE INNER GEL	1PCS	에스트레이너젤 1P		수량관리대상
+[제품]	GJPEI00301C0	ESTRE INNER GEL	3PCS	에스트레이너젤 3P		수량관리대상
+[제품]	GJPEI01001C0	ESTRE INNER GEL	10PCS	에스트레이너젤 10P		수량관리대상
+[제품]	GJPG000101C0	GOLD	1PCS	웨트러스트 골드1P(하나미스이)		수량관리대상
+[제품]	GJPG000301C0	GOLD	3PCS	웨트러스트 골드3P(하나미스이)		수량관리대상
+[제품]	GJPG001001C0	GOLD	10PCS	웨트러스트 골드10P(하나미스이)		수량관리대상
+[제품]	GJPG001001CC	GOLD[중국용기]	10PCS	웨트러스트골드10P(하나미스이)중국용		수량관리대상
+[제품]	GJPG003001C0	GOLD	30PCS	웨트러스트 골드30P(하나미스이)		수량관리대상
+[제품]	GJPG003001CC	GOLD[중국용기]	30PCS	웨트러스트골드30P(하나미스이)중국용		수량관리대상
+[제품]	GJPGJ00101C0	GREEN JELLY [MOISTURIZING GEL 1pcs]	1PCS	웨트러스트 그린젤리 1p		수량관리대상
+[제품]	GJPGJ01001C0	GREEN JELLY [MOISTURIZING GEL 10pcs]	10PCS	웨트러스트 그린젤리 10p (리뉴얼)		수량관리대상
+[상품]	GJPHS01501A0	hanamisui HIKARI VITA SERUM (13%)15ml	15ml	히카리비타세럼 15ml		수량관리대상
+[제품]	GJPMC00101C0	Mamaclear 1p	1PC	마마클리어 1p		수량관리대상
+[제품]	GJPMC00701C0	Mamaclear 7p	7PCS	마마클리어 7p		수량관리대상
+[제품]	GJPMR00101C0	MD MoistureRich 4.0g	1PCS			수량관리대상
+[제품]	GJPMR00601C0	MD MoistureRich 4.0g	6PCS	엠디 모이스처리치 6p		수량관리대상
+[제품]	GJPNA00101C0	Natural	1PCS			수량관리대상
+[제품]	GJPNA20001C0	Natural	200PCS	웨트러스트 네츄럴 200p		수량관리대상
+[제품]	GJPP000101C0	PRO	1PCS			수량관리대상
+[제품]	GJPP000301C0	PRO	3PCS			수량관리대상
+[제품]	GJPP001001C0	PRO	10PCS	웨트러스트 프로 10p		수량관리대상
+[제품]	GJPP003001C0	PRO	30PCS	웨트러스트 프로30P(하나미스이)		수량관리대상
+[제품]	GJPP003001CC	PRO[중국용기]	30PCS	웨트러스트프로30P(하나미스이)중국용		수량관리대상
+[제품]	GJPP006001C0	PRO	60PCS	웨트러스트 프로60P(하나미스이)		수량관리대상
+[제품]	GJPP006001CC	PRO[중국용기]	60PCS	웨트러스트프로60P(하나미스이)중국용		수량관리대상
+[제품]	GJPP010001C0	PRO	100PCS			수량관리대상
+[제품]	GJPP012001C0	PRO	120PCS	웨트러스트 프로120P(하나미스이)		수량관리대상
+[제품]	GJPP012001CC	PRO[중국용기]	120PCS	웨트러스트프로120P(하나미스이)중국		수량관리대상
+[제품]	GJPPH03001C0	PRO-H	30PCS			수량관리대상
+[제품]	GJPPH06001C0	PRO-H	60PCS			수량관리대상
+[제품]	GJPPH10001C0	PRO-H	100PCS			수량관리대상
+[제품]	GJPPI00101C0	ESTRE PURE IN GEL	1PCS	에스트레이너 퓨어 인 젤 1P		수량관리대상
+[제품]	GJPPI01001C0	ESTRE PURE IN GEL	10PCS	에스트레이너 퓨어 인 젤 10P		수량관리대상
+[제품]	GJPPJ00101C0	NEW PINK JELLY	1PCS			수량관리대상
+[제품]	GJPPJ00301C0	NEW PINK JELLY	3PCS			수량관리대상
+[제품]	GJPPJ01001C0	NEW PINK JELLY	10PCS	웨트러스트 뉴핑크젤리 10P		수량관리대상
+[제품]	GJPPP00101C0	PRO PLUS	1PCS			수량관리대상
+[제품]	GJPRA00101C1	RAINBOW 23 AGING	1PCS	일본 레인보우23 에이징1p		수량관리대상
+[제품]	GJPRA00301C1	RAINBOW 23 AGING	3PCS	일본 레인보우23 에이징3p		수량관리대상
+[제품]	GJPRB00101C1	RAINBOW 23 BEAUTY	1PCS	일본 레인보우23 뷰티1p		수량관리대상
+[제품]	GJPRB00301C1	RAINBOW 23 BEAUTY	3PCS	일본 레인보우23 뷰티3p		수량관리대상
+[제품]	GJPRM00101C1	RAINBOW 23 MOISTURE	1PCS	일본 레인보우23 모이스처1p		수량관리대상
+[제품]	GJPRM00301C1	RAINBOW 23 MOISTURE	3PCS	일본 레인보우23 모이스처3p		수량관리대상
+[제품]	GJPRP00101C1	RAINBOW 23 PLAIN	1PCS	일본 레인보우23 플레인1p		수량관리대상
+[제품]	GJPRP00301C1	RAINBOW 23 PLAIN	3PCS	일본 레인보우23 플레인3p		수량관리대상
+[제품]	GJPRR00101C1	RAINBOW 23 REFRESH	1PCS	일본 레인보우23 리프레쉬1p		수량관리대상
+[제품]	GJPRR00301C1	RAINBOW 23 REFRESH	3PCS	일본 레인보우23 리프레쉬3p		수량관리대상
+[제품]	GJPRW00101C1	RAINBOW 23 WARMING	1PCS	일본 레인보우23 워밍1p		수량관리대상
+[제품]	GJPRW00301C1	RAINBOW 23 WARMING	3PCS	일본 레인보우23 워밍3p		수량관리대상
+[제품]	GJPRX00101C1	RAINBOW 23 RELAX	1PCS	일본 레인보우23 릴렉스1p		수량관리대상
+[제품]	GJPRX00301C1	RAINBOW 23 RELAX	3PCS	일본 레인보우23릴렉스3p		수량관리대상
+[제품]	GJPVM00101C0	Wettrust VM	1PCS			수량관리대상
+[제품]	GJPVM00301C0	Wettrust VM	3PCS			수량관리대상
+[제품]	GJPVM01001C0	Wettrust VM	10PCS	웨트러스트 VM 10p (수출)		수량관리대상
+[제품]	GMNRA00101C1	RAINBOW 23 AGING	1PCS			수량관리대상
+[제품]	GMNRA00301C1	RAINBOW 23 AGING	3PCS	몽골 레인보우23에이징 3P		수량관리대상
+[제품]	GMNRB00101C1	RAINBOW 23 BEAUTY	1PCS			수량관리대상
+[제품]	GMNRB00301C1	RAINBOW 23 BEAUTY	3PCS	몽골 레인보우23뷰티 3P		수량관리대상
+[제품]	GMNRM00101C1	RAINBOW 23 MOISTURE	1PCS			수량관리대상
+[제품]	GMNRM00301C1	RAINBOW 23 MOISTURE	3PCS	몽골 레인보우23모이스처 3P		수량관리대상
+[제품]	GMNRP00101C1	RAINBOW 23 PLAIN	1PCS			수량관리대상
+[제품]	GMNRP00301C1	RAINBOW 23 PLAIN	3PCS	몽골 레인보우23플레인 3P		수량관리대상
+[제품]	GMNRR00101C1	RAINBOW 23 REFRESH	1PCS			수량관리대상
+[제품]	GMNRR00301C1	RAINBOW 23 REFRESH	3PCS	몽골 레인보우23리프레쉬 3P		수량관리대상
+[제품]	GMNRW00101C1	RAINBOW 23 WARMING	1PCS			수량관리대상
+[제품]	GMNRW00301C1	RAINBOW 23 WARMING	3PCS	몽골 레인보우23워밍 3P		수량관리대상
+[제품]	GMNRX00101C1	RAINBOW 23 RELAX	1PCS			수량관리대상
+[제품]	GMNRX00301C1	RAINBOW 23 RELAX	3PCS	몽골 레인보우23릴렉스 3P		수량관리대상
+[제품]	GTWCM03001C0	Wettrust Tea Tree Calming Feminine Mist	30ml	티트리카밍페미닌미스트30ml 대만		수량관리대상
+[제품]	GTWCM03001C1	Wettrust Tea Tree Calming Feminine Mist	30ml	티트리카밍페미닌미스트30ml 대만		수량관리대상
+[제품]	GTWG003001C0	GOLD	30PCS			수량관리대상
+[제품]	GTWI000201BS	INCLEAR 2.9g (SANRIO)	2PCS	인클리어2.9g 2P(산리오 대만용)		수량관리대상
+[제품]	GTWI000301C0	INCLEAR	3PCS	인클리어3P(하나미스이)-대만용		수량관리대상
+[제품]	GTWI001001C0	INCLEAR	10PCS	인클리어10P(하나미스이)-대만용		수량관리대상
+[제품]	GTWI003001C0	INCLEAR	30PCS	인클리어30P(하나미스이)-대만용		수량관리대상
+[제품]	GTWOF16001C0	Outclear Feminine Foam wash	160ml	산리오페미닌폼워시160ml(대만용)		수량관리대상
+[제품]	GTWP003001C0	PRO	30PCS			수량관리대상
+[제품]	GTWP006001C0	PRO	60PCS			수량관리대상
+[제품]	GTWP012001C0	PRO	120PCS			수량관리대상
+[제품]	GTWRA00101C1	RAINBOW 23 AGING	1PCS			수량관리대상
+[제품]	GTWRA00301C1	RAINBOW 23 AGING	3PCS	레인보우23에이징3p(대만용)		수량관리대상
+[제품]	GTWRB00101C1	RAINBOW 23 BEAUTY	1PCS			수량관리대상
+[제품]	GTWRB00301C1	RAINBOW 23 BEAUTY	3PCS	레인보우23뷰티3p(대만용)		수량관리대상
+[제품]	GTWRM00101C1	RAINBOW 23 MOISTURE	1PCS			수량관리대상
+[제품]	GTWRM00301C1	RAINBOW 23 MOISTURE	3PCS	레인보우23모이스처3p(대만용)		수량관리대상
+[제품]	GTWRP00101C1	RAINBOW 23 PLAIN	1PCS			수량관리대상
+[제품]	GTWRP00301C1	RAINBOW 23 PLAIN	3PCS	레인보우23플레인3p(대만용)		수량관리대상
+[제품]	GTWRP00301CC	RAINBOW 23 PLAIN[중국용기]	3PCS	레인보우23플레인3p(대만용)중국용기		수량관리대상
+[제품]	GTWRR00101C1	RAINBOW 23 REFRESH	1PCS			수량관리대상
+[제품]	GTWRR00301C1	RAINBOW 23 REFRESH	3PCS	레인보우23리프레시3p(대만용)		수량관리대상
+[제품]	GTWRW00101C1	RAINBOW 23 WARMING	1PCS			수량관리대상
+[제품]	GTWRW00301C1	RAINBOW 23 WARMING	3PCS	레인보우23워밍3p(대만용)		수량관리대상
+[제품]	GTWRX00101C1	RAINBOW 23 RELAX	1PCS			수량관리대상
+[제품]	GTWRX00301C1	RAINBOW 23 RELAX	3PCS	레인보우23릴렉스3p(대만용)		수량관리대상
+[상품]	GTWVA00601C0	Wettrust VA	6PCS	대만 웨트러스트VA 6P		수량관리대상
+[상품]	GTWWP00501B0	Outclear Feminine cleansing wipes	5PCS	아웃클리어페미닌클렌징와입스(대만용)		수량관리대상
+[부재료]	IBX-INC-006-01	인클리어 6p(의료기기) 국내용인박스	EA			수량관리대상
+[부재료]	IBX-INS-000-N01	이너수 IB(의료기기)162*170*180_무지	EA			수량관리대상
+[부재료]	IBX-LUO-40ml-01	이너감라이트업오일 40ml 인박스(160*160*100)	EA			수량관리대상
+[부재료]	IBX-LUO-40ml-02	이너감라이트업오일 40ml 인박스(245*330*105)	EA			수량관리대상
+[부재료]	IBX-P198-000-01	피일구팔리코어이너겔 인박스	EA			수량관리대상
+[부재료]	IBX-PHE-000-01	펨(pHemme)캐나다 IB(153*114*182)-사급	EA			수량관리대상
+[부재료]	IBX-SGC-000-01	쉬즈궁청수인(여성청결제)IB(153*114*182)	EA			수량관리대상
+[부재료]	IBX-SRM-015-01	쉬즈레디미스트360 15ml본품IB-185*140*130	EA			수량관리대상
+[부재료]	IBX-SRM-R15-01	쉬즈레디미스트360 15ml리필IB-185*140*100	EA			수량관리대상
+[부재료]	IBX-WT-000-01	웨트러스트 IB 공용(162*120*180)-1번(사급)	EA			수량관리대상
+[부재료]	IBX-WT-000-M01	웨트러스트 IB 공용(240*160*185)-메디	EA			수량관리대상
+[부재료]	IBX-WT-000-N01	웨트러스트 IB 공용 - 1번(무지)-사급	EA			수량관리대상
+[부재료]	IBX-WT-012-01	웨트러스트 12p 인박스(162*240*180)	EA			수량관리대상
+[부재료]	IBX-WT-050-01	웨트러스트마사지젤 50ml IB (공용)	EA			수량관리대상
+[부재료]	IBX-WT-050-N01	웨트러스트마사지젤 50ml IB (공용)-무지	EA			수량관리대상
+[부재료]	IND-CMS-000-01	셀로맥스시크릿질세정기 설명서	EA			수량관리대상
+[부재료]	IND-DEF-000-02	닥터에디션페미퓨어이너케어 설명서(2차)	EA			수량관리대상
+[부재료]	IND-DFP-000-04	닥터페미퓨어YZ케어질세정기(의료기기) 설명서(4차)	EA			수량관리대상
+[부재료]	IND-DSP-004-02	닥터셀렉트플라센타클리너젤 2.9g 4p 설명서(2차)	EA			수량관리대상
+[부재료]	IND-DSP-020-01	닥터셀렉트플라센타클리너젤 2.9g 20p 설명서	EA			수량관리대상
+[부재료]	IND-ESP-000-01	에스트레이너퓨어인젤 설명서	EA			수량관리대상
+[부재료]	IND-FBL-007-03	펨밸런스 4ml 7p 설명서-3차(사급)	EA			수량관리대상
+[부재료]	IND-FCL-005-01	펨클리어5P설명서	EA			수량관리대상
+[부재료]	IND-FFR-010-01	펨프레쉬바지널클렌징젤10p설명서(캐나다)-접이변경	EA			수량관리대상
+[부재료]	IND-FFV-010-02	펨프레쉬바지널클렌징젤10p설명서(캐나다)-접이변경-사급(2차)	EA			수량관리대상
+[부재료]	IND-FRV-010-03	펨리바이브바지널모이스처라이징10p설명서(3차)-사급	EA			수량관리대상
+[부재료]	IND-HMD-000-01	해피문데이이너케어질세정기 설명서	EA			수량관리대상
+[부재료]	IND-INC-000-07	인클리어(하나미스이)공용설명서-7차	EA			수량관리대상
+[부재료]	IND-INC-000-B01	인클리어보세_설명서(단면)_공용	EA			수량관리대상
+[부재료]	IND-INC-000-CN04	인클리어 공용 설명서 (중문) - 간체(4차)-사급	EA			수량관리대상
+[부재료]	IND-INC-000-KH01	인클리어 캄보디아용 설명서(공용)	EA			수량관리대상
+[부재료]	IND-INC-000-TW03	인클리어(하나미스이)설명서 - 대만용(3차)	EA			수량관리대상
+[부재료]	IND-INC-000-TW04	인클리어(하나미스이)설명서 - 대만용(4차)-사급	EA			수량관리대상
+[부재료]	IND-INC-2.9g-03	인클리어 2.9g 2P 설명서(3차)-사급	EA			수량관리대상
+[부재료]	IND-INC-HA10-01	인클리어HA10 설명서	EA			수량관리대상
+[부재료]	IND-INC-HA10-B01	인클리어HA10_보세_설명서	EA			수량관리대상
+[부재료]	IND-INC-J03-01	인클리어(좋은느낌)-의료 3p 설명서	EA			수량관리대상
+[부재료]	IND-INC-LA5.6-01	인클리어LA5.6(중국) 설명서	EA			수량관리대상
+[부재료]	IND-INC-MD7-KR01	인클리어 국내용 설명서(공용)-의료(7차)-인클리어국문설명서(사급)	EA			수량관리대상
+[부재료]	IND-INC-MD7-KR02	인클리어 국내용 설명서(공용)-의료(7차)-인클리어국문설명서(사급)-2차	EA			수량관리대상
+[부재료]	IND-INS-000-05	이너수 설명서(의료기기)-5차	EA			수량관리대상
+[부재료]	IND-LETS-M6-01	렛츠인클리어 설명서(공용)-의료기기(6차)(WT)-사급	EA			수량관리대상
+[부재료]	IND-LETS-M6-02	렛츠인클리어 설명서(공용)-의료기기(6차)(WT)-사급-2차	EA			수량관리대상
+[부재료]	IND-LUO-15ml-01	이너감이너라이트업 15ml 설명서	EA			수량관리대상
+[부재료]	IND-MCR-006-01	엠디클린리치 6p 설명서	EA			수량관리대상
+[부재료]	IND-MDS-000-03	메디수 설명서(의료기기)-3차	EA			수량관리대상
+[부재료]	IND-MIB-006-01	이너감메디이너밸런싱젤 6p 설명서	EA			수량관리대상
+[부재료]	IND-MIB-006-02	이너감메디이너밸런싱젤 6p 설명서(사급)-2차	EA			수량관리대상
+[부재료]	IND-MMC-007-01	마마클리어7P설명서	EA			수량관리대상
+[부재료]	IND-MMR-006-01	엠디모이스처리치 6p 설명서	EA			수량관리대상
+[부재료]	IND-RAEL-003-06	라엘이너케어젤 3p 설명서_6차(사급)	EA			수량관리대상
+[부재료]	IND-RBW-003-TW01	레인보우23 3p 설명서(공용)대만용	EA			수량관리대상
+[부재료]	IND-RINC-000-KR02	레이델인클리어 국내용 설명서(공용)-의료(2차)	EA			수량관리대상
+[부재료]	IND-RLETS-000-KR02	레이델렛츠인클리어 국내용 설명서(공용)-의료(2차)	EA			수량관리대상
+[부재료]	IND-YND-000-02	아나덴Y나디브데일리케어 설명서(2차)	EA			수량관리대상
+[부재료]	IND-YNM-004-02	아나덴Y나디브매직케어 4p 설명서(2차)	EA			수량관리대상
+[제품]	MEGI000301C0	wettrust inclear 1.7g	3pcs			수량관리대상
+[제품]	MEGI001001C0	wettrust inclear 1.7g	10pcs			수량관리대상
+[상품]	MEGVA00601C0	Wettrust VA	6PCS			수량관리대상
+[상품]	MEGVA96001C0	Wettrust VA	960PCS			수량관리대상
+[제품]	MEGVM00301C0	wettrust Vaginal Moisturizer 1.7g	3pcs			수량관리대상
+[제품]	MENI000301A0	INCLEAR	3PCS	인클리어3P(하나미스이)-러시아		수량관리대상
+[제품]	MEUWM00101C0	Wettrust Vaginal Moisturizing Gel	1PCS			수량관리대상
+[제품]	MEUWM00301C0	Wettrust Vaginal Moisturizing Gel	3PCS	웨트러스트 VM 3p		수량관리대상
+[제품]	MJPFC00101C0	FEMCLEAR	1PCS	펨클리어 1P		수량관리대상
+[제품]	MJPFC00501C0	FEMCLEAR	5PCS	펨클리어 5P		수량관리대상
+[제품]	MJPI000101BS	INCLEAR 2.9g (SANRIO) 1p	1PCS	인클리어 2.9g 1P(산리오)		수량관리대상
+[제품]	MJPI000101C0	INCLEAR	1PCS	일본 인클리어 1p		수량관리대상
+[제품]	MJPI000101C2	INCLEAR 2.9g	1PCS			수량관리대상
+[제품]	MJPI000101C3	INCLEAR 4.0g	1PCS			수량관리대상
+[제품]	MJPI000201BS	INCLEAR 2.9g (SANRIO)	2PCS	인클리어 2.9g 2P(산리오)		수량관리대상
+[제품]	MJPI000201C2	INCLEAR 2.9g	2PCS	인클리어 2.9g 2P(대용량)		수량관리대상
+[제품]	MJPI000301C0	INCLEAR	3PCS	인클리어3P(하나미스이)-리뉴얼		수량관리대상
+[제품]	MJPI000301C1	INCLEAR(알프레샤)	3PCS	인클리어3P(하나미스이)-리뉴얼		수량관리대상
+[제품]	MJPI000301CC	INCLEAR(알프레샤)[중국용기]	3PCS	인클리어3P(하나미스이)중국용기		수량관리대상
+[제품]	MJPI0003S1CC	INCLEAR[중국용기]	3PCS	인클리어3P(하나미스이)중국용기		수량관리대상
+[제품]	MJPI000601C3	INCLEAR 4.0g	6PCS			수량관리대상
+[제품]	MJPI001001C0	INCLEAR	10PCS	인클리어10P(하나미스이)-리뉴얼		수량관리대상
+[제품]	MJPI001001C1	INCLEAR(알프레샤)	10PCS	인클리어10P(하나미스이)-리뉴얼		수량관리대상
+[제품]	MJPI001001CC	INCLEAR(알프레샤)[중국용기]	10PCS	인클리어10P(하나미스이)중국용기		수량관리대상
+[제품]	MJPI0010S1CC	INCLEAR[중국용기]	10PCS	인클리어10P(하나미스이)중국용기		수량관리대상
+[제품]	MJPI003001C1	INCLEAR(알프레샤)	30PCS	인클리어30p (하나미스이)		수량관리대상
+[제품]	MJPI003001CC	INCLEAR(알프레샤)[중국용기]	30PCS	인클리어30P(하나미스이)중국용기		수량관리대상
+[제품]	MJPI0030S1CC	INCLEAR[중국용기]	30PCS	인클리어30P(하나미스이)중국용기		수량관리대상
+[제품]	MJPIP00101C0	INCLEAR PREMIUM 1.7g+2.9g	1PCS	인클리어 프리미엄 1.7g+2.9g		수량관리대상
+[제품]	MJPIP00501C0	INCLEAR PREMIUM 1.7g-3pcs/2.9g-2pcs	5PCS	인클리어 프리미엄 1.7g+2.9g		수량관리대상
+[제품]	MJPPJ00101C0	PINK JELLY	1PCS			수량관리대상
+[제품]	MJPPJ00301C0	PINK JELLY	3PCS			수량관리대상
+[제품]	MJPPJ01001C0	PINK JELLY	10PCS			수량관리대상
+[상품]	MJPVA00101C0	Wettrust VA	1PCS			수량관리대상
+[상품]	MJPVA00103C0	ELTRUST VA	1PCS	일본 엘트러스트 VA 1P		수량관리대상
+[상품]	MJPVA00201C0	Wettrust VA	2PCS	일본 웨트러스트 VA 2P		수량관리대상
+[상품]	MJPVA00601C0	Wettrust VA	6PCS	일본 웨트러스트 VA 6P		수량관리대상
+[상품]	MJPVA02103C0	ELTRUST VA	21PCS	일본 엘트러스트 VA 21P		수량관리대상
+[제품]	MKRAI00101B0	라엘 이너케어 젤_질세정기 1p	1PCS	라엘 이너케어 젤 1PCS		수량관리대상
+[제품]	MKRAI00301B0	라엘 이너케어 젤_질세정기	3PCS	라엘 이너케어 젤 3PCS		수량관리대상
+[상품]	MKRBV00101B0	더모픽스질정 VA	1PCS			수량관리대상
+[제품]	MKRCM00301B0	셀로맥스 시크릿 이너케어 3p	3PCS	셀로맥스 3p(의료기기)(질세정기)		수량관리대상
+[제품]	MKRDC00101BF	Dr. Femi Pure YZ케어 질세정기	1PCS	닥터페미퓨어YZ케어질세정기 1p		수량관리대상
+[제품]	MKRDC00301BF	Dr. Femi Pure YZ케어 질세정기	3PCS	닥터페미퓨어YZ케어질세정기 3p		수량관리대상
+[제품]	MKRDC01201BF	Dr. Femi Pure YZ케어 질세정기	12PCS	닥터페미퓨어YZ케어질세정기 12p		수량관리대상
+[제품]	MKRDE01001BF	Dr.Edition FemiPure Inner Care	10PCS	닥터에디션 페미퓨어 이너케어 10p		수량관리대상
+[제품]	MKRDV00101BF	Dr. Femi Pure YZ케어 의료용윤활제	1PCS	닥터페미퓨어YZ케어의료용윤활제 1p		수량관리대상
+[제품]	MKRDV00301BF	Dr. Femi Pure YZ케어 의료용윤활제	3PCS	닥터페미퓨어YZ케어의료용윤활제 3p		수량관리대상
+[제품]	MKRDV01201BF	Dr. Femi Pure YZ케어 의료용윤활제	12PCS	닥터페미퓨어YZ케어의료용윤활제 12p		수량관리대상
+[제품]	MKRDV05001BF	Dr. Femi Pure YZ케어 의료용윤활제	50ml	닥터페미퓨어YZ케어의료용윤활제50ml		수량관리대상
+[제품]	MKRFI00601B0	FemiRosa Intima Gel	6PCS	페미로사 인티마 젤 6개입		수량관리대상
+[제품]	MKRI000101A0	INCLEAR	1PCS			수량관리대상
+[제품]	MKRI000101B0	INCLEAR(올리브영)	1PCS	인클리어(올리브영) 1P(의료)		수량관리대상
+[제품]	MKRI000101BH	INCLEAR(해피문데이)	1PCS	인클리어-해피문데이 1P(의료)		수량관리대상
+[제품]	MKRI000101BO	INCLEAR(아워팜)	1PCS	인클리어-아워팜 1P(의료)		수량관리대상
+[제품]	MKRI000102A0	INCLEAR( 보령 )	1PCS			수량관리대상
+[제품]	MKRI000301A0	INCLEAR 3p - 국내용(의료)	3PCS	인클리어 3p (국내)		수량관리대상
+[제품]	MKRI000301A9	INCLEAR(비매품)	3PCS			수량관리대상
+[제품]	MKRI000301BH	INCLEAR(해피문데이)	3PCS	인클리어-해피문데이 3P(의료)		수량관리대상
+[제품]	MKRI000302A0	INCLEAR( 보령 )	3PCS	인클리어 3p 국내용-(의료-보령)		수량관리대상
+[제품]	MKRI000302CB	INCLEAR( 면세 )	3PCS	인클리어 3p 국내용-(의료-면세)		수량관리대상
+[제품]	MKRI000401B0	INCLEAR(약국용)	4PCS	인클리어(약국용) 4P(의료)		수량관리대상
+[제품]	MKRI000401BO	INCLEAR(아워팜)	4PCS	인클리어-아워팜 4P(의료)		수량관리대상
+[제품]	MKRI000501A0	INCLEAR(올리브영 5P)	5PCS	인클리어 5p - 국내 올리브영		수량관리대상
+[제품]	MKRI000601A0	INCLEAR	6PCS	인클리어 6p - 국내용 (의료)		수량관리대상
+[제품]	MKRI001001A0	INCLEAR	10PCS	인클리어 10p - 국내용 (의료)		수량관리대상
+[제품]	MKRI001001BH	INCLEAR(해피문데이)	10PCS	인클리어-해피문데이 10P(의료)		수량관리대상
+[제품]	MKRI001002A0	INCLEAR( 보령 )	10PCS	인클리어 10p 국내용-(의료-보령)		수량관리대상
+[제품]	MKRI001002CB	INCLEAR( 면세 )	10PCS	인클리어 10p 국내용-(의료-면세)		수량관리대상
+[제품]	MKRI001201A0	INCLEAR(9+3)	12PCS	인클리어 12p - 국내용 (의료)		수량관리대상
+[제품]	MKRI340101A0	INCLEAR 3.4g	1PC	인클리어 3.4g - 국내용		수량관리대상
+[제품]	MKRIA00601A0	INCLEAR VA	6PCS	인클리어VA 6P		수량관리대상
+[상품]	MKRIA01001BH	VA (해피문데이)	10PCS	VA - 해피문데이 10P(의료)		수량관리대상
+[상품]	MKRIA01201A0	INCLEAR VA	12PCS	인클리어VA 12P		수량관리대상
+[제품]	MKRIH00031BH	해피문데이 질세정기 3p	3PCS	해피문데이 세이프 질세정기 3p		수량관리대상
+[제품]	MKRIH00101BH	해피문데이 질세정기 10p	10PCS	해피문데이 세이프 질세정기 10p		수량관리대상
+[상품]	MKRIH01001BH	해피문데이 질정주입기 10p	10PCS	해피문데이 세이프 질정주입기 10p		수량관리대상
+[제품]	MKRIM00301A0	innergarm Medi Inner balancing gel 2+1	3PCS	이너감 메디 이너밸런싱젤 2+1		수량관리대상
+[제품]	MKRIM00601A0	innergarm Medi Inner balancing gel 4+2	6PCS	이너감 메디 이너밸런싱젤 4+2		수량관리대상
+[제품]	MKRIS00101B0	INNER-SU	1PCS	이너수 1p(의료기기)(질세정기)		수량관리대상
+[제품]	MKRIS00101BH	MEDI-SU(병원용)	1PCS			수량관리대상
+[제품]	MKRIS00201B0	INNER-SU	2PCS	이너수 2p(의료기기)(질세정기)		수량관리대상
+[제품]	MKRIS00301BH	MEDI-SU(병원용)	3PCS	메디수(병원용) 3p		수량관리대상
+[제품]	MKRIS00801B0	INNER-SU	8PCS	이너수 8p(의료기기)(질세정기)		수량관리대상
+[제품]	MKRIS01201B0	INNER-SU	12PCS	이너수 12p(의료기기)(질세정기)		수량관리대상
+[제품]	MKRIS01201BH	MEDI-SU(병원용)	12PCS	메디수(병원용) 12p		수량관리대상
+[제품]	MKRLI00101A1	Let`s INCLEAR 3.4g	1PCS	렛츠인클리어 1p (3.4g)		수량관리대상
+[제품]	MKRLI00201A1	Let`s INCLEAR 3.4g	2PCS	렛츠인클리어 2p (3.4g)		수량관리대상
+[제품]	MKRLI00201BH	Let`s INCLEAR 3.4g(해피문데이)	2PCS			수량관리대상
+[제품]	MKRLI00301A0	Let`s INCLEAR 3.4g(올리브영 3P)	3PCS	렛츠인클리어 3p - 국내 올리브영		수량관리대상
+[제품]	MKRLI00901A1	Let`s INCLEAR 3.4g	9PCS	렛츠인클리어 9p (3.4g)		수량관리대상
+[제품]	MKRLI01201A1	Let`s INCLEAR 3.4g	12PCS	렛츠인클리어 12p (3.4g)		수량관리대상
+[제품]	MKRLI01201BH	Let`s INCLEAR 3.4g(해피문데이)	12PCS			수량관리대상
+[제품]	MKRMM00101B0	마미케티 MEDI-SU	1PCS	마미케티 메디수 질세정기 1p		수량관리대상
+[제품]	MKRMM00301B0	마미케티 MEDI-SU	3PCS	마미케티 메디수 질세정기 3p		수량관리대상
+[제품]	MKRMM01201B0	마미케티 MEDI-SU	12PCS	마미케티 메디수 질세정기 12p		수량관리대상
+[제품]	MKRND00101B0	아나덴 Y 나디브 데일리 케어	1PCS			수량관리대상
+[제품]	MKRND00301B0	아나덴 Y 나디브 데일리 케어	3PCS	아나덴Y나디브데일리케어 3p		수량관리대상
+[제품]	MKRND01001B0	아나덴 Y 나디브 데일리 케어	10PCS	아나덴Y나디브데일리케어 10p		수량관리대상
+[제품]	MKRNM00101B0	아나덴 Y 나디브 매직 케어	1PCS			수량관리대상
+[제품]	MKRNM00401B0	아나덴 Y 나디브 매직 케어	4PCS	아나덴Y나디브매직케어 4p		수량관리대상
+[상품]	MKRPC00101BH	다림 프레미나 질크림 주입기	1PCS	프레미나 질크림 주입기		수량관리대상
+[상품]	MKRPV02101BH	다림 프로지너스 질정 의약품 주입기구 21P	21PCS	다림 프로지너스 질정 의약품 주입기구		수량관리대상
+[제품]	MKRRI00101B0	RAYDEL INCLEAR	1PCS	레이델 인클리어 1p		수량관리대상
+[제품]	MKRRI00601B0	RAYDEL INCLEAR	6PCS	레이델 인클리어 6p		수량관리대상
+[제품]	MKRRL00101B0	RAYDE Let`s INCLEAR 3.4g 1p	1PCS	레이델 렛츠인클리어 1p		수량관리대상
+[제품]	MKRRL01001B0	RAYDE Let`s INCLEAR 3.4g	10PCS	레이델 렛츠인클리어 10p		수량관리대상
+[상품]	MKRVA00201A0	Wettrust VA	2PCS			수량관리대상
+[상품]	MKRVA00601A0	Wettrust VA	6PCS			수량관리대상
+[상품]	MKRVA05001A0	Wettrust VA	50PCS			수량관리대상
+[상품]	MKRVM00101A0	Wettrust VM 3g	1PCS			수량관리대상
+[상품]	MKRVM00101A1	Wettrust VM 5g	1PCS			수량관리대상
+[상품]	MKRVM00101A2	Wettrust VM 1.7g	1PCS			수량관리대상
+[상품]	MKRVM00201A0	Wettrust VM 3g	2PCS			수량관리대상
+[상품]	MKRVM00201A1	Wettrust VM 5g	2PCS			수량관리대상
+[상품]	MKRVM00301A2	Wettrust VM 1.7g	3PCS			수량관리대상
+[상품]	MKRVM00601A0	Wettrust VM 3g	6PCS			수량관리대상
+[상품]	MKRVM00601A1	Wettrust VM 5g	6PCS			수량관리대상
+[상품]	MKRVM01001A2	Wettrust VM 1.7g	10PCS			수량관리대상
+[상품]	MKRVM05001A0	Wettrust VM	50ml			수량관리대상
+[제품]	MKRYI00301B0	INCLEAR(유한킴벌리)	3PCS	인클리어 3p - 좋은느낌 (의료)		수량관리대상
+[제품]	MTWCR00501C0	MD CleanRich 1.8g	5PCS	엠디 클린리치 5p(대만용)		수량관리대상
+[제품]	MTWMR00501C0	MD MoistureRich 1.8g	5PCS	엠디 모이스처리치 5p(대만용)		수량관리대상
+[부재료]	OBX-INC-006-01	인클리어 6p OB(383*344*226)	EA			수량관리대상
+[부재료]	OBX-ING-200-01	이너감청결제 200ml OB(공용)	EA			수량관리대상
+[부재료]	OBX-ING-200-N01	이너감비건 200ml 무지OB(공용)-510*365*170	EA			수량관리대상
+[부재료]	OBX-LUO-040-01	이너감라이트업오일 40ml 아웃박스(510*350*330)	EA			수량관리대상
+[부재료]	OBX-MTM-030-01	미스티더뮤즈이너미스트 30ml 아웃박스(280*240*130)	EA			수량관리대상
+[부재료]	OBX-PHE-010-01	펨(pHemme)캐나다10p OB(330*245*210)-사급	EA			수량관리대상
+[부재료]	OBX-SRM-015-01	쉬즈레디미스트360 15ml본품OB-390*300*290	EA			수량관리대상
+[부재료]	OBX-TCF-030-EN01	티트리카밍페미닌미스트30ml(영문)OB	EA			수량관리대상
+[부재료]	OBX-TCFR-030-01	티트리카밍페미닌미스트 30ml*2 리필OB	EA			수량관리대상
+[부재료]	OBX-WT-000-01	웨트러스트 OB 공용(520*340*390)-1번(사급)	EA			수량관리대상
+[부재료]	OBX-WT-000-02	웨트러스트 OB 공용(525*340*205)-3번	EA			수량관리대상
+[부재료]	OBX-WT-000-03	웨트러스트 OB 공용(550*340*210)-3번(사급)	EA			수량관리대상
+[부재료]	OBX-WT-000-04	웨트러스트 OB 공용(525*340*220)-2번	EA			수량관리대상
+[부재료]	OBX-WT-000-JP1	웨트러스트 OB 공용(520*340*390)-1번(일본용)	EA			수량관리대상
+[부재료]	OBX-WT-000-N01	웨트러스트 OB 공용 - 1번(무지)(사급)	EA			수량관리대상
+[부재료]	OBX-WT-050-01	웨트러스트마사지젤 50ml OB (공용)	EA			수량관리대상
+[부재료]	OBX-WT-050-N01	웨트러스트마사지젤 50ml OB (공용)-무지	EA			수량관리대상
+[부재료]	OBX-WT-160-01	웨트러스트 폼워시 160ml OB(공용)	EA			수량관리대상
+[부재료]	OBX-WT-160-N01	웨트러스트 폼워시 160ml OB(공용)-무지(485*315*210)	EA			수량관리대상
+[부재료]	PAD-TCF-000-01	티트리카밍페미닌미스트30ml 패드(272*239)	EA			수량관리대상
+[부재료]	PAD-WT-000-01	웨트러스트 패드(공용)-1번(505*323)-사급	EA			수량관리대상
+[부재료]	PAD-WT-000-02	웨트러스트3p,10p(공용) 패드475*310	EA			수량관리대상
+[부재료]	PAD-WT-000-03	웨트러스트 폼워시 160ml 패드(공용)	EA			수량관리대상
+[부재료]	PKG-ARP-000-02	이너감아로마피치이너밸런싱젤 필름(2차)	EA			수량관리대상
+[부재료]	PKG-ARR-000-03	이너감아로마라벤더이너밸런싱젤 필름(3차)	EA			수량관리대상
+[부재료]	PKG-CMS-000-01	셀로맥스시크릿질세정기 필름	EA			수량관리대상
+[부재료]	PKG-DEF-000-01	닥터에디션페미퓨어이너케어 필름	EA			수량관리대상
+[부재료]	PKG-DFP-000-03	닥터페미퓨어YZ케어질세정기 필름(의료기기)-종이(3차)	EA			수량관리대상
+[부재료]	PKG-DSP-004-02	닥터셀렉트플라센타클리어젤 2.9g 4p 필름(청주씨엠씨)-2차	EA			수량관리대상
+[부재료]	PKG-DSP-020-01	닥터셀렉트플라센타클리어젤 2.9g 20p 필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-ESP-000-01	에스트레이너퓨어인젤 필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-EST-000-01	에스트레이너젤 필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-FBL-4ml-03	펨밸런스 4ml 필름(청주씨엠씨-pet)-3차	EA			수량관리대상
+[부재료]	PKG-FCL-000-01	펨클리어필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-FFR-000-02	펨프레쉬바지널클렌징젤 필름(캐나다)-2차	EA			수량관리대상
+[부재료]	PKG-FFR-000-03	펨프레쉬바지널클렌징젤 필름(캐나다)-3차	EA			수량관리대상
+[부재료]	PKG-FMN-000-03	이너감 페미닌클렌징젤필름(한진)(3차)-WT	EA			수량관리대상
+[부재료]	PKG-FRV-000-04	펨리바이브바지널모이스처라이징젤필름(PET)(4차)	EA			수량관리대상
+[부재료]	PKG-GJR-000-01	웨트러스트 그린젤리 필름 (진웅)	EA			수량관리대상
+[부재료]	PKG-GLD-000-02	웨트러스트 골드 수출용 필름(리뉴얼)-2차	EA			수량관리대상
+[부재료]	PKG-HMD-000-01	해피문데이이너케어질세정기 필름	EA			수량관리대상
+[부재료]	PKG-INC-000-JP02	인클리어(하나미스이)필름(일본)(2차)-청주씨엠씨(사급)	EA			수량관리대상
+[부재료]	PKG-INC-000-KR05	인클리어(국내용) 필름(5차) - 청주씨엠씨(의료기기)-사급	EA			수량관리대상
+[부재료]	PKG-INC-2.9g-JP02	인클리어 2.9g 필름(종이) - 2차(일본)	EA			수량관리대상
+[부재료]	PKG-INC-HA10-CN01	인클리어HA10(쯔텅)필름(중국)-청주씨엠씨	EA			수량관리대상
+[부재료]	PKG-INC-J03-01	인클리어(좋은느낌)-의료 3p 필름	EA			수량관리대상
+[부재료]	PKG-INC-LA5.6-CN01	인클리어LA5.6(중국)필름-청주씨엠씨	EA			수량관리대상
+[부재료]	PKG-INCP-1.7g-01	인클리어프리미엄1.7g 필름	EA			수량관리대상
+[부재료]	PKG-INCP-2.9g-01	인클리어프리미엄2.9g 필름	EA			수량관리대상
+[부재료]	PKG-INS-000-03	이너수 필름(공용)-의료기기(3차)	EA			수량관리대상
+[부재료]	PKG-KFN-FMN-04	웨트러스트꽃샘페미닌젤 필름(한진)-4차	EA			수량관리대상
+[부재료]	PKG-KPR-030-03	꽃샘프리마젤 30p 필름(한진)-3차	EA			수량관리대상
+[부재료]	PKG-KRF-030-03	꽃샘 리플레쉬젤 20p 필름(한진)-3차	EA			수량관리대상
+[부재료]	PKG-LETS-000-03	렛츠인클리어 필름(종이)-의료기기(3차)(WT)	EA			수량관리대상
+[부재료]	PKG-LETS-000-04	렛츠인클리어 필름(종이)-의료기기(4차)(WT)-사급	EA			수량관리대상
+[부재료]	PKG-MCE-000-05	이너감멀티케어에센스젤필름(한진)-5차(WT)	EA			수량관리대상
+[부재료]	PKG-MDC-000-01	엠디클린리치 필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-MDC-000-TW01	엠디클린리치 필름(대만용)	EA			수량관리대상
+[부재료]	PKG-MDM-000-01	엠디모이스처리치 필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-MDM-000-TW01	엠디모이스처리치 필름(대만용)	EA			수량관리대상
+[부재료]	PKG-MDS-000-03	메디수(병원용) 필름(공용)-의료기기(3차)	EA			수량관리대상
+[부재료]	PKG-MIB-1.8g-01	이너감메디이너밸런싱젤 필름(청주씨엠씨)1.8g	EA			수량관리대상
+[부재료]	PKG-MIB-3.6g-01	이너감메디이너밸런싱젤 필름(청주씨엠씨)3.6g	EA			수량관리대상
+[부재료]	PKG-MMC-000-01	마마클리어필름(청주씨엠씨)	EA			수량관리대상
+[부재료]	PKG-MTR-000-05	이너감모이스처라이징젤필름(5차)-WT	EA			수량관리대상
+[부재료]	PKG-NPJ-000-01	웨트러스트 핑크젤리 필름(PET)	EA			수량관리대상
+[부재료]	PKG-NTR-000-01	웨트러스트 네츄럴 필름(한진)-OPP	EA			수량관리대상
+[부재료]	PKG-PRO-000-02	웨트러스트 프로필름(한진)-HMS(2차)	EA			수량관리대상
+[부재료]	PKG-RAEL-003-03	라엘이너케어젤 3p 필름(3차)	EA			수량관리대상
+[부재료]	PKG-RBW-AG3-01	레인보우23에이징 필름	EA			수량관리대상
+[부재료]	PKG-RBW-BT3-01	레인보우23뷰티 필름(사급)	EA			수량관리대상
+[부재료]	PKG-RBW-MT3-01	레인보우23모이스처 필름	EA			수량관리대상
+[부재료]	PKG-RBW-PL3-01	레인보우23플레인 필름	EA			수량관리대상
+[부재료]	PKG-RBW-RF3-01	레인보우23리프레쉬 필름(사급)	EA			수량관리대상
+[부재료]	PKG-RBW-RX3-01	레인보우23릴렉스 필름	EA			수량관리대상
+[부재료]	PKG-RBW-WM3-01	레인보우23워밍 필름	EA			수량관리대상
+[부재료]	PKG-RINC-000-KR02	레이델인클리어(국내용) 필름 - 청주씨엠씨(의료기기)-2차	EA			수량관리대상
+[부재료]	PKG-RINC-3.4g-KR02	레이델렛츠인클리어3.4g(국내용) 필름 - 청주씨엠씨(의료기기)-2차	EA			수량관리대상
+[부재료]	PKG-SGC-000-04	쉬즈궁청수인(여성청결제) 필름(4차)-종이	EA			수량관리대상
+[부재료]	PKG-VIB-000-02	이너감비건이너밸런싱젤 필름(2차)	EA			수량관리대상
+[부재료]	PKG-WTV-EN3-01	WT 바지널모이스처라이징젤 3p 필름(한진)(영문)	EA			수량관리대상
+[부재료]	RBL-HA10-000-01	인클리어HA10 봉합라벨(하나미스이)	EA			수량관리대상
+[부재료]	RBL-LETS-000-01	렛츠인클리어 봉합라벨-의료기기	EA			수량관리대상
+[부재료]	RBL-P198-000-01	피일구팔리코어이너겔 봉합라벨	EA			수량관리대상
+[부재료]	RBL-RPB-BLU-01	리페어베이직마사지젤 50ml 용기라벨(파랑)	EA			수량관리대상
+[부재료]	RBL-RPR-RED-01	리페어로즈마사지젤 50ml 용기라벨(빨강)	EA			수량관리대상
+[부재료]	RBL-RPW-YLW-01	리페어워밍마사지젤워밍 50ml 용기라벨(노랑)	EA			수량관리대상
+[부재료]	RBL-WT-000-01	웨트러스트 개봉불가라벨(공용)	EA			수량관리대상
+[부재료]	SBX-ARP-002-01	이너감아로마피치이너밸런싱젤 2P 단상자(구주소)	EA			수량관리대상
+[부재료]	SBX-ARP-002-02	이너감아로마피치이너밸런싱젤 2P 단상자	EA			수량관리대상
+[부재료]	SBX-ARP-006-N02	이너감아로마피치이너밸런싱6P단상자(내함)-2차	EA			수량관리대상
+[부재료]	SBX-ARP-006-O02	이너감아로마피치이너밸런싱6P단상자(외함)-2차	EA			수량관리대상
+[부재료]	SBX-ARR-002-01	이너감아로마라벤더이너밸런싱젤 2P 단상자(구주소)	EA			수량관리대상
+[부재료]	SBX-ARR-002-02	이너감아로마라벤더이너밸런싱젤 2P 단상자	EA			수량관리대상
+[부재료]	SBX-ARR-006-N02	이너감아로마라벤더이너밸런싱6P단상자(내함)-2차	EA			수량관리대상
+[부재료]	SBX-ARR-006-O02	이너감아로마라벤더이너밸런싱6P단상자(외함)-2차	EA			수량관리대상
+[부재료]	SBX-CMS-003-01	셀로맥스시크릿질세정기 3p 단상자	EA			수량관리대상
+[부재료]	SBX-DEF-000-02	닥터에디션페미퓨어이너케어 단상자(2차)	EA			수량관리대상
+[부재료]	SBX-DFP-012-04	닥터페미퓨어YZ케어질세정기 12p(의료기기) 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-DFP-012-M01	닥터페미퓨어YZ케어의료용윤활제 12p 단상자(의료기기)	EA			수량관리대상
+[부재료]	SBX-DFP-050-03	닥터페미퓨어YZ케어의료용윤활제 50ml 단상자(3차)	EA			수량관리대상
+[부재료]	SBX-DSP-004-02	닥터셀렉트플라센타클리어젤 2.9g 4p 단상자(2차)	EA			수량관리대상
+[부재료]	SBX-DSP-020-01	닥터셀렉트플라센타클리어젤 2.9g 20p 단상자	EA			수량관리대상
+[부재료]	SBX-ESI-003-01	에스트레이너젤 3P 단상자	EA			수량관리대상
+[부재료]	SBX-ESP-010-01	에스트레이너퓨어인젤 10P 단상자	EA			수량관리대상
+[부재료]	SBX-FBL-004-03	펨밸런스 4ml 7p 단상자-3차(사급)	EA			수량관리대상
+[부재료]	SBX-FCL-005-01	펨클리어5P단상자	EA			수량관리대상
+[부재료]	SBX-FFR-010-01	펨프레쉬바지널클렌징젤10p 단상자(캐나다)-사급	EA			수량관리대상
+[부재료]	SBX-FFR-010-02	펨프레쉬바지널클렌징젤10p 단상자(캐나다)-사급(2차)	EA			수량관리대상
+[부재료]	SBX-FLW-165-01	프로라보펨워시 165ml 단상자	EA			수량관리대상
+[부재료]	SBX-FLW-165-02	프로라보펨워시 165ml 단상자_2차 (원터치)	EA			수량관리대상
+[부재료]	SBX-FMN-020-06	이너감 페미닌클렌징젤 20p 단상자(6차)	EA			수량관리대상
+[부재료]	SBX-FMN-020-07	이너감 페미닌클렌징젤 20p 단상자(7차)	EA			수량관리대상
+[부재료]	SBX-FNC-003-04	이너감 페미닌클렌징젤 3p 단상자(리뉴얼)(4차)-WT(카토너용)	EA			수량관리대상
+[부재료]	SBX-FRV-010-04	펨리바이브모이스처라이징 10p 단상자(4차)-사급	EA			수량관리대상
+[부재료]	SBX-GJR-010-03	웨트러스트 그린젤리 10p 단상자(3차)	EA			수량관리대상
+[부재료]	SBX-GJR-010-04	웨트러스트 그린젤리 10p 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-GLD-010-02	웨트러스트 골드10P단상자(하나미스이)-2차	EA			수량관리대상
+[부재료]	SBX-GLD-010-03	웨트러스트 골드10P단상자(하나미스이)-3차	EA			수량관리대상
+[부재료]	SBX-GLD-010-04	웨트러스트 골드10P단상자(하나미스이)-4차	EA			수량관리대상
+[부재료]	SBX-GLD-030-02	웨트러스트 골드30P단상자(하나미스이)-2차	EA			수량관리대상
+[부재료]	SBX-GLD-030-03	웨트러스트 골드30P단상자(하나미스이)-3차	EA			수량관리대상
+[부재료]	SBX-INC-001-OP02	인클리어아워팜 국내(의료)-1p단상자(2차)	EA			수량관리대상
+[부재료]	SBX-INC-003-01	인클리어3P단상자(하나미스이)-퍼시픽	EA			수량관리대상
+[부재료]	SBX-INC-003-02	인클리어3P단상자(하나미스이)-퍼시픽(2차)-52*22*170(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-INC-003-03	인클리어3P단상자(하나미스이)-퍼시픽(3차)-52*22*170(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-INC-003-CN04	인클리어3P(하나미스이) 단상자(중국)-4차(카토너용)	EA			수량관리대상
+[부재료]	SBX-INC-003-KR01	인클리어 3p 국내용 단상자(8차)-의료(WT)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-INC-003-TW03	인클리어3P(하나미스이)-단상자(대만용)-3차(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-INC-004-OP02	인클리어아워팜 국내(의료)-4p단상자(2차)	EA			수량관리대상
+[부재료]	SBX-INC-004-OP03	인클리어아워팜 국내(의료)-4p단상자(3차)	EA			수량관리대상
+[부재료]	SBX-INC-005-OY01	인클리어 5p국내(의료기기)-올리브영단상자	EA			수량관리대상
+[부재료]	SBX-INC-010-01	인클리어10P단상자(하나미스이)-퍼시픽(사급)	EA			수량관리대상
+[부재료]	SBX-INC-010-CN03	인클리어10P(하나미스이)-단상자(중국-3차)-사급	EA			수량관리대상
+[부재료]	SBX-INC-010-KR07	인클리어 10p 국내용 단상자(WT)(7차)-의료기기(사급)	EA			수량관리대상
+[부재료]	SBX-INC-010-TW02	인클리어10P(하나미스이)-단상자(대만용)-2차(사급)	EA			수량관리대상
+[부재료]	SBX-INC-030-01	인클리어30p 단상자 (하나미스이)-퍼시픽(사급)	EA			수량관리대상
+[부재료]	SBX-INC-030-02	인클리어30p 단상자 (하나미스이)-2차	EA			수량관리대상
+[부재료]	SBX-INC-030-CN03	웨트러스트 인클리어30p(중국) 단상자(3차)-사급	EA			수량관리대상
+[부재료]	SBX-INC-2.9g-02	인클리어 2.9g 2P 단상자(2차)	EA			수량관리대상
+[부재료]	SBX-INC-HA10-01	인클리어HA10 단상자(사급)	EA			수량관리대상
+[부재료]	SBX-INC-HA10-02	인클리어HA10 단상자(사급)(2차)	EA			수량관리대상
+[부재료]	SBX-INC-HA10-03	인클리어HA10 단상자(사급)(3차)	EA			수량관리대상
+[부재료]	SBX-INC-HMD-03	인클리어(해피문데이) 10p(의료) 단상자(3차)	EA			수량관리대상
+[부재료]	SBX-INC-HMD-04	인클리어(해피문데이) 10p(의료) 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-INC-HMD3-04	인클리어(해피문데이) 3p(의료) 단상자(4차)(카토너용)	EA			수량관리대상
+[부재료]	SBX-INC-J03-01	인클리어(좋은느낌)-의료 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-INC-LA5.6-CN01	인클리어LA5.6(중국) 10p 단상자(사급)	EA			수량관리대상
+[부재료]	SBX-INCP-005-01	인클리어프리미엄5p 단상자	EA			수량관리대상
+[부재료]	SBX-INS-002-04	이너수 2p 단상자(의료기기)-4차	EA			수량관리대상
+[부재료]	SBX-INS-008-03	이너수 8p 단상자(의료기기)3차	EA			수량관리대상
+[부재료]	SBX-KFN-120-04	웨트러스트꽃샘페미닌젤 120p 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-KPR-030-04	꽃샘프리마젤 30p 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-KRF-020-05	꽃샘 리플레쉬젤 20p 단상자(5차)	EA			수량관리대상
+[부재료]	SBX-LETS-002-05	렛츠인클리어 2p 단상자-의료기기(5차)-사급	EA			수량관리대상
+[부재료]	SBX-LETS-003-OY01	렛츠인클리어 3p 국내(의료기기)-올리브영 단상자	EA			수량관리대상
+[부재료]	SBX-LETS-009-04	렛츠인클리어 9p 단상자(의료기기)-4차(사급)	EA			수량관리대상
+[부재료]	SBX-LETS-012-04	렛츠인클리어 12p 단상자(의료기기)-4차	EA			수량관리대상
+[부재료]	SBX-LUO-040-01	이너감라이트업오일 40ml 단상자	EA			수량관리대상
+[부재료]	SBX-MCE-003-04	이너감 멀티케어에센스젤 3p 단상자(리뉴얼)(4차)-WT(카토너용)	EA			수량관리대상
+[부재료]	SBX-MCE-030-06	이너감멀티케어에센스젤30p단상자(6차)-WT	EA			수량관리대상
+[부재료]	SBX-MCE-030-VT01	이너감멀티케어에센스젤 30p(리뉴얼)-베트남 단상자(사급)	EA			수량관리대상
+[부재료]	SBX-MCE-060-06	이너감멀티케어에센스젤60p단상자(6차)-WT(사급)	EA			수량관리대상
+[부재료]	SBX-MCE-060-VT01	이너감멀티케어에센스젤 60p(리뉴얼)-베트남 단상자	EA			수량관리대상
+[부재료]	SBX-MCL-007-02	마마클리어7P단상자(2차)-사급	EA			수량관리대상
+[부재료]	SBX-MCR-005-01	엠디클린리치 5p 단상자	EA			수량관리대상
+[부재료]	SBX-MCR-006-01	엠디클린리치 6p 단상자	EA			수량관리대상
+[부재료]	SBX-MCT-003-01	(마미케티)메디수질세정기3P(의료기기)단상자	EA			수량관리대상
+[부재료]	SBX-MCT-012-03	(마미케티)메디수질세정기12P(의료기기)_단상자(3차)	EA			수량관리대상
+[부재료]	SBX-MDS-003-03	메디수(병원용) 3p 단상자(의료기기)-3차(카토너용)	EA			수량관리대상
+[부재료]	SBX-MDS-012-03	메디수(병원용) 12p 단상자(의료기기)-3차	EA			수량관리대상
+[부재료]	SBX-MIB-006-02	이너감메디이너밸런싱젤 6p 단상자(사급)-2차	EA			수량관리대상
+[부재료]	SBX-MMR-005-01	엠디모이스처리치 5p 단상자	EA			수량관리대상
+[부재료]	SBX-MMR-006-01	엠디모이스처리치 6p 단상자	EA			수량관리대상
+[부재료]	SBX-MTR-003-05	이너감모이스처라이징젤3p단상자(5차)-WT(카토너용)	EA			수량관리대상
+[부재료]	SBX-MTR-120-06	이너감모이스처라이징젤120p단상자(6차)-WT	EA			수량관리대상
+[부재료]	SBX-MTR-120-VT01	이너감모이스처라이징젤 120p(리뉴얼)-베트남 단상자(사급)	EA			수량관리대상
+[부재료]	SBX-MTR-200-06	이너감 모이스처라이징젤 200p 단상자(6차)-WT(사급)	EA			수량관리대상
+[부재료]	SBX-MTR-200-VT01	이너감모이스처라이징젤 200p(리뉴얼)-베트남 단상자	EA			수량관리대상
+[부재료]	SBX-NPJ-010-01	웨트러스트 뉴핑크젤리 10P 단상자	EA			수량관리대상
+[부재료]	SBX-NPJ-010-02	웨트러스트 뉴핑크젤리 10P 단상자(2차)	EA			수량관리대상
+[부재료]	SBX-NPJ-010-03	웨트러스트 뉴핑크젤리 10P 단상자(3차)	EA			수량관리대상
+[부재료]	SBX-NTR-200-01	웨트러스트 네츄럴 200p 단상자 (원터치)	EA			수량관리대상
+[부재료]	SBX-PRO-030-04	웨트러스트 프로30P단상자(하나미스이)-4차(사급)	EA			수량관리대상
+[부재료]	SBX-PRO-030-CN01	웨트러스트 프로30P단상자(하나미스이)-중국용(사급)	EA			수량관리대상
+[부재료]	SBX-PRO-060-02	웨트러스트 프로60P단상자(하나미스이)-2차	EA			수량관리대상
+[부재료]	SBX-PRO-060-03	웨트러스트 프로60P단상자(하나미스이)-3차(사급)	EA			수량관리대상
+[부재료]	SBX-PRO-120-02	웨트러스트프로120P단상자(하나미스이)-2차(사급)	EA			수량관리대상
+[부재료]	SBX-PRO-120-CN01	웨트러스트프로120P단상자(하나미스이)-중국용	EA			수량관리대상
+[부재료]	SBX-RAEL-003-03	라엘이너케어젤 3p 단상자(3차)(카토너용)	EA			수량관리대상
+[부재료]	SBX-RAEL-003-04	라엘이너케어젤 3p 단상자(4차)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-AG3-01	레인보우23에이징 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-AG3-CN01	레인보우23에이징 3p 단상자(중문)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-BT3-01	레인보우23뷰티 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-BT3-CN01	레인보우23뷰티 3p 단상자(중문)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-MT3-01	레인보우23모이스처 3p 단상자(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-MT3-CN01	레인보우23모이스처 3p 단상자(중문)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-PL3-01	레인보우23플레인 3p 단상자(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-PL3-CN01	레인보우23플레인 3p 단상자(중문)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-RF3-01	레인보우23리프레쉬 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-RF3-CN01	레인보우23리프레쉬 3p 단상자(중문)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RBW-RX3-01	레인보우23릴렉스 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-RX3-CN01	레인보우23릴렉스 3p 단상자(중문)(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-WM3-01	레인보우23워밍 3p 단상자(카토너용)	EA			수량관리대상
+[부재료]	SBX-RBW-WM3-TW01	레인보우23워밍 3p 단상자(대만용)(카토너용)-사급	EA			수량관리대상
+[부재료]	SBX-RINC-001-01	레이델인클리어 국내(의료)-1p단상자	EA			수량관리대상
+[부재료]	SBX-RLETS-006-02	레이델인클리어 국내(의료)-6p단상자(2차)	EA			수량관리대상
+[부재료]	SBX-RLETS-010-02	레이델렛츠인클리어 10p 단상자-의료기기(2차)	EA			수량관리대상
+[부재료]	SBX-SGC-010-04	쉬즈궁청수인(여성청결제) 10P 단상자(4차)	EA			수량관리대상
+[부재료]	SBX-SGC-030-01	쉬즈궁청수인(여성청결제) 30P 단상자	EA			수량관리대상
+[부재료]	SBX-TCF-030-EN01	티트리카밍페미닌미스트30ml(영문) 단상자	EA			수량관리대상
+[부재료]	SBX-TFF-160-EN01	웨트러스트티트리페미닌폼워시160ml(영문) 단상자	EA			수량관리대상
+[부재료]	SBX-VCF-100-01	이너감비건쿨링포맨폼워시 100ml_단상자	EA			수량관리대상
+[부재료]	SBX-VIB-002-02	이너감비건이너밸런싱젤 2P 단상자(신주소)	EA			수량관리대상
+[부재료]	SBX-VIB-006-N02	이너감비건이너밸런싱젤 6P 단상자(내함)-2차	EA			수량관리대상
+[부재료]	SBX-VIB-006-O02	이너감비건이너밸런싱젤 6P 단상자(외함)-2차	EA			수량관리대상
+[부재료]	SBX-VIB-030-01	이너감비건이너밸런싱젤 30P 단상자	EA			수량관리대상
+[부재료]	SBX-VMT-006-N02	이너감비건모이스처라이징젤 6P 단상자(내함)	EA			수량관리대상
+[부재료]	SBX-VMT-006-O02	이너감비건모이스처라이징젤 6P 단상자(외함)	EA			수량관리대상
+[부재료]	SBX-WTV-003-EN03	WT 바지널모이스처라이징젤 3p 단상자(영문)(카토너용)	EA			수량관리대상
+[부재료]	SBX-YND-003-01	아나덴Y나디브데일리케어 3p 단상자(신규)	EA			수량관리대상
+[부재료]	SBX-YNM-004-01	아나덴Y나디브매직케어 4p 단상자	EA			수량관리대상
+[부재료]	STK-GLD-010-CN03	골드10P(하나미스이)-중국용 수정스티커(3차)	EA			수량관리대상
+[부재료]	STK-GLD-030-CN03	골드30P(하나미스이)-중국용 수정스티커(3차)	EA			수량관리대상
+[부재료]	STK-INC-000-01	인클리어 (비매품) 봉합스티커	EA			수량관리대상
+[부재료]	STK-INC-003-CN06	인클리어3P(하나미스이)-중국용스티커(6차)	EA			수량관리대상
+[부재료]	STK-INC-010-CN05	인클리어10P(하나미스이)중국용스티커(5차)-사급	EA			수량관리대상
+[부재료]	STK-INC-030-CN05	웨트러스트인클리어30p 중국용스티커(5차)	EA			수량관리대상
+[부재료]	STK-INC-HA10-CN01	인클리어HA10 중문스티커	EA			수량관리대상
+[부재료]	STK-INC-LA5.6-CN01	인클리어LA5.6(중국) 중문스티커	EA			수량관리대상
+[부재료]	STK-PRO-030-CN02	프로30P(하나미스이)-중국용 수정스티커(2차)	EA			수량관리대상
+[부재료]	STK-PRO-030-CN04	프로30P(하나미스이)-중국용 수정스티커(4차)	EA			수량관리대상
+[부재료]	STK-PRO-120-CN04	프로120P(하나미스이)-중국용 수정스티커(4차)	EA			수량관리대상
+[부재료]	STK-RBW-AG3-CN02	레인보우23에이징 중문스티커(2차)-사급	EA			수량관리대상
+[부재료]	STK-RBW-AG3-KR01	국문 레인보우23에이징3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-BT3-01	하나미스이레인보우23뷰티3p 단상자뒷면스티커	EA			수량관리대상
+[부재료]	STK-RBW-BT3-CN02	레인보우23뷰티 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-BT3-KR01	국문 레인보우23뷰티3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-MT3-CN02	레인보우23모이스처 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-MT3-KR01	국문 레인보우23모이스처3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-PL3-CN02	레인보우23플레인 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-PL3-KR01	국문 레인보우23플레인3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-RF3-01	하나미스이레인보우23리프레쉬3p 단상자뒷면스티커	EA			수량관리대상
+[부재료]	STK-RBW-RF3-CN02	레인보우23리프레쉬 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-RF3-KR01	국문 레인보우23리프레쉬3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-RX3-CN02	레인보우23릴렉스 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-RX3-KR01	국문 레인보우23릴렉스3p 국문스티커	EA			수량관리대상
+[부재료]	STK-RBW-WM3-CN02	레인보우23워밍 중문스티커(2차)	EA			수량관리대상
+[부재료]	STK-RBW-WM3-KR01	국문 레인보우23워밍3p 국문스티커	EA			수량관리대상
+[부재료]	STK-WT-000-01	웨트러스트 타원형(15mm-25mm)-인쇄	EA			수량관리대상
+[부재료]	STK-WT-000-02	웨트러스트봉합스티커(junbie)-사급	EA			수량관리대상
+[부재료]	STK-WT-2.5cm-01	웨트러스트인클리어봉합스티커2.5cm(공용)-사급	EA			수량관리대상
+[부재료]	STK-WT-2.5cm-02	웨트러스트봉합스티커2.5cm-구매(뉴)얇(사급)	EA			수량관리대상
+[부재료]	STK-WT-2.5cm-03	웨트러스트봉합스티커2.5cm-Alphashygienic(로고)	EA			수량관리대상
+[부재료]	STK-WT-2.5cm-04	웨트러스트봉합스티커(2.5cm)무지(사급)	EA			수량관리대상
+[부재료]	STK-WT-3cm-01	웨트러스트 봉합스티커3cm-구매(톱)	EA			수량관리대상
+[부재료]	STK-WT-4cm-01	웨트러스트 봉합스티커4cm구매(톱)(사급)	EA			수량관리대상
+[부재료]	STK-WT-4cm-02	웨트러스트 봉합스티커4cm(무지)	EA			수량관리대상
+[부재료]	STK-WTV-003-ML02	WT 바지널모이스처라이징젤 3p 수정스티커(말레이시아)-2차	EA			수량관리대상
+[원재료]	WT0001	어플리케이터 용기	PCS			수량관리대상
+[원재료]	WT0002	밀대	PCS			수량관리대상
+[원재료]	WT0003	공용 캡	PCS			수량관리대상
+[원재료]	WT0004	공용 가스켓	PCS			수량관리대상
+2026/12/01  오후 2:59:54

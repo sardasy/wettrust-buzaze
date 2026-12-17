@@ -1,0 +1,1098 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TaxType {
+  TAXABLE
+  ZERO_RATED
+  EXEMPT
+}
+
+enum PaymentType {
+  PAID
+  FREE
+}
+
+enum ClosingStatus {
+  DRAFT
+  RECONCILED
+  APPROVED
+  CLOSED
+}
+
+enum ReconciliationStatus {
+  MATCHED
+  EXCEPTION
+}
+
+enum ExceptionCode {
+  AMOUNT_MISMATCH
+  VAT_MISMATCH
+  MISSING_IN_ECOUNT
+  MISSING_IN_HOMETAX
+  MISSING_IN_INTERNAL
+  UNREGISTERED_VENDOR
+  DUPLICATE_APPROVAL_NO
+  APPROVAL_NO_NOT_IN_HOMETAX
+  PERIOD_MISMATCH
+  LEGACY_BUYER_ADDRESS
+}
+
+enum ExceptionSeverity {
+  ERROR
+  WARNING
+  INFO
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  CONFIRMED
+  PARTIAL_RECEIVED
+  COMPLETED
+  CANCELLED
+}
+
+enum ReceiptType {
+  RECEIPT
+  RETURN
+}
+
+enum ReceiptStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+enum ReceiptSource {
+  CONFIRMATION_REPLY
+  MANUAL
+  EXCEPTION_SHORTAGE
+  EXCEPTION_DEFECT
+  EXCEPTION_RETURN
+}
+
+enum ConfirmationStatus {
+  DRAFT
+  SENT
+  REPLIED
+  SUPERSEDED
+}
+
+enum EcountUploadDocType {
+  PURCHASE_ORDER
+  PURCHASE_RECEIPT
+}
+
+enum EcountSyncStatus {
+  UPLOAD_PENDING
+  SYNCED
+}
+
+enum BillingBasis {
+  DELIVERY
+  USAGE
+  REBILL
+}
+
+enum AllocationStatus {
+  AUTO
+  PROPOSED
+  CONFIRMED
+  REJECTED
+}
+
+model CompanyProfile {
+  id                       String   @id @default(cuid())
+  code                     String   @unique @default("DEFAULT")
+  legalName                String
+  businessRegNo            String
+  businessRegNoDigits      String
+  ceoName                  String
+  currentAddress           String
+  previousAddresses        String[] @default([])
+  legacyAddressKeywords    String[] @default([])
+  receiverEmail            String?
+  ecountWarehouseCode      String   @default("00001")
+  ecountManagerCode        String   @default("SCM01")
+  ecountTaxableTradeType   String   @default("21")
+  ecountZeroRatedTradeType String   @default("22")
+  decimalUnitPricePolicy   String   @default("ROUND_AND_NOTE")
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+}
+
+model Vendor {
+  id                  String   @id @default(cuid())
+  code                String?  @unique
+  ecountVendorCode    String?  @unique
+  name                String
+  legalName           String?
+  businessRegNo       String   @unique
+  businessRegNoDigits String   @unique
+  aliases             String[]     @default([])
+  taxType             TaxType      @default(TAXABLE)
+  billingBasis        BillingBasis @default(DELIVERY)
+  bankName            String?
+  accountNo           String?
+  accountHolder       String?
+  isActive            Boolean      @default(true)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  items                 Item[]
+  unitConversions       ItemUnitConversion[]
+  internalPurchaseLines InternalPurchaseLine[]
+  ecountPurchaseLines   EcountPurchaseLine[]
+  hometaxInvoices       HometaxInvoice[]
+  reconciliationResults ReconciliationResult[]
+  purchaseOrders        PurchaseOrder[]
+  closingConfirmations  ClosingConfirmation[]
+  vendorStatements      VendorStatement[]
+}
+
+model Item {
+  id               String            @id @default(cuid())
+  ecountCode       String?           @unique
+  ecountItemCode   String?           @unique
+  vendorItemCode   String?
+  kind             ItemKind          @default(MATERIAL)
+  name             String
+  rawNameAliases   String[]          @default([])
+  category         String            @default("부자재")
+  spec             String?
+  size             String?
+  unit             String            @default("ea")
+  stockUnit        String?
+  defaultUnitPrice Decimal?          @db.Decimal(14, 2)
+  paymentType      PaymentType       @default(PAID)
+  inventoryTracked Boolean           @default(true)
+  note             String?
+  vendorId         String?
+  vendor           Vendor?           @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  importId         String?
+  import           ItemMasterImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+  conversions      UnitConversion[]
+  isActive         Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([vendorId, vendorItemCode])
+  @@index([vendorId])
+}
+
+model ClosingPeriod {
+  id                    String        @id @default(cuid())
+  yearMonth             String        @unique
+  title                 String
+  status                ClosingStatus @default(DRAFT)
+  ecountAsOf            DateTime?
+  ecountFileName        String?
+  ecountTemplateVersion String?
+  hometaxAsOf           DateTime?
+  hometaxFileName       String?
+  internalFileName      String?
+  reconciledAt          DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  internalLines         InternalPurchaseLine[]
+  ecountLines           EcountPurchaseLine[]
+  hometaxInvoices       HometaxInvoice[]
+  reconciliationResults ReconciliationResult[]
+  exceptions            ReconciliationException[]
+  exclusionLogs         PurchaseExclusionLog[]
+}
+
+model InternalPurchaseLine {
+  id               String        @id @default(cuid())
+  periodId         String
+  period           ClosingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  vendorId         String?
+  vendor           Vendor?       @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  vendorNameRaw    String
+  businessRegNoRaw String?
+  category         String        @default("부자재")
+  itemId           String?
+  standardItemName String?
+  itemName         String
+  spec             String        @default("ea")
+  quantity         Decimal       @db.Decimal(14, 3)
+  unitPrice        Decimal       @db.Decimal(14, 2)
+  supplyAmount     BigInt
+  vatAmount        BigInt
+  totalAmount      BigInt
+  taxType          TaxType       @default(TAXABLE)
+  paymentType      PaymentType   @default(PAID)
+  note             String?
+  sortOrder        Int           @default(0)
+  createdAt        DateTime      @default(now())
+
+  @@index([periodId])
+  @@index([vendorId])
+}
+
+model EcountPurchaseLine {
+  id               String        @id @default(cuid())
+  periodId         String
+  period           ClosingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  vendorId         String?
+  vendor           Vendor?       @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  purchaseDate     String?
+  vendorNameRaw    String
+  businessRegNoRaw String?
+  ecountItemCode   String?
+  itemId           String?
+  standardItemName String?
+  itemName         String
+  spec             String?
+  quantity         Decimal       @db.Decimal(14, 3)
+  unitPrice        Decimal       @db.Decimal(14, 2)
+  supplyAmount     BigInt
+  vatAmount        BigInt
+  totalAmount      BigInt
+  paymentType      PaymentType   @default(PAID)
+  remark           String?
+  createdAt        DateTime      @default(now())
+
+  @@index([periodId])
+  @@index([vendorId])
+}
+
+model HometaxInvoice {
+  id                 String        @id @default(cuid())
+  periodId           String
+  period             ClosingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  vendorId           String?
+  vendor             Vendor?       @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  approvalNo         String
+  officialApprovalNo String?
+  issueDate          String
+  supplierBizNo      String
+  supplierName       String
+  buyerBizNo         String?
+  buyerAddress       String?
+  itemName           String?
+  supplyAmount       BigInt
+  vatAmount          BigInt
+  totalAmount        BigInt
+  taxType            TaxType       @default(TAXABLE)
+  createdAt          DateTime      @default(now())
+
+  @@index([periodId])
+  @@index([vendorId])
+  @@index([officialApprovalNo])
+}
+
+model ReconciliationResult {
+  id                    String               @id @default(cuid())
+  periodId              String
+  period                ClosingPeriod        @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  vendorId              String?
+  vendor                Vendor?              @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  vendorKey             String
+  vendorName            String
+  businessRegNo         String?
+  taxType               TaxType              @default(TAXABLE)
+  internalSupply        BigInt               @default(0)
+  internalVat           BigInt               @default(0)
+  internalTotal         BigInt               @default(0)
+  ecountSupply          BigInt               @default(0)
+  ecountVat             BigInt               @default(0)
+  ecountTotal           BigInt               @default(0)
+  hometaxSupply         BigInt               @default(0)
+  hometaxVat            BigInt               @default(0)
+  hometaxTotal          BigInt               @default(0)
+  diffEcountVsHometax   BigInt               @default(0)
+  diffInternalVsEcount  BigInt               @default(0)
+  diffInternalVsHometax BigInt               @default(0)
+  status                ReconciliationStatus @default(MATCHED)
+  createdAt             DateTime             @default(now())
+
+  exceptions ReconciliationException[]
+
+  @@index([periodId])
+  @@index([vendorId])
+}
+
+model ReconciliationException {
+  id             String                @id @default(cuid())
+  periodId       String
+  period         ClosingPeriod         @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  resultId       String?
+  result         ReconciliationResult? @relation(fields: [resultId], references: [id], onDelete: Cascade)
+  vendorName     String
+  businessRegNo  String?
+  code           ExceptionCode
+  severity       ExceptionSeverity     @default(ERROR)
+  message        String
+  amountDiff     BigInt                @default(0)
+  resolved       Boolean               @default(false)
+  resolutionNote String?
+  createdAt      DateTime              @default(now())
+
+  @@index([periodId])
+  @@index([resultId])
+}
+
+model PurchaseExclusionLog {
+  id           String        @id @default(cuid())
+  periodId     String
+  period       ClosingPeriod @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  sourceType   String
+  vendorName   String
+  itemName     String
+  quantity     Decimal       @db.Decimal(14, 3)
+  supplyAmount BigInt        @default(0)
+  reasonCode   String
+  reasonText   String
+  evidenceNote String?
+  sourceRef    String?
+  createdAt    DateTime      @default(now())
+
+  @@index([periodId])
+}
+
+model PurchaseOrder {
+  id                    String              @id @default(cuid())
+  poNumber              String              @unique
+  vendorId              String
+  vendor                Vendor              @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  orderDate             String
+  requestedDeliveryDate String?
+  deliveryLocation      String?
+  status                PurchaseOrderStatus @default(CONFIRMED)
+  note                  String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  lines PurchaseOrderLine[]
+
+  @@index([vendorId])
+  @@index([orderDate])
+}
+
+model PurchaseOrderLine {
+  id                String        @id @default(cuid())
+  orderId           String
+  order             PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  lineCode          String        @unique
+  itemId            String?
+  itemName          String
+  spec              String?
+  unit              String        @default("ea")
+  orderQty          Decimal       @db.Decimal(14, 3)
+  unitPrice         Decimal       @db.Decimal(14, 2)
+  closedShortageQty Decimal       @default(0) @db.Decimal(14, 3)
+  taxType           TaxType       @default(TAXABLE)
+  paymentType       PaymentType   @default(PAID)
+  deliveryLocation  String        @default("")
+  isConsigned       Boolean       @default(false)
+  sourceSheetName   String?
+  sourceRowNumber   Int?
+  sourceClosingTag  String?
+  note              String?
+  createdAt         DateTime      @default(now())
+
+  receipts    Receipt[]
+  allocations Allocation[]
+
+  @@index([orderId])
+}
+
+model Receipt {
+  id               String            @id @default(cuid())
+  receiptCode      String            @unique
+  poLineId         String
+  poLine           PurchaseOrderLine @relation(fields: [poLineId], references: [id], onDelete: Cascade)
+  receiptDate      String
+  type             ReceiptType       @default(RECEIPT)
+  source           ReceiptSource     @default(CONFIRMATION_REPLY)
+  quantity         Decimal           @db.Decimal(14, 3)
+  status           ReceiptStatus     @default(CONFIRMED)
+  returnReason     String?
+  evidenceRef      String?
+  confirmationId   String?
+  deliveryLocation String?
+  note             String?
+  createdAt        DateTime          @default(now())
+
+  @@index([poLineId])
+  @@index([receiptDate])
+  @@index([confirmationId])
+}
+
+model ClosingConfirmation {
+  id             String             @id @default(cuid())
+  confirmationNo String             @unique
+  baseNo         String
+  revision       Int                @default(0)
+  yearMonth      String
+  vendorId       String
+  vendor         Vendor             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  status         ConfirmationStatus @default(DRAFT)
+  supplyAmount   BigInt             @default(0)
+  vatAmount      BigInt             @default(0)
+  totalAmount    BigInt             @default(0)
+  lineCount      Int                @default(0)
+  sentAt         DateTime?
+  repliedAt      DateTime?
+  replyWarnings  Json?
+  revisionReason String?
+  parentId       String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  lines ClosingConfirmationLine[]
+
+  @@index([yearMonth, vendorId])
+  @@index([baseNo])
+}
+
+model ClosingConfirmationLine {
+  id             String              @id @default(cuid())
+  confirmationId String
+  confirmation   ClosingConfirmation @relation(fields: [confirmationId], references: [id], onDelete: Cascade)
+  receiptId      String?
+  poLineId       String?
+  poNumber       String
+  receiptDate    String
+  type           ReceiptType
+  itemName       String
+  spec           String?
+  unit           String
+  netQty         Decimal             @db.Decimal(14, 3)
+  unitPrice      Decimal             @db.Decimal(14, 2)
+  supplyAmount   BigInt
+  vatAmount      BigInt
+  totalAmount    BigInt
+  taxType        TaxType             @default(TAXABLE)
+  paymentType    PaymentType         @default(PAID)
+  isUnordered    Boolean             @default(false)
+  returnReason   String?
+
+  @@index([confirmationId])
+}
+
+model EcountUploadBatch {
+  id                   String              @id @default(cuid())
+  docType              EcountUploadDocType
+  poNumber             String
+  trackingKey          String
+  fileName             String
+  status               EcountSyncStatus    @default(UPLOAD_PENDING)
+  exportedAt           DateTime            @default(now())
+  syncedAt             DateTime?
+  syncedReportFileName String?
+  rowCount             Int                 @default(0)
+  totalSupplyAmount    BigInt              @default(0)
+  createdAt            DateTime            @default(now())
+
+  @@index([docType, poNumber])
+  @@index([status, exportedAt])
+}
+
+model ItemUnitConversion {
+  id            String   @id @default(cuid())
+  vendorId      String?
+  vendor        Vendor?  @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  itemId        String?
+  itemKeyword   String?
+  poUnit        String
+  statementUnit String
+  factor        Decimal  @db.Decimal(14, 6)
+  createdAt     DateTime @default(now())
+
+  @@index([vendorId])
+}
+
+model VendorStatement {
+  id             String   @id @default(cuid())
+  yearMonth      String
+  vendorId       String?
+  vendor         Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  vendorNameRaw  String
+  sourceFileName String?
+  uploadedAt     DateTime @default(now())
+
+  lines StatementLine[]
+
+  @@index([yearMonth, vendorId])
+}
+
+model StatementLine {
+  id                 String          @id @default(cuid())
+  statementId        String
+  statement          VendorStatement @relation(fields: [statementId], references: [id], onDelete: Cascade)
+  yearMonth          String
+  vendorId           String?
+  vendorNameRaw      String
+  itemId             String?
+  standardItemName   String?
+  rawItemName        String
+  itemCode           String?
+  spec               String?
+  unit               String          @default("ea")
+  billedQty          Decimal         @db.Decimal(14, 3)
+  billedUnitPrice    Decimal         @db.Decimal(14, 2)
+  billedSupplyAmount BigInt
+  billedVatAmount    BigInt
+  billedTotalAmount  BigInt
+  taxType            TaxType         @default(TAXABLE)
+  paymentType        PaymentType     @default(PAID)
+  note               String?
+  sortOrder          Int             @default(0)
+  createdAt          DateTime        @default(now())
+
+  allocations Allocation[]
+
+  @@index([yearMonth, vendorId])
+  @@index([statementId])
+}
+
+model Allocation {
+  id                    String             @id @default(cuid())
+  yearMonth             String
+  statementLineId       String
+  statementLine         StatementLine      @relation(fields: [statementLineId], references: [id], onDelete: Cascade)
+  poLineId              String?
+  poLine                PurchaseOrderLine? @relation(fields: [poLineId], references: [id], onDelete: SetNull)
+  statementQty          Decimal            @db.Decimal(14, 3)
+  conversionFactor      Decimal            @default(1) @db.Decimal(14, 6)
+  poUnitQty             Decimal            @db.Decimal(14, 3)
+  poUnitPriceSnapshot   Decimal?           @db.Decimal(14, 2)
+  billedPoUnitPrice     Decimal            @db.Decimal(14, 2)
+  unitPriceMatched      Boolean            @default(true)
+  allocatedSupplyAmount BigInt
+  status                AllocationStatus   @default(PROPOSED)
+  matchScore            Int                @default(0)
+  reasons               String[]           @default([])
+  explanation           String?
+  decidedBy             String?
+  decidedAt             DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  @@index([yearMonth, status])
+  @@index([statementLineId])
+  @@index([poLineId])
+}
+
+// ============================================================================
+// WETTRUST SCM M7-1 (BOM 업로드·버전 승인) + M7-2 (MRP 소요량·사급재고 차감)
+// DB 제약·트리거: prisma/sql/m7_constraints.sql
+// ============================================================================
+
+enum ItemKind {
+  FINISHED
+  MATERIAL
+  GOODS
+}
+
+model UnitConversion {
+  id         String    @id @default(cuid())
+  itemId     String
+  item       Item      @relation(fields: [itemId], references: [id])
+  bomUnit    String
+  factor     Decimal   @db.Decimal(18, 6)
+  verifiedBy String?
+  verifiedAt DateTime?
+
+  @@unique([itemId, bomUnit])
+}
+
+model ItemMasterImport {
+  id         String   @id @default(cuid())
+  fileName   String
+  fileSha256 String   @unique
+  rowCount   Int
+  importedBy String
+  importedAt DateTime @default(now())
+  items      Item[]
+}
+
+enum UploadStatus {
+  VALIDATED
+  PARTIAL
+  REJECTED
+}
+
+enum Severity {
+  ERROR
+  WARNING
+  INFO
+}
+
+enum PackagingStage {
+  CONTENT
+  PRIMARY
+  POUCH
+  UNIT_BOX
+  INNER_BOX
+  OUTER_BOX
+  SHIPPING_UNIT
+}
+
+enum BomVersionStatus {
+  DRAFT
+  APPROVED
+  EFFECTIVE
+  SUPERSEDED
+  REJECTED
+  DISCARDED
+}
+
+model BomUploadBatch {
+  id              String               @id @default(cuid())
+  fileName        String
+  fileSha256      String               @unique
+  fileBlobKey     String
+  templateVersion String
+  status          UploadStatus
+  header          Json
+  uploadedBy      String
+  uploadedAt      DateTime             @default(now())
+  rows            BomStagingRow[]
+  issues          BomValidationIssue[]
+  versions        BomVersion[]
+}
+
+model BomStagingRow {
+  id           String          @id @default(cuid())
+  batchId      String
+  batch        BomUploadBatch  @relation(fields: [batchId], references: [id])
+  sheet        String
+  rowNumber    Int
+  raw          Json
+  fgCode       String?
+  fgName       String?
+  lineNo       String?
+  stage        PackagingStage?
+  materialCode String?
+  qty          Decimal?        @db.Decimal(18, 6)
+  unit         String?
+
+  @@unique([batchId, sheet, rowNumber])
+}
+
+model BomValidationIssue {
+  id        String         @id @default(cuid())
+  batchId   String
+  batch     BomUploadBatch @relation(fields: [batchId], references: [id])
+  rowNumber Int?
+  fgKey     String?
+  ruleCode  String
+  severity  Severity
+  message   String
+
+  @@index([batchId, fgKey])
+}
+
+model BomVersion {
+  id             String           @id @default(cuid())
+  finishedItemId String
+  versionNo      Int
+  status         BomVersionStatus
+  baseQty        Int
+  effectiveFrom  DateTime?        @db.Date
+  contentHash    String
+  sourceDoc      String
+  changeNote     String?
+  batchId        String
+  batch          BomUploadBatch   @relation(fields: [batchId], references: [id])
+  createdBy      String
+  createdAt      DateTime         @default(now())
+  decidedAt      DateTime?
+  effectiveAt    DateTime?
+  supersededAt   DateTime?
+  lines          BomLine[]
+
+  @@unique([finishedItemId, versionNo])
+}
+
+// FF-07: BomLine에는 조달구분·공급사·단가 필드가 없습니다. 조달은 SupplyRule이 정합니다.
+model BomLine {
+  id             String            @id @default(cuid())
+  versionId      String
+  version        BomVersion        @relation(fields: [versionId], references: [id])
+  lineNo         String
+  stage          PackagingStage
+  materialItemId String
+  qtyPerBase     Decimal           @db.Decimal(18, 6)
+  unit           String
+  lossRatePct    Decimal           @default(0) @db.Decimal(5, 2)
+  note           String?
+  sourceRef      String?
+  subComponents  BomSubComponent[]
+
+  @@unique([versionId, materialItemId])
+  @@unique([versionId, lineNo])
+}
+
+model BomSubComponent {
+  id     String   @id @default(cuid())
+  lineId String
+  line   BomLine  @relation(fields: [lineId], references: [id])
+  name   String
+  spec   String?
+  qty    Decimal? @db.Decimal(18, 6)
+  unit   String?
+}
+
+enum Decision {
+  APPROVED
+  REJECTED
+  CANCELLED
+  BLOCKED_SELF
+}
+
+model ApproverAssignment {
+  id         String    @id @default(cuid())
+  scope      String
+  approverId String
+  deputyId   String?
+  reviewerId String?
+  validFrom  DateTime
+  validTo    DateTime?
+}
+
+model ApprovalRecord {
+  id          String   @id @default(cuid())
+  subjectType String
+  subjectId   String
+  requestedBy String
+  decidedBy   String
+  decision    Decision
+  asDeputy    Boolean  @default(false)
+  comment     String?
+  decidedAt   DateTime @default(now())
+
+  @@index([decidedAt])
+}
+
+model MonthlyReview {
+  id         String              @id @default(cuid())
+  period     String              @unique
+  reviewerId String
+  reviewedAt DateTime
+  note       String?
+  items      MonthlyReviewItem[]
+}
+
+model MonthlyReviewItem {
+  id               String        @id @default(cuid())
+  reviewId         String
+  review           MonthlyReview @relation(fields: [reviewId], references: [id])
+  approvalRecordId String        @unique
+  flag             String
+  comment          String?
+}
+
+enum ProcurementType {
+  WT_CONSIGNED
+  MANUFACTURER_TURNKEY
+  CUSTOMER_CONSIGNED
+}
+
+enum ManufacturerKind {
+  CONTRACT
+  OWN_PLANT
+}
+
+model Manufacturer {
+  id                  String            @id @default(cuid())
+  code                String            @unique
+  name                String
+  kind                ManufacturerKind
+  ecountWarehouseCode String            @unique
+  active              Boolean           @default(true)
+  ruleSets            SupplyRuleSet[]
+  orders              ProductionOrder[]
+}
+
+enum RuleSetStatus {
+  DRAFT
+  APPROVED
+  EFFECTIVE
+  SUPERSEDED
+  REJECTED
+}
+
+model SupplyRuleSet {
+  id             String           @id @default(cuid())
+  manufacturerId String
+  versionNo      Int
+  status         RuleSetStatus    @default(DRAFT)
+  effectiveFrom  DateTime?        @db.Date
+  effectiveAt    DateTime?
+  supersededAt   DateTime?
+  defaultType    ProcurementType?
+  sourceDoc      String?
+  createdBy      String
+  createdAt      DateTime         @default(now())
+  rules          SupplyRule[]
+  manufacturer   Manufacturer     @relation(fields: [manufacturerId], references: [id])
+
+  @@unique([manufacturerId, versionNo])
+}
+
+model SupplyRule {
+  id              String          @id @default(cuid())
+  ruleSetId       String
+  finishedItemId  String?
+  materialItemId  String?
+  stage           PackagingStage?
+  procurementType ProcurementType
+  leadTimeDays    Int             @default(14)
+  minOrderQty     Decimal?        @db.Decimal(18, 6)
+  orderMultiple   Decimal         @default(1) @db.Decimal(18, 6)
+  note            String?
+  ruleSet         SupplyRuleSet   @relation(fields: [ruleSetId], references: [id])
+
+  @@unique([ruleSetId, finishedItemId, materialItemId, stage])
+}
+
+model ProductionOrder {
+  id             String                @id @default(cuid())
+  orderNo        String                @unique
+  manufacturerId String
+  manufacturer   Manufacturer          @relation(fields: [manufacturerId], references: [id])
+  orderedOn      DateTime              @db.Date
+  createdBy      String
+  lines          ProductionOrderLine[]
+}
+
+enum ProdLineStatus {
+  DRAFT
+  CONFIRMED
+  IN_PRODUCTION
+  COMPLETED
+  CLOSED_SHORT
+  CANCELLED
+}
+
+model ProductionOrderLine {
+  id             String                 @id @default(cuid())
+  orderId        String
+  lineNo         Int
+  finishedItemId String
+  orderQty       Int
+  dueDate        DateTime               @db.Date
+  status         ProdLineStatus         @default(DRAFT)
+  confirmedAt    DateTime?
+  confirmedBy    String?
+  completedQty   Int                    @default(0)
+  order          ProductionOrder        @relation(fields: [orderId], references: [id])
+  completions    ProductionCompletion[]
+  snapshots      RequirementSnapshot[]
+
+  @@unique([orderId, lineNo])
+}
+
+model ProductionCompletion {
+  id            String               @id @default(cuid())
+  poLineId      String
+  seq           Int
+  qty           Int
+  cumulativeQty Int
+  completedOn   DateTime             @db.Date
+  lotNo         String?
+  sourceKey     String               @unique
+  reversalOfId  String?              @unique
+  enteredBy     String
+  enteredAt     DateTime             @default(now())
+  poLine        ProductionOrderLine  @relation(fields: [poLineId], references: [id])
+  postings      ConsumptionPosting[]
+
+  @@unique([poLineId, seq])
+}
+
+enum SnapshotStatus {
+  ACTIVE
+  SUPERSEDED
+}
+
+enum ContainerRule {
+  PROPORTIONAL
+  PER_OUTER_BOX
+  PER_INNER_BOX
+}
+
+model RequirementSnapshot {
+  id              String              @id @default(cuid())
+  poLineId        String
+  poLine          ProductionOrderLine @relation(fields: [poLineId], references: [id])
+  bomVersionId    String
+  supplyRuleSetId String
+  orderQty        Int
+  baseQty         Int
+  calcVersion     String              @default("MRP-1")
+  status          SnapshotStatus      @default(ACTIVE)
+  fixedAt         DateTime            @default(now())
+  fixedBy         String
+  reason          String?
+  warnings        Json?
+  lines           RequirementLine[]
+}
+
+model RequirementLine {
+  id               String               @id @default(cuid())
+  snapshotId       String
+  bomLineNo        String
+  materialItemId   String
+  stage            PackagingStage
+  procurementType  ProcurementType
+  bomUnit          String
+  qtyPerBase       Decimal              @db.Decimal(18, 6)
+  lossRatePct      Decimal              @db.Decimal(5, 2)
+  containerRule    ContainerRule
+  innerPerCarton   Int?
+  stockUnit        String
+  conversionFactor Decimal              @db.Decimal(18, 6)
+  grossStockQty    Decimal              @db.Decimal(18, 3)
+  tracked          Boolean
+  snapshot         RequirementSnapshot  @relation(fields: [snapshotId], references: [id])
+  postings         ConsumptionPosting[]
+
+  @@unique([snapshotId, materialItemId])
+}
+
+model MrpRun {
+  id             String       @id @default(cuid())
+  runAt          DateTime     @default(now())
+  asOfStockId    String
+  inputHash      String
+  resultHash     String
+  draftReference Json
+  info           Json
+  runBy          String
+  lines          MrpRunLine[]
+}
+
+model MrpRunLine {
+  id             String    @id @default(cuid())
+  runId          String
+  materialItemId String
+  manufacturerId String
+  grossOpen      Decimal   @db.Decimal(18, 3)
+  projectedStock Decimal   @db.Decimal(18, 3)
+  openPurchase   Decimal   @db.Decimal(18, 3)
+  netRequirement Decimal   @db.Decimal(18, 3)
+  suggestedQty   Decimal   @db.Decimal(18, 3)
+  needDate       DateTime? @db.Date
+  orderByDate    DateTime? @db.Date
+  urgent         Boolean   @default(false)
+  run            MrpRun    @relation(fields: [runId], references: [id])
+
+  @@unique([runId, materialItemId, manufacturerId])
+}
+
+model SuggestionAdoption {
+  id                  String   @id @default(cuid())
+  mrpRunLineId        String
+  purchaseOrderLineId String   @unique
+  adoptedBy           String
+  adoptedAt           DateTime @default(now())
+}
+
+enum PostingStatus {
+  PENDING_EXPORT
+  EXPORTED
+  CONFIRMED_IN_ECOUNT
+}
+
+model ConsumptionPosting {
+  id                String               @id @default(cuid())
+  completionId      String
+  completion        ProductionCompletion @relation(fields: [completionId], references: [id])
+  requirementLineId String
+  requirementLine   RequirementLine      @relation(fields: [requirementLineId], references: [id])
+  materialItemId    String
+  manufacturerId    String
+  warehouseCode     String
+  qtyStockUnit      Decimal              @db.Decimal(18, 3)
+  unit              String
+  postedOn          DateTime             @db.Date
+  status            PostingStatus        @default(PENDING_EXPORT)
+  exportBatchId     String?
+  exportBatch       EcountExportBatch?   @relation(fields: [exportBatchId], references: [id])
+
+  @@unique([completionId, requirementLineId])
+}
+
+model EcountExportBatch {
+  id                  String               @id @default(cuid())
+  fileSha256          String               @unique
+  blobKey             String
+  rowCount            Int
+  createdBy           String
+  createdAt           DateTime             @default(now())
+  uploadedConfirmedAt DateTime?
+  uploadedConfirmedBy String?
+  postings            ConsumptionPosting[]
+}
+
+model StockSnapshotImport {
+  id         String             @id @default(cuid())
+  fileSha256 String             @unique
+  asOf       DateTime
+  importedBy String
+  rows       StockSnapshotRow[]
+}
+
+model StockSnapshotRow {
+  id            String              @id @default(cuid())
+  importId      String
+  warehouseCode String
+  itemCode      String
+  qty           Decimal             @db.Decimal(18, 3)
+  import        StockSnapshotImport @relation(fields: [importId], references: [id])
+
+  @@unique([importId, warehouseCode, itemCode])
+}
+
+enum IssueKind {
+  NEGATIVE_PROJECTED
+  ECOUNT_MISMATCH
+  MONTHLY_RETURN_DIFF
+  UNCONVERTED_UNIT
+}
+
+enum IssueStatus {
+  OPEN
+  RESOLVED
+  WAIVED
+}
+
+model ReconciliationIssue {
+  id             String      @id @default(cuid())
+  kind           IssueKind
+  materialItemId String
+  manufacturerId String
+  warehouseCode  String
+  expectedQty    Decimal?    @db.Decimal(18, 3)
+  actualQty      Decimal?    @db.Decimal(18, 3)
+  diffQty        Decimal?    @db.Decimal(18, 3)
+  refType        String
+  refId          String
+  status         IssueStatus @default(OPEN)
+  resolution     String?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  openedAt       DateTime    @default(now())
+}
+
+model MonthlyStockReturn {
+  id             String   @id @default(cuid())
+  manufacturerId String
+  period         String
+  fileSha256     String
+  receivedOn     DateTime @db.Date
+  rows           Json
+
+  @@unique([manufacturerId, period])
+}
