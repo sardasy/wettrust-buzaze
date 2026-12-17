@@ -92,30 +92,36 @@ export async function POST(req: Request) {
       // Optional fixture
     }
 
-    try {
-      const xlsxBuf = await readFile(join(fixturesDir, "ECOUNT_신규품목등록_일본BOM_1217.xlsx"));
-      const sheetMap = await readWorkbook(new Uint8Array(xlsxBuf));
-      const reg = sheetMap["품목등록"];
-      if (reg && reg.rows.length > 0) {
-        const res = parseEcountItems(
-          reg.header,
-          reg.rows.map((r) => r.cells)
-        );
-        for (const it of res.items) byCode.set(it.ecountCode, it);
-      }
-      const ch = sheetMap["구분변경"];
-      if (ch) {
-        for (const r of ch.rows) {
-          const code = r.cells[0] ? String(r.cells[0]).trim() : "";
-          const to = r.cells[3] ? String(r.cells[3]).trim() : "";
-          const existing = code ? byCode.get(code) : undefined;
-          if (existing && to === "제품") {
-            byCode.set(code, { ...existing, kind: "FINISHED", category: "제품" });
+    for (const newItemsFile of [
+      "ECOUNT_신규품목등록_일본BOM_1217.xlsx",
+      "ECOUNT_신규품목등록_중국BOM.xlsx",
+      "ECOUNT_신규품목등록_해외BOM.xlsx",
+    ]) {
+      try {
+        const xlsxBuf = await readFile(join(fixturesDir, newItemsFile));
+        const sheetMap = await readWorkbook(new Uint8Array(xlsxBuf));
+        const reg = sheetMap["품목등록"];
+        if (reg && reg.rows.length > 0) {
+          const res = parseEcountItems(
+            reg.header,
+            reg.rows.map((r) => r.cells)
+          );
+          for (const it of res.items) byCode.set(it.ecountCode, it);
+        }
+        const ch = sheetMap["구분변경"];
+        if (ch) {
+          for (const r of ch.rows) {
+            const code = r.cells[0] ? String(r.cells[0]).trim() : "";
+            const to = r.cells[3] ? String(r.cells[3]).trim() : "";
+            const existing = code ? byCode.get(code) : undefined;
+            if (existing && to === "제품") {
+              byCode.set(code, { ...existing, kind: "FINISHED", category: "제품" });
+            }
           }
         }
+      } catch {
+        // Optional fixture
       }
-    } catch {
-      // Optional fixture
     }
 
     // Fast bulk upsert: createMany for new codes + update for existing codes

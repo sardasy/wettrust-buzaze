@@ -11,8 +11,7 @@ export async function GET() {
     const [
       manufacturers,
       approverAssignment,
-      finishedItems,
-      materialCount,
+      allCatalogItems,
       bomVersions,
       uploadBatches,
       productionOrders,
@@ -42,19 +41,17 @@ export async function GET() {
         orderBy: { validFrom: "desc" },
       }),
       prisma.item.findMany({
-        where: { isActive: true, kind: "FINISHED", ecountCode: { not: null } },
-        select: { id: true, ecountCode: true, name: true, spec: true },
+        where: { isActive: true, ecountCode: { not: null } },
+        select: { id: true, ecountCode: true, kind: true, name: true, spec: true },
         orderBy: { ecountCode: "asc" },
-      }),
-      prisma.item.count({
-        where: { isActive: true, kind: "MATERIAL", ecountCode: { not: null } },
       }),
       prisma.bomVersion.findMany({
         include: {
+          lines: { orderBy: { lineNo: "asc" } },
           _count: { select: { lines: true } },
         },
         orderBy: [{ createdAt: "desc" }, { versionNo: "desc" }],
-        take: 100,
+        take: 500,
       }),
       prisma.bomUploadBatch.findMany({
         include: {
@@ -102,6 +99,12 @@ export async function GET() {
       }),
     ]);
 
+    const finishedItems = allCatalogItems.filter((it) => it.kind === "FINISHED");
+    const materialCount = allCatalogItems.filter((it) => it.kind === "MATERIAL").length;
+    const itemByCode = new Map(
+      allCatalogItems.map((it) => [it.ecountCode!, { name: it.name, spec: it.spec }])
+    );
+
     return NextResponse.json({
       manufacturers,
       approverAssignment,
@@ -110,20 +113,38 @@ export async function GET() {
         materialCount,
       },
       finishedItems,
-      bomVersions: bomVersions.map((v) => ({
-        id: v.id,
-        finishedItemCode: v.finishedItemId,
-        versionNo: v.versionNo,
-        status: v.status,
-        baseQty: v.baseQty,
-        effectiveFrom: v.effectiveFrom ? v.effectiveFrom.toISOString().slice(0, 10) : null,
-        sourceDoc: v.sourceDoc,
-        createdBy: v.createdBy,
-        createdAt: v.createdAt.toISOString(),
-        decidedAt: v.decidedAt?.toISOString() ?? null,
-        effectiveAt: v.effectiveAt?.toISOString() ?? null,
-        lineCount: v._count.lines,
-      })),
+      bomVersions: bomVersions.map((v) => {
+        const fgInfo = itemByCode.get(v.finishedItemId);
+        return {
+          id: v.id,
+          finishedItemCode: v.finishedItemId,
+          finishedItemName: fgInfo?.name ?? null,
+          finishedItemSpec: fgInfo?.spec ?? null,
+          versionNo: v.versionNo,
+          status: v.status,
+          baseQty: v.baseQty,
+          effectiveFrom: v.effectiveFrom ? v.effectiveFrom.toISOString().slice(0, 10) : null,
+          sourceDoc: v.sourceDoc,
+          createdBy: v.createdBy,
+          createdAt: v.createdAt.toISOString(),
+          decidedAt: v.decidedAt?.toISOString() ?? null,
+          effectiveAt: v.effectiveAt?.toISOString() ?? null,
+          lineCount: v._count.lines,
+          lines: v.lines.map((l) => {
+            const matInfo = itemByCode.get(l.materialItemId);
+            return {
+              lineNo: l.lineNo,
+              stage: l.stage,
+              materialItemCode: l.materialItemId,
+              materialItemName: matInfo?.name ?? null,
+              materialItemSpec: matInfo?.spec ?? null,
+              qtyPerBase: String(l.qtyPerBase),
+              unit: l.unit,
+              lossRatePct: String(l.lossRatePct),
+            };
+          }),
+        };
+      }),
       uploadBatches: uploadBatches.map((b) => ({
         id: b.id,
         fileName: b.fileName,
@@ -140,29 +161,34 @@ export async function GET() {
         orderedOn: po.orderedOn.toISOString().slice(0, 10),
         createdBy: po.createdBy,
         manufacturer: po.manufacturer,
-        lines: po.lines.map((l) => ({
-          id: l.id,
-          lineNo: l.lineNo,
-          finishedItemCode: l.finishedItemId,
-          orderQty: l.orderQty,
-          completedQty: l.completedQty,
-          dueDate: l.dueDate.toISOString().slice(0, 10),
-          status: l.status,
-          confirmedAt: l.confirmedAt?.toISOString() ?? null,
-          confirmedBy: l.confirmedBy,
-          activeSnapshotId: l.snapshots[0]?.id ?? null,
-          activeSnapshotLineCount: l.snapshots[0]?._count.lines ?? 0,
-          completions: l.completions.map((c) => ({
-            id: c.id,
-            seq: c.seq,
-            qty: c.qty,
-            cumulativeQty: c.cumulativeQty,
-            completedOn: c.completedOn.toISOString().slice(0, 10),
-            sourceKey: c.sourceKey,
-            lotNo: c.lotNo,
-            enteredBy: c.enteredBy,
-          })),
-        })),
+        lines: po.lines.map((l) => {
+          const fgInfo = itemByCode.get(l.finishedItemId);
+          return {
+            id: l.id,
+            lineNo: l.lineNo,
+            finishedItemCode: l.finishedItemId,
+            finishedItemName: fgInfo?.name ?? null,
+            finishedItemSpec: fgInfo?.spec ?? null,
+            orderQty: l.orderQty,
+            completedQty: l.completedQty,
+            dueDate: l.dueDate.toISOString().slice(0, 10),
+            status: l.status,
+            confirmedAt: l.confirmedAt?.toISOString() ?? null,
+            confirmedBy: l.confirmedBy,
+            activeSnapshotId: l.snapshots[0]?.id ?? null,
+            activeSnapshotLineCount: l.snapshots[0]?._count.lines ?? 0,
+            completions: l.completions.map((c) => ({
+              id: c.id,
+              seq: c.seq,
+              qty: c.qty,
+              cumulativeQty: c.cumulativeQty,
+              completedOn: c.completedOn.toISOString().slice(0, 10),
+              sourceKey: c.sourceKey,
+              lotNo: c.lotNo,
+              enteredBy: c.enteredBy,
+            })),
+          };
+        }),
       })),
       latestMrpRun: latestMrpRun
         ? {
@@ -171,19 +197,24 @@ export async function GET() {
             runBy: latestMrpRun.runBy,
             inputHash: latestMrpRun.inputHash,
             resultHash: latestMrpRun.resultHash,
-            lines: latestMrpRun.lines.map((l) => ({
-              id: l.id,
-              materialItemCode: l.materialItemId,
-              manufacturerId: l.manufacturerId,
-              grossOpen: String(l.grossOpen),
-              projectedStock: String(l.projectedStock),
-              openPurchase: String(l.openPurchase),
-              netRequirement: String(l.netRequirement),
-              suggestedQty: String(l.suggestedQty),
-              needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
-              orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
-              urgent: l.urgent,
-            })),
+            lines: latestMrpRun.lines.map((l) => {
+              const matInfo = itemByCode.get(l.materialItemId);
+              return {
+                id: l.id,
+                materialItemCode: l.materialItemId,
+                materialItemName: matInfo?.name ?? null,
+                materialItemSpec: matInfo?.spec ?? null,
+                manufacturerId: l.manufacturerId,
+                grossOpen: String(l.grossOpen),
+                projectedStock: String(l.projectedStock),
+                openPurchase: String(l.openPurchase),
+                netRequirement: String(l.netRequirement),
+                suggestedQty: String(l.suggestedQty),
+                needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
+                orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
+                urgent: l.urgent,
+              };
+            }),
           }
         : null,
       openPurchases: openPurchases.map((p) => ({
@@ -192,17 +223,21 @@ export async function GET() {
         openQty: p.openQty.toString(),
         expectedDate: p.expectedDate,
       })),
-      postings: postings.map((p) => ({
-        id: p.id,
-        completionId: p.completionId,
-        materialItemCode: p.materialItemId,
-        warehouseCode: p.warehouseCode,
-        qty: String(p.qtyStockUnit),
-        unit: p.unit,
-        postingDate: p.postedOn.toISOString().slice(0, 10),
-        status: p.status,
-        exportBatchId: p.exportBatchId,
-      })),
+      postings: postings.map((p) => {
+        const matInfo = itemByCode.get(p.materialItemId);
+        return {
+          id: p.id,
+          completionId: p.completionId,
+          materialItemCode: p.materialItemId,
+          materialItemName: matInfo?.name ?? null,
+          warehouseCode: p.warehouseCode,
+          qty: String(p.qtyStockUnit),
+          unit: p.unit,
+          postingDate: p.postedOn.toISOString().slice(0, 10),
+          status: p.status,
+          exportBatchId: p.exportBatchId,
+        };
+      }),
       exportBatches: exportBatches.map((b) => ({
         id: b.id,
         fileSha256: b.fileSha256,
@@ -212,17 +247,21 @@ export async function GET() {
         confirmedAt: b.uploadedConfirmedAt?.toISOString() ?? null,
         confirmedBy: b.uploadedConfirmedBy,
       })),
-      issues: issues.map((i) => ({
-        id: i.id,
-        kind: i.kind,
-        materialItemCode: i.materialItemId,
-        warehouseCode: i.warehouseCode,
-        expectedQty: i.expectedQty ? String(i.expectedQty) : null,
-        actualQty: i.actualQty ? String(i.actualQty) : null,
-        diffQty: i.diffQty ? String(i.diffQty) : null,
-        status: i.status,
-        openedAt: i.openedAt.toISOString(),
-      })),
+      issues: issues.map((i) => {
+        const matInfo = itemByCode.get(i.materialItemId);
+        return {
+          id: i.id,
+          kind: i.kind,
+          materialItemCode: i.materialItemId,
+          materialItemName: matInfo?.name ?? null,
+          warehouseCode: i.warehouseCode,
+          expectedQty: i.expectedQty ? String(i.expectedQty) : null,
+          actualQty: i.actualQty ? String(i.actualQty) : null,
+          diffQty: i.diffQty ? String(i.diffQty) : null,
+          status: i.status,
+          openedAt: i.openedAt.toISOString(),
+        };
+      }),
     });
   } catch (e) {
     return toM7Response(e);

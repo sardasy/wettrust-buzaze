@@ -11,8 +11,10 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   Upload,
+  X,
 } from "lucide-react";
 
 interface M7Overview {
@@ -38,6 +40,8 @@ interface M7Overview {
   bomVersions: {
     id: string;
     finishedItemCode: string;
+    finishedItemName: string | null;
+    finishedItemSpec: string | null;
     versionNo: number;
     status: string;
     baseQty: number;
@@ -48,6 +52,16 @@ interface M7Overview {
     decidedAt: string | null;
     effectiveAt: string | null;
     lineCount: number;
+    lines: {
+      lineNo: string;
+      stage: string;
+      materialItemCode: string;
+      materialItemName: string | null;
+      materialItemSpec: string | null;
+      qtyPerBase: string;
+      unit: string;
+      lossRatePct: string;
+    }[];
   }[];
   uploadBatches: {
     id: string;
@@ -69,6 +83,8 @@ interface M7Overview {
       id: string;
       lineNo: number;
       finishedItemCode: string;
+      finishedItemName: string | null;
+      finishedItemSpec: string | null;
       orderQty: number;
       completedQty: number;
       dueDate: string;
@@ -98,6 +114,8 @@ interface M7Overview {
     lines: {
       id: string;
       materialItemCode: string;
+      materialItemName: string | null;
+      materialItemSpec: string | null;
       manufacturerId: string;
       grossOpen: string;
       projectedStock: string;
@@ -119,6 +137,7 @@ interface M7Overview {
     id: string;
     completionId: string;
     materialItemCode: string;
+    materialItemName: string | null;
     warehouseCode: string;
     qty: string;
     unit: string;
@@ -139,6 +158,7 @@ interface M7Overview {
     id: string;
     kind: string;
     materialItemCode: string;
+    materialItemName: string | null;
     warehouseCode: string;
     expectedQty: string | null;
     actualQty: string | null;
@@ -167,6 +187,82 @@ const STATUS_BADGE: Record<string, string> = {
   RESOLVED: "bg-emerald-100 text-emerald-800",
 };
 
+const STATUS_LABEL: Record<string, string> = {
+  DRAFT: "초안",
+  APPROVED: "승인됨",
+  EFFECTIVE: "적용중",
+  SUPERSEDED: "대체됨",
+  REJECTED: "반려",
+  DISCARDED: "폐기",
+  CONFIRMED: "확정",
+  IN_PRODUCTION: "생산중",
+  COMPLETED: "완료",
+  PENDING_EXPORT: "차감 대기",
+  EXPORTED: "엑셀 내보냄",
+  CONFIRMED_IN_ECOUNT: "반영 완료",
+  OPEN: "미해결",
+  RESOLVED: "해결됨",
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  CONTENT: "내용물",
+  PRIMARY: "1차 용기",
+  POUCH: "2차 개별포장지",
+  UNIT_BOX: "3차 단상자",
+  INNER_BOX: "4차 인박스",
+  OUTER_BOX: "5차 아웃박스",
+  SHIPPING_UNIT: "출고 단위포장",
+};
+
+type CountryKey = "ALL" | "JP" | "CN" | "TW" | "VN" | "ID" | "HK" | "GLB" | "KR";
+type BrandKey = "ALL" | "INCLEAR" | "RAINBOW" | "PRO" | "GOLD" | "INNERGARM" | "OTHER";
+
+const COUNTRY_LABEL: Record<CountryKey, string> = {
+  ALL: "전체",
+  JP: "일본",
+  CN: "중국",
+  TW: "대만",
+  VN: "베트남",
+  ID: "인도네시아",
+  HK: "홍콩",
+  GLB: "글로벌",
+  KR: "국내",
+};
+
+const BRAND_LABEL: Record<BrandKey, string> = {
+  ALL: "전체 브랜드",
+  INCLEAR: "인클리어",
+  RAINBOW: "레인보우23",
+  PRO: "PRO",
+  GOLD: "GOLD",
+  INNERGARM: "이너감·아웃클리어",
+  OTHER: "기타",
+};
+
+function inferCountry(code: string, name?: string | null, sourceDoc?: string | null): Exclude<CountryKey, "ALL"> {
+  const c = (code || "").toUpperCase();
+  const text = `${name ?? ""} ${sourceDoc ?? ""}`;
+  if (/^[MGC]JP/.test(c) || /일본|알프레샤/i.test(text)) return "JP";
+  if (/^[MGC]CN/.test(c) || /중국|쯔텅-?중국|보세/i.test(text)) return "CN";
+  if (/^[MGC]TW/.test(c) || /대만/i.test(text)) return "TW";
+  if (/^[MGC]VN/.test(c) || /베트남/i.test(text)) return "VN";
+  if (/^[MGC]IN/.test(c) || /인도네시아/i.test(text)) return "ID";
+  if (/^[MGC]HK/.test(c) || /홍콩|_HK\b/i.test(text)) return "HK";
+  if (/^[MGC]KR/.test(c) || /국내|WTK/i.test(text)) return "KR";
+  return "GLB";
+}
+
+function inferBrand(code: string, name?: string | null): Exclude<BrandKey, "ALL"> {
+  const c = (code || "").toUpperCase();
+  const n = (name ?? "").toUpperCase();
+  if (n.includes("INCLEAR") || n.includes("인클리어") || /^[MGC](JP|CN|TW|VN|IN|US)I(?!E|F|M|R|C)/.test(c)) return "INCLEAR";
+  if (n.includes("RAINBOW") || n.includes("레인보우") || /^[MGC](JP|CN|TW|MN)R/.test(c)) return "RAINBOW";
+  if (/\bPRO\b|PRO-H|프로/.test(n) || /^[MGC](JP|CN|TW)P/.test(c) || /^CKRPH/.test(c)) return "PRO";
+  if (/\bGOLD\b|골드/.test(n) || /^[MGC](JP|CN|TW)G/.test(c) || /^CKRG/.test(c)) return "GOLD";
+  if (/INNER|OUT CLEAR|OUTCLEAR|아웃클리어|이너감|꽃샘|KKOTSAEM|PHEMME|M\.D\.|티트리|미스트|폼워시|티슈/.test(n) || /^GJPNA/.test(c)) return "INNERGARM";
+  return "OTHER";
+}
+
 interface Props {
   onNotify: (msg: { type: "ok" | "err"; text: string } | null) => void;
 }
@@ -176,6 +272,13 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
   const [loading, setLoading] = useState(false);
   const [subTab, setSubTab] = useState<SubTab>("bom");
   const [actorId, setActorId] = useState<string>("scm-staff");
+  const [expandedBomId, setExpandedBomId] = useState<string | null>(null);
+
+  // Country / Brand / Status filters & Search
+  const [countryFilter, setCountryFilter] = useState<CountryKey>("ALL");
+  const [brandFilter, setBrandFilter] = useState<BrandKey>("ALL");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
 
   // New production order form
   const [poNo, setPoNo] = useState(`PROD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-01`);
@@ -476,6 +579,77 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
   const effectiveBomCount = (data?.bomVersions ?? []).filter((v) => v.status === "EFFECTIVE").length;
   const pendingPostingCount = (data?.postings ?? []).filter((p) => p.status === "PENDING_EXPORT").length;
 
+  const q = searchQuery.trim().toLowerCase();
+
+  const filteredBomVersions = (data?.bomVersions ?? []).filter((v) => {
+    const country = inferCountry(v.finishedItemCode, v.finishedItemName, v.sourceDoc);
+    const brand = inferBrand(v.finishedItemCode, v.finishedItemName);
+    if (countryFilter !== "ALL" && country !== countryFilter) return false;
+    if (brandFilter !== "ALL" && brand !== brandFilter) return false;
+    if (statusFilter !== "ALL" && v.status !== statusFilter) return false;
+    if (q) {
+      const hay = [
+        v.finishedItemCode,
+        v.finishedItemName ?? "",
+        v.finishedItemSpec ?? "",
+        v.sourceDoc ?? "",
+        ...v.lines.flatMap((l) => [l.materialItemCode, l.materialItemName ?? ""]),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const filteredProdOrders = (data?.productionOrders ?? [])
+    .map((po) => ({
+      ...po,
+      lines: po.lines.filter((l) => {
+        const country = inferCountry(l.finishedItemCode, l.finishedItemName, null);
+        const brand = inferBrand(l.finishedItemCode, l.finishedItemName);
+        if (countryFilter !== "ALL" && country !== countryFilter) return false;
+        if (brandFilter !== "ALL" && brand !== brandFilter) return false;
+        if (q) {
+          const hay = [
+            po.orderNo,
+            po.manufacturer.name,
+            l.finishedItemCode,
+            l.finishedItemName ?? "",
+            l.finishedItemSpec ?? "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }),
+    }))
+    .filter((po) => po.lines.length > 0);
+
+  const filteredMrpLines = (data?.latestMrpRun?.lines ?? []).filter((l) => {
+    if (!q) return true;
+    const hay = [
+      l.materialItemCode,
+      l.materialItemName ?? "",
+      mfrNameById.get(l.manufacturerId) ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
+
+  const filteredPostings = (data?.postings ?? []).filter((p) => {
+    if (!q) return true;
+    const hay = [p.materialItemCode, p.materialItemName ?? "", p.warehouseCode, p.postingDate]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
+
+  const hasActiveFilter =
+    countryFilter !== "ALL" || brandFilter !== "ALL" || statusFilter !== "ALL" || q.length > 0;
+
   return (
     <div className="space-y-4">
       {/* M7 Header Control Strip */}
@@ -592,6 +766,93 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
         ))}
       </div>
 
+      {/* Country / Brand / Status Filter & Search Bar */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
+        <div className="relative min-w-[220px] flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="품명, 품번, 규격, 자재명 검색..."
+            className="w-full rounded-lg border border-slate-300 py-1.5 pl-8 pr-7 text-xs text-slate-800 focus:border-violet-500 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              aria-label="검색어 지우기"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {/* Country Pills */}
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+          {(["ALL", "JP", "CN", "TW", "VN", "ID", "HK", "GLB", "KR"] as CountryKey[]).map((ck) => (
+            <button
+              key={ck}
+              type="button"
+              onClick={() => setCountryFilter(ck)}
+              className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
+                countryFilter === ck
+                  ? "bg-white text-violet-700 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              {COUNTRY_LABEL[ck]}
+            </button>
+          ))}
+        </div>
+
+        {/* Brand Dropdown */}
+        <select
+          value={brandFilter}
+          onChange={(e) => setBrandFilter(e.target.value as BrandKey)}
+          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+        >
+          {(["ALL", "INCLEAR", "RAINBOW", "PRO", "GOLD", "INNERGARM", "OTHER"] as BrandKey[]).map(
+            (bk) => (
+              <option key={bk} value={bk}>
+                {BRAND_LABEL[bk]}
+              </option>
+            )
+          )}
+        </select>
+
+        {/* BOM Status Dropdown (only on BOM tab) */}
+        {subTab === "bom" && (
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+          >
+            <option value="ALL">전체 상태</option>
+            <option value="DRAFT">초안</option>
+            <option value="APPROVED">승인됨</option>
+            <option value="EFFECTIVE">적용중</option>
+            <option value="REJECTED">반려</option>
+          </select>
+        )}
+
+        {hasActiveFilter && (
+          <button
+            type="button"
+            onClick={() => {
+              setCountryFilter("ALL");
+              setBrandFilter("ALL");
+              setStatusFilter("ALL");
+              setSearchQuery("");
+            }}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            필터 초기화
+          </button>
+        )}
+      </div>
+
       {/* SUB-TAB 1: BOM UPLOAD & APPROVAL */}
       {subTab === "bom" && (
         <div className="space-y-4">
@@ -631,87 +892,177 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            <div className="border-b border-slate-100 px-4 py-3">
-              <h4 className="text-xs font-bold text-slate-700">BOM 버전 목록</h4>
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <h4 className="text-xs font-bold text-slate-700">
+                BOM 버전 목록 ({filteredBomVersions.length} / {data?.bomVersions.length ?? 0}건)
+              </h4>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
                   <tr>
-                    <th className="px-3 py-2">완제품 품번</th>
+                    <th className="px-3 py-2">국가 · 브랜드</th>
+                    <th className="px-3 py-2">완제품명 (규격 · 품번)</th>
                     <th className="px-3 py-2">버전</th>
                     <th className="px-3 py-2">상태</th>
-                    <th className="px-3 py-2 text-right">기준수량</th>
-                    <th className="px-3 py-2 text-right">자재 행</th>
+                    <th className="px-3 py-2 text-right">기준수량(카톤)</th>
+                    <th className="px-3 py-2 text-right">자재 구성</th>
                     <th className="px-3 py-2">적용 시작일</th>
                     <th className="px-3 py-2">작성자</th>
                     <th className="px-3 py-2">승인 액션</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(data?.bomVersions ?? []).length === 0 ? (
+                  {filteredBomVersions.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                        등록된 BOM 버전이 없습니다. 먼저 &quot;M7 기준정보 초기화&quot; 후 BOM 엑셀을 업로드하세요.
+                      <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
+                        {hasActiveFilter
+                          ? "필터·검색 조건에 맞는 BOM 버전이 없습니다."
+                          : '등록된 BOM 버전이 없습니다. 먼저 "M7 기준정보 초기화" 후 BOM 엑셀을 업로드하세요.'}
                       </td>
                     </tr>
                   ) : (
-                    (data?.bomVersions ?? []).map((v) => (
-                      <tr key={v.id} className="hover:bg-slate-50/60">
-                        <td className="px-3 py-2 font-mono font-semibold text-slate-900">
-                          {v.finishedItemCode}
-                        </td>
-                        <td className="px-3 py-2">v{v.versionNo}</td>
-                        <td className="px-3 py-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                              STATUS_BADGE[v.status] ?? "bg-slate-100 text-slate-700"
-                            }`}
-                          >
-                            {v.status}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-right">{v.baseQty.toLocaleString("ko-KR")}</td>
-                        <td className="px-3 py-2 text-right">{v.lineCount}</td>
-                        <td className="px-3 py-2">{v.effectiveFrom ?? "-"}</td>
-                        <td className="px-3 py-2 text-slate-600">{v.createdBy}</td>
-                        <td className="px-3 py-2">
-                          {v.status === "DRAFT" ? (
-                            <div className="flex items-center gap-1.5">
+                    filteredBomVersions.map((v) => {
+                      const isOpen = expandedBomId === v.id;
+                      const country = inferCountry(v.finishedItemCode, v.finishedItemName, v.sourceDoc);
+                      const brand = inferBrand(v.finishedItemCode, v.finishedItemName);
+                      return (
+                        <React.Fragment key={v.id}>
+                          <tr className="hover:bg-slate-50/60">
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span
+                                className={`mr-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                  country === "JP"
+                                    ? "bg-sky-50 text-sky-700"
+                                    : country === "CN"
+                                      ? "bg-rose-50 text-rose-700"
+                                      : country === "KR"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {COUNTRY_LABEL[country]}
+                              </span>
+                              <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
+                                {BRAND_LABEL[brand]}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-semibold text-slate-900">
+                                {v.finishedItemName ?? v.finishedItemCode}
+                                {v.finishedItemSpec && (
+                                  <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    {v.finishedItemSpec}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500">
+                                {v.finishedItemCode}
+                                {v.sourceDoc ? ` · ${v.sourceDoc}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">v{v.versionNo}</td>
+                            <td className="px-3 py-2">
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                  STATUS_BADGE[v.status] ?? "bg-slate-100 text-slate-700"
+                                }`}
+                              >
+                                {STATUS_LABEL[v.status] ?? v.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right">{v.baseQty.toLocaleString("ko-KR")}</td>
+                            <td className="px-3 py-2 text-right">
                               <button
                                 type="button"
-                                disabled={loading}
-                                onClick={() => handleApproveBom(v.id, "APPROVE")}
-                                className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                onClick={() => setExpandedBomId(isOpen ? null : v.id)}
+                                className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
                               >
-                                승인
+                                {v.lineCount}행 {isOpen ? "▲" : "▼"}
                               </button>
-                              <button
-                                type="button"
-                                disabled={loading}
-                                onClick={() => handleApproveBom(v.id, "REJECT")}
-                                className="rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                              >
-                                반려
-                              </button>
-                            </div>
-                          ) : v.status === "APPROVED" ? (
-                            <button
-                              type="button"
-                              disabled={loading}
-                              onClick={() => handleApproveBom(v.id, "APPLY")}
-                              className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                            >
-                              즉시 적용
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">
-                              {v.effectiveAt ? `적용됨 (${v.effectiveAt.slice(0, 10)})` : "-"}
-                            </span>
+                            </td>
+                            <td className="px-3 py-2">{v.effectiveFrom ?? "즉시 적용형"}</td>
+                            <td className="px-3 py-2 text-slate-600">{v.createdBy}</td>
+                            <td className="px-3 py-2">
+                              {v.status === "DRAFT" ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() => handleApproveBom(v.id, "APPROVE")}
+                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    승인
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() => handleApproveBom(v.id, "REJECT")}
+                                    className="rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                  >
+                                    반려
+                                  </button>
+                                </div>
+                              ) : v.status === "APPROVED" ? (
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => handleApproveBom(v.id, "APPLY")}
+                                  className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                >
+                                  즉시 적용
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">
+                                  {v.effectiveAt ? `적용됨 (${v.effectiveAt.slice(0, 10)})` : "-"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                          {isOpen && (
+                            <tr className="bg-slate-50/80">
+                              <td colSpan={9} className="px-4 py-3">
+                                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                  <table className="w-full text-left text-[11px]">
+                                    <thead className="bg-slate-100 text-slate-600">
+                                      <tr>
+                                        <th className="px-2.5 py-1.5">라인</th>
+                                        <th className="px-2.5 py-1.5">포장 단계</th>
+                                        <th className="px-2.5 py-1.5">자재명 (품번)</th>
+                                        <th className="px-2.5 py-1.5 text-right">카톤당 소요량</th>
+                                        <th className="px-2.5 py-1.5">단위</th>
+                                        <th className="px-2.5 py-1.5 text-right">손실률(%)</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                      {v.lines.map((bl) => (
+                                        <tr key={`${v.id}-${bl.lineNo}-${bl.materialItemCode}`}>
+                                          <td className="px-2.5 py-1.5 font-mono text-slate-500">{bl.lineNo}</td>
+                                          <td className="px-2.5 py-1.5">{STAGE_LABEL[bl.stage] ?? bl.stage}</td>
+                                          <td className="px-2.5 py-1.5">
+                                            <span className="font-semibold text-slate-800">
+                                              {bl.materialItemName ?? bl.materialItemCode}
+                                            </span>
+                                            <span className="ml-1.5 font-mono text-[10px] text-slate-500">
+                                              ({bl.materialItemCode})
+                                            </span>
+                                          </td>
+                                          <td className="px-2.5 py-1.5 text-right font-semibold">
+                                            {Number(bl.qtyPerBase).toLocaleString("ko-KR")}
+                                          </td>
+                                          <td className="px-2.5 py-1.5">{bl.unit}</td>
+                                          <td className="px-2.5 py-1.5 text-right">{bl.lossRatePct}%</td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                        </td>
-                      </tr>
-                    ))
+                        </React.Fragment>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -840,21 +1191,33 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(data?.productionOrders ?? []).length === 0 ? (
+                  {filteredProdOrders.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                        등록된 생산발주가 없습니다. 위 양식에서 생산발주를 등록하세요.
+                        {hasActiveFilter
+                          ? "필터·검색 조건에 맞는 생산발주가 없습니다."
+                          : "등록된 생산발주가 없습니다. 위 양식에서 생산발주를 등록하세요."}
                       </td>
                     </tr>
                   ) : (
-                    (data?.productionOrders ?? []).flatMap((po) =>
+                    filteredProdOrders.flatMap((po) =>
                       po.lines.map((l) => (
                         <tr key={l.id} className="hover:bg-slate-50/60">
                           <td className="px-3 py-2 font-mono font-semibold text-slate-900">
                             {po.orderNo}-{l.lineNo}
                           </td>
                           <td className="px-3 py-2">{po.manufacturer.name}</td>
-                          <td className="px-3 py-2 font-mono">{l.finishedItemCode}</td>
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-900">
+                              {l.finishedItemName ?? l.finishedItemCode}
+                              {l.finishedItemSpec && (
+                                <span className="ml-1 text-[10px] font-normal text-slate-500">
+                                  ({l.finishedItemSpec})
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">{l.finishedItemCode}</div>
+                          </td>
                           <td className="px-3 py-2 text-right">
                             {l.orderQty.toLocaleString("ko-KR")} /{" "}
                             <span className="font-semibold text-emerald-700">
@@ -868,7 +1231,7 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                                 STATUS_BADGE[l.status] ?? "bg-slate-100 text-slate-700"
                               }`}
                             >
-                              {l.status}
+                              {STATUS_LABEL[l.status] ?? l.status}
                             </span>
                           </td>
                           <td className="px-3 py-2 text-slate-600">
@@ -946,17 +1309,22 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {!data?.latestMrpRun || data.latestMrpRun.lines.length === 0 ? (
+                  {!data?.latestMrpRun || filteredMrpLines.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                        실행된 MRP 결과가 없습니다. 생산발주 라인을 확정한 뒤 &quot;MRP 소요량 네팅 실행&quot;을 누르세요.
+                        {q
+                          ? "검색 조건에 맞는 MRP 자재가 없습니다."
+                          : '실행된 MRP 결과가 없습니다. 생산발주 라인을 확정한 뒤 "MRP 소요량 네팅 실행"을 누르세요.'}
                       </td>
                     </tr>
                   ) : (
-                    data.latestMrpRun.lines.map((l) => (
+                    filteredMrpLines.map((l) => (
                       <tr key={l.id} className="hover:bg-slate-50/60">
-                        <td className="px-3 py-2 font-mono font-semibold text-slate-900">
-                          {l.materialItemCode}
+                        <td className="px-3 py-2">
+                          <div className="font-semibold text-slate-900">
+                            {l.materialItemName ?? l.materialItemCode}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500">{l.materialItemCode}</div>
                         </td>
                         <td className="px-3 py-2">{mfrNameById.get(l.manufacturerId) ?? l.manufacturerId}</td>
                         <td className="px-3 py-2 text-right">{Number(l.grossOpen).toLocaleString("ko-KR")}</td>
@@ -1099,18 +1467,25 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {(data?.postings ?? []).length === 0 ? (
+                  {filteredPostings.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
-                        생성된 차감 전기가 없습니다. 생산완료를 등록하면 자동 생성됩니다.
+                        {q
+                          ? "검색 조건에 맞는 차감 전기가 없습니다."
+                          : "생성된 차감 전기가 없습니다. 생산완료를 등록하면 자동 생성됩니다."}
                       </td>
                     </tr>
                   ) : (
-                    (data?.postings ?? []).map((p) => (
+                    filteredPostings.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50/60">
                         <td className="px-3 py-2">{p.postingDate}</td>
                         <td className="px-3 py-2 font-mono">{p.warehouseCode}</td>
-                        <td className="px-3 py-2 font-mono font-semibold">{p.materialItemCode}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-semibold text-slate-900">
+                            {p.materialItemName ?? p.materialItemCode}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500">{p.materialItemCode}</div>
+                        </td>
                         <td className="px-3 py-2 text-right font-semibold">
                           {Number(p.qty).toLocaleString("ko-KR")}
                         </td>
@@ -1121,7 +1496,7 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                               STATUS_BADGE[p.status] ?? "bg-slate-100 text-slate-700"
                             }`}
                           >
-                            {p.status}
+                            {STATUS_LABEL[p.status] ?? p.status}
                           </span>
                         </td>
                       </tr>
@@ -1157,7 +1532,12 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                       <tr key={i.id}>
                         <td className="px-3 py-2 font-mono font-semibold text-rose-700">{i.kind}</td>
                         <td className="px-3 py-2 font-mono">{i.warehouseCode}</td>
-                        <td className="px-3 py-2 font-mono">{i.materialItemCode}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-semibold text-slate-900">
+                            {i.materialItemName ?? i.materialItemCode}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500">{i.materialItemCode}</div>
+                        </td>
                         <td className="px-3 py-2 text-right">
                           {i.expectedQty ?? "-"} / {i.actualQty ?? "-"}
                         </td>
@@ -1167,7 +1547,7 @@ export function M7WorkbenchPanel({ onNotify }: Props) {
                               STATUS_BADGE[i.status] ?? "bg-slate-100 text-slate-700"
                             }`}
                           >
-                            {i.status}
+                            {STATUS_LABEL[i.status] ?? i.status}
                           </span>
                         </td>
                       </tr>

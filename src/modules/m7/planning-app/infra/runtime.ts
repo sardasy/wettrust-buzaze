@@ -74,6 +74,7 @@ export function toM7Response(e: unknown): Response {
       { status: err.code === "NOT_FOUND" ? 404 : 400 }
     );
   }
+  console.error("[m7-api-error]", e);
   const message = e instanceof Error ? e.message : "서버 오류";
   return Response.json({ code: "INTERNAL", message }, { status: 500 });
 }
