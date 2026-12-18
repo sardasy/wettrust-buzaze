@@ -3,6 +3,8 @@ node_modules/
 .pgdata/
 .storage/
 .env
+.env.local
+.env.docker
 *.log
 *.tsbuildinfo
 coverage/

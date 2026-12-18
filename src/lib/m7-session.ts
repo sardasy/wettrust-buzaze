@@ -25,6 +25,49 @@ function getSessionSecret(): string | null {
   return globalForM7Secret.__m7DevSessionSecret;
 }
 
+export interface M7ConfiguredUser {
+  userId: string;
+  password: string;
+  role: string;
+}
+
+export function getConfiguredM7Users(): M7ConfiguredUser[] {
+  const raw = process.env.M7_USERS?.trim();
+  if (!raw) return [];
+  const users: M7ConfiguredUser[] = [];
+  for (const entry of raw.split(",")) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split(":");
+    if (parts.length < 2) continue;
+    const userId = parts[0]?.trim() ?? "";
+    const password = parts[1] ?? "";
+    const role = parts[2]?.trim() || "STAFF";
+    if (userId && password) {
+      users.push({ userId, password, role });
+    }
+  }
+  return users;
+}
+
+export function isPasswordLoginEnabled(): boolean {
+  return getConfiguredM7Users().length > 0;
+}
+
+export function verifyConfiguredUserPassword(
+  userId: string,
+  password: string
+): { userId: string; role: string } | null {
+  const normalizedId = userId.trim();
+  if (!normalizedId || !password) return null;
+  for (const user of getConfiguredM7Users()) {
+    if (user.userId === normalizedId && safeEqualStr(password, user.password)) {
+      return { userId: user.userId, role: user.role };
+    }
+  }
+  return null;
+}
+
 export function isDemoLoginEnabled(): boolean {
   if (process.env.M7_ENABLE_DEMO_LOGIN === "true") return true;
   return process.env.NODE_ENV !== "production";
@@ -135,7 +178,7 @@ export function buildM7SessionSetCookieHeader(token: string): string {
     "SameSite=Lax",
     `Max-Age=${SESSION_TTL_SECONDS}`,
   ];
-  if (process.env.NODE_ENV === "production") {
+  if (process.env.NODE_ENV === "production" && process.env.M7_COOKIE_SECURE !== "false") {
     attrs.push("Secure");
   }
   return attrs.join("; ");

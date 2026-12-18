@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.pgdata
+.storage
+.env
+.env.local
+.env.docker
+npm-debug.log*
+tsconfig.tsbuildinfo
+tests
+fixtures/m7/샘플_*

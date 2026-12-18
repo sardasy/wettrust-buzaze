@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   BarChart3,
   ChevronDown,
@@ -9,6 +9,8 @@ import {
   FileSearch,
   Globe,
   LayoutDashboard,
+  Lock,
+  LogOut,
   Menu,
   Package,
   ShieldCheck,
@@ -194,7 +196,112 @@ export function WettrustAppShell({
 }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [authState, setAuthState] = useState<{
+    checked: boolean;
+    authenticated: boolean;
+    userId: string | null;
+    demoLoginEnabled: boolean;
+    passwordLoginEnabled: boolean;
+  }>({
+    checked: false,
+    authenticated: false,
+    userId: null,
+    demoLoginEnabled: false,
+    passwordLoginEnabled: false,
+  });
+  const [loginId, setLoginId] = useState("scm-staff");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
   const meta = getNavMeta(activeNav);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/m7/auth/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(async (s) => {
+        if (!active || !s) return;
+        if (s.authenticated) {
+          setAuthState({
+            checked: true,
+            authenticated: true,
+            userId: s.userId ?? null,
+            demoLoginEnabled: Boolean(s.demoLoginEnabled),
+            passwordLoginEnabled: Boolean(s.passwordLoginEnabled),
+          });
+          return;
+        }
+        if (s.demoLoginEnabled) {
+          const demoRes = await fetch("/api/m7/auth/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: "scm-staff" }),
+          });
+          if (active && demoRes.ok) {
+            const d = await demoRes.json();
+            setAuthState({
+              checked: true,
+              authenticated: true,
+              userId: d.userId ?? "scm-staff",
+              demoLoginEnabled: true,
+              passwordLoginEnabled: Boolean(s.passwordLoginEnabled),
+            });
+            return;
+          }
+        }
+        if (active) {
+          setAuthState({
+            checked: true,
+            authenticated: false,
+            userId: null,
+            demoLoginEnabled: Boolean(s.demoLoginEnabled),
+            passwordLoginEnabled: Boolean(s.passwordLoginEnabled),
+          });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthState((prev) => ({ ...prev, checked: true }));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const res = await fetch("/api/m7/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: loginId.trim(), password: loginPassword }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoginError(json.message ?? "로그인에 실패했습니다.");
+        return;
+      }
+      setLoginPassword("");
+      setAuthState((prev) => ({
+        ...prev,
+        checked: true,
+        authenticated: true,
+        userId: json.userId ?? loginId.trim(),
+      }));
+    } catch {
+      setLoginError("서버와 통신할 수 없습니다.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/m7/auth/session", { method: "DELETE" }).catch(() => {});
+    setAuthState((prev) => ({ ...prev, authenticated: false, userId: null }));
+  };
 
   const toggleGroup = (id: string) =>
     setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -336,6 +443,69 @@ export function WettrustAppShell({
     </div>
   );
 
+  if (authState.checked && !authState.authenticated && !authState.demoLoginEnabled) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-indigo-600">Wettrust SCM</p>
+              <h1 className="text-base font-bold text-slate-900">업무관리 시스템 로그인</h1>
+            </div>
+          </div>
+
+          {authState.passwordLoginEnabled ? (
+            <form onSubmit={handlePasswordLogin} className="space-y-3.5">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">담당자 ID</label>
+                <input
+                  type="text"
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  required
+                  autoComplete="username"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  placeholder="scm-staff"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">비밀번호</label>
+                <input
+                  type="password"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  required
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  placeholder="비밀번호 입력"
+                />
+              </div>
+              {loginError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {loginError}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={loginBusy}
+                className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {loginBusy ? "확인 중..." : "로그인"}
+              </button>
+            </form>
+          ) : (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              운영 환경 로그인 계정(`M7_USERS`)이 설정되지 않았습니다. 관리자에게 `.env` 설정을 요청하세요.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900">
       {/* Desktop Fixed Sidebar */}
@@ -374,7 +544,25 @@ export function WettrustAppShell({
             </div>
           </div>
 
-          {headerRight && <div className="flex flex-wrap items-center gap-2">{headerRight}</div>}
+          <div className="flex flex-wrap items-center gap-2">
+            {headerRight}
+            {authState.authenticated && authState.userId && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700">
+                <span className="font-semibold">{authState.userId}</span>
+                {!authState.demoLoginEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-slate-200 hover:text-slate-900"
+                    title="로그아웃"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    로그아웃
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6">{children}</main>

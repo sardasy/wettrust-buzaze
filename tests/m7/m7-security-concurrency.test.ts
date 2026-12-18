@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildM7SessionSetCookieHeader,
   createM7SessionToken,
   M7_SESSION_COOKIE,
+  verifyConfiguredUserPassword,
   verifyM7RequestSession,
 } from "../../src/lib/m7-session";
 import { dec } from "../../src/modules/m7/shared/decimal";
@@ -85,5 +87,33 @@ describe("M7 보안 및 동시성 회귀 테스트", () => {
     expect(nonNull).toHaveLength(1);
     expect(nonNull[0]!.postingIds.sort()).toEqual(["post-1", "post-2"]);
     expect(store.exportList).toHaveLength(1);
+  });
+
+  it("운영 환경 비밀번호 로그인(M7_USERS) 검증 및 사내 HTTP 쿠키 옵션을 확인한다", () => {
+    const prevUsers = process.env.M7_USERS;
+    const prevSecure = process.env.M7_COOKIE_SECURE;
+    try {
+      process.env.M7_USERS = "scm-staff:wt-pass-123:STAFF,admin:wt-admin-999:ADMIN";
+      expect(verifyConfiguredUserPassword("scm-staff", "wt-pass-123")).toEqual({
+        userId: "scm-staff",
+        role: "STAFF",
+      });
+      expect(verifyConfiguredUserPassword("admin", "wt-admin-999")).toEqual({
+        userId: "admin",
+        role: "ADMIN",
+      });
+      expect(verifyConfiguredUserPassword("scm-staff", "wrong-pass")).toBeNull();
+      expect(verifyConfiguredUserPassword("unknown", "wt-pass-123")).toBeNull();
+
+      process.env.M7_COOKIE_SECURE = "false";
+      const cookieHeader = buildM7SessionSetCookieHeader("tok");
+      expect(cookieHeader).toContain("HttpOnly");
+      expect(cookieHeader).not.toContain("; Secure");
+    } finally {
+      if (prevUsers === undefined) delete process.env.M7_USERS;
+      else process.env.M7_USERS = prevUsers;
+      if (prevSecure === undefined) delete process.env.M7_COOKIE_SECURE;
+      else process.env.M7_COOKIE_SECURE = prevSecure;
+    }
   });
 });

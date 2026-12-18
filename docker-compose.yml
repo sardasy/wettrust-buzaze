@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: wettrust-scm-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wettrust}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wettrust_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-wettrust_buzaze}
+      TZ: Asia/Seoul
+    volumes:
+      - wettrust_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wettrust} -d ${POSTGRES_DB:-wettrust_buzaze}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wettrust-scm-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Seoul
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wettrust}:${POSTGRES_PASSWORD:-wettrust_change_me}@db:5432/${POSTGRES_DB:-wettrust_buzaze}
+      M7_SESSION_SECRET: ${M7_SESSION_SECRET:?M7_SESSION_SECRET must be set in .env.docker}
+      M7_USERS: ${M7_USERS:?M7_USERS must be set in .env.docker}
+      M7_COOKIE_SECURE: ${M7_COOKIE_SECURE:-false}
+    volumes:
+      - wettrust_storage:/app/.storage
+
+volumes:
+  wettrust_pgdata:
+  wettrust_storage:
