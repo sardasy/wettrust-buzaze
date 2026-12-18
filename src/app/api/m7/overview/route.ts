@@ -316,6 +316,8 @@ export async function GET() {
                 sejongUsableQty: String(l.sejongUsableQty),
                 transferSuggestedQty: String(l.transferSuggestedQty),
                 suggestedQty: String(l.suggestedQty),
+                excessQty: String(l.excessQty),
+                excessPlanned: Number(l.excessQty) > 0,
                 needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
                 orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
                 urgent: l.urgent,

@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { ConsumptionPosting, ExportBatch, ReconIssue } from "../../consumption";
 import { MapCatalog, type Item as M7Item, type ItemCatalog } from "../../item-master";
-import type { MrpResult, RequirementSnapshot } from "../../mrp";
+import type { MrpResult, OpenTransfer, RequirementSnapshot } from "../../mrp";
 import type { Completion, ProdLine } from "../../production-order";
 import { dec } from "../../shared/decimal";
 import type { Manufacturer, SupplyRuleSet } from "../../supply-rule";
@@ -465,6 +465,21 @@ export class PrismaPlanningStore implements PlanningStore {
     }));
   }
 
+  async openTransfers(): Promise<OpenTransfer[]> {
+    const rows = await this.reader.warehouseTransfer.findMany({
+      where: { status: { in: ["PLANNED", "EXPORTED"] } },
+      orderBy: [{ transferDate: "asc" }, { id: "asc" }],
+    });
+    return rows.map((t) => ({
+      materialItemCode: t.materialItemCode,
+      fromWarehouseCode: t.fromWarehouseCode,
+      toWarehouseCode: t.toWarehouseCode,
+      manufacturerId: t.manufacturerId,
+      qty: dec(String(t.qty)),
+      expectedDate: fromDateOnlyUtc(t.transferDate),
+    }));
+  }
+
   async saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string; asOfStockId: string }): Promise<void> {
     await this.reader.mrpRun.create({
       data: {
@@ -487,6 +502,7 @@ export class PrismaPlanningStore implements PlanningStore {
             sejongUsableQty: l.sejongUsableQty.toString(),
             transferSuggestedQty: l.transferSuggestedQty.toString(),
             suggestedQty: l.suggestedQty.toString(),
+            excessQty: l.excessQty.toString(),
             needDate: l.needDate ? toDateOnlyUtc(l.needDate) : null,
             orderByDate: l.orderByDate ? toDateOnlyUtc(l.orderByDate) : null,
             urgent: l.urgent,

@@ -215,6 +215,8 @@ interface M7Overview {
       sejongUsableQty?: string;
       transferSuggestedQty?: string;
       suggestedQty: string;
+      excessQty?: string;
+      excessPlanned?: boolean;
       needDate: string | null;
       orderByDate: string | null;
       urgent: boolean;
@@ -416,6 +418,16 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [stockWarehouse, setStockWarehouse] = useState("");
   const [mrpSelected, setMrpSelected] = useState<Set<string>>(() => new Set());
   const [vendorPick, setVendorPick] = useState<Record<string, string>>({});
+  const [pendingBomTransition, setPendingBomTransition] = useState<{
+    file: File;
+    impacts: {
+      finishedItemCode: string;
+      materialItemCode: string;
+      remainingQty: number;
+      byWarehouse: { warehouseCode: string; qty: number }[];
+    }[];
+    mode: "EXHAUST_OLD_FIRST" | "IMMEDIATE_SWITCH" | "DISPOSE_OLD";
+  } | null>(null);
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/m7/overview", { cache: "no-store" });
@@ -477,20 +489,37 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleBomUpload = async (file: File | undefined) => {
+  const handleBomUpload = async (
+    file: File | undefined,
+    transitionMode?: "EXHAUST_OLD_FIRST" | "IMMEDIATE_SWITCH" | "DISPOSE_OLD"
+  ) => {
     if (!file) return;
     setLoading(true);
     onNotify(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
+      if (transitionMode) fd.append("transitionMode", transitionMode);
       const res = await fetch("/api/m7/bom/upload", {
         method: "POST",
         headers: m7Headers(),
         body: fd,
       });
       const json = await res.json();
+      if (res.status === 409 && json.code === "BOM_TRANSITION_REQUIRED") {
+        setPendingBomTransition({
+          file,
+          impacts: json.impacts ?? [],
+          mode: "EXHAUST_OLD_FIRST",
+        });
+        onNotify({
+          type: "err",
+          text: json.message || "구자재 잔량이 남아 있어 전환 방식을 선택해야 BOM을 적용할 수 있습니다.",
+        });
+        return;
+      }
       if (!res.ok) throw new Error(json.message || "BOM 업로드 실패");
+      setPendingBomTransition(null);
       setBomUploadResult(json);
       setBomApplication(null);
       onNotify({
@@ -1292,6 +1321,86 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
               <Download className="h-3.5 w-3.5" />
               업로드 검증 보고서 다운로드 ({bomUploadResult.issueCount}건)
             </a>
+          )}
+
+          {pendingBomTransition && (
+            <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-sm font-bold text-amber-950">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    BOM 전환 확인 — 구자재 잔량 감지 ({pendingBomTransition.impacts.length}건)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-amber-900">
+                    새 BOM에서 제외되는 구자재에 남은 재고가 있습니다. 전환 방식을 선택한 뒤 적용하세요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingBomTransition(null)}
+                  className="rounded border border-amber-300 bg-white px-2.5 py-1 text-xs text-amber-900 hover:bg-amber-100"
+                >
+                  취소
+                </button>
+              </div>
+              <div className="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-amber-50/70 text-[11px] font-semibold text-amber-900">
+                    <tr>
+                      <th className="px-3 py-1.5">완제품</th>
+                      <th className="px-3 py-1.5">제외되는 구자재</th>
+                      <th className="px-3 py-1.5 text-right">총 잔량</th>
+                      <th className="px-3 py-1.5">창고별 잔량</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-amber-100">
+                    {pendingBomTransition.impacts.map((imp) => (
+                      <tr key={`${imp.finishedItemCode}-${imp.materialItemCode}`}>
+                        <td className="px-3 py-1.5 font-mono">{imp.finishedItemCode}</td>
+                        <td className="px-3 py-1.5 font-mono font-semibold text-rose-700">{imp.materialItemCode}</td>
+                        <td className="px-3 py-1.5 text-right font-mono font-bold">
+                          {imp.remainingQty.toLocaleString("ko-KR")}
+                        </td>
+                        <td className="px-3 py-1.5 text-[11px] text-slate-600">
+                          {imp.byWarehouse.map((w) => `${w.warehouseCode}: ${w.qty.toLocaleString("ko-KR")}`).join(" · ")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3 text-xs text-amber-950">
+                  {(
+                    [
+                      ["EXHAUST_OLD_FIRST", "구자재 소진 후 전환"],
+                      ["IMMEDIATE_SWITCH", "즉시 전환 (구자재 보류·이동 제외)"],
+                      ["DISPOSE_OLD", "즉시 전환 (구자재 폐기·이동 제외)"],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <label key={val} className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                      <input
+                        type="radio"
+                        name="bom-transition-mode"
+                        checked={pendingBomTransition.mode === val}
+                        onChange={() =>
+                          setPendingBomTransition((prev) => (prev ? { ...prev, mode: val } : prev))
+                        }
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleBomUpload(pendingBomTransition.file, pendingBomTransition.mode)}
+                  className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-50"
+                >
+                  선택한 방식으로 BOM 적용
+                </button>
+              </div>
+            </section>
           )}
 
           {bomApplication && (
@@ -2433,7 +2542,12 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                           {Number(l.transferSuggestedQty ?? 0).toLocaleString("ko-KR")}
                         </td>
                         <td className="px-3 py-2 text-right font-bold text-violet-700">
-                          {Number(l.suggestedQty).toLocaleString("ko-KR")}
+                          <div>{Number(l.suggestedQty).toLocaleString("ko-KR")}</div>
+                          {l.excessPlanned && Number(l.excessQty ?? 0) > 0 && (
+                            <span className="mt-0.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              과잉 예정 (+{Number(l.excessQty).toLocaleString("ko-KR")})
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2">
                           <span>{l.needDate ?? "-"}</span>

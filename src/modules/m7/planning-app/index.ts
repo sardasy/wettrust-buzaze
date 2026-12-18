@@ -5,7 +5,7 @@ import type { ItemCatalog } from "../item-master";
 import { canRefix, type Completion, type CompletionInput, planCompletion, type ProdLine } from "../production-order";
 import { effectiveRuleSet, matchRule, type Manufacturer, type SupplyRuleSet } from "../supply-rule";
 import {
-  buildSnapshot, containerRuleForStage, cumulativeRequirement, type MrpResult, type OpenPurchasePort, type RequirementSnapshot, runMrp, type SnapshotError,
+  buildSnapshot, containerRuleForStage, cumulativeRequirement, type MrpResult, type OpenPurchasePort, type OpenTransfer, type RequirementSnapshot, runMrp, type SnapshotError,
 } from "../mrp";
 import { dec } from "../shared/decimal";
 import {
@@ -66,6 +66,7 @@ export interface PlanningStore {
   latestStock(): Promise<StockSnapshot | null>;
   importStock(input: StockSnapshot, options: StockImportWriteOptions): Promise<StockImportResult>;
   issues(): Promise<ReconIssue[]>;
+  openTransfers?(): Promise<OpenTransfer[]>;
   saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string; asOfStockId: string }): Promise<void>;
 }
 
@@ -264,14 +265,19 @@ export class PlanningApp {
       demands.push({ poLineId: l.id, manufacturerId: l.manufacturerId, dueDate: l.dueDate, status: l.status as "DRAFT" | "CONFIRMED" | "IN_PRODUCTION", orderQty: l.orderQty, completedQty: l.completedQty, lines: snap.lines });
     }
     const sejongMfr = mfrs.find((m) => m.code === "SEJONG");
+    const openTransfers = (await this.d.store.openTransfers?.()) ?? [];
     const result = runMrp({
       today: kstDate(now),
       stockSnapshotId: stock?.id ?? "NONE",
+      stockSnapshotAsOf: stock ? kstDate(stock.takenAt) : undefined,
       warehouseOf: Object.fromEntries(mfrs.map((m) => [m.id, m.ecountWarehouseCode])),
       storageWarehouseCode: sejongMfr?.ecountWarehouseCode,
       stock: stock?.rows ?? [],
-      unpostedPostings: (await this.d.store.postings()).filter((p) => p.status !== "CONFIRMED_IN_ECOUNT").map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty })),
+      unpostedPostings: (await this.d.store.postings())
+        .filter((p) => p.status !== "CONFIRMED_IN_ECOUNT")
+        .map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty, postingDate: p.postingDate })),
       openPurchases: await this.d.openPurchases.listOpen(),
+      openTransfers,
       params: (material, manufacturerId) => {
         const rs = effectiveRuleSet(sets, manufacturerId, now);
         const m = rs && matchRule(rs, { finishedItemCode: "", materialItemCode: material, stage: "CONTENT" });

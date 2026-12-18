@@ -1039,6 +1039,7 @@ model MrpRunLine {
   sejongUsableQty      Decimal   @default(0) @db.Decimal(18, 3)
   transferSuggestedQty Decimal   @default(0) @db.Decimal(18, 3)
   suggestedQty         Decimal   @db.Decimal(18, 3)
+  excessQty            Decimal   @default(0) @db.Decimal(18, 3)
   needDate       DateTime? @db.Date
   orderByDate    DateTime? @db.Date
   urgent         Boolean   @default(false)

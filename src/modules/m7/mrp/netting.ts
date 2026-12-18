@@ -15,15 +15,28 @@ export interface Demand {
   lines: RequirementLine[];
 }
 
+export interface OpenTransfer {
+  materialItemCode: string;
+  fromWarehouseCode: string;
+  toWarehouseCode: string;
+  manufacturerId: string;
+  qty: Decimal;
+  expectedDate: string;
+}
+
 export interface MrpInput {
   today: string;
   stockSnapshotId: string;
+  /** 스냅숏 기준일(YYYY-MM-DD). 이보다 이전 날짜의 거래(postingDate < stockSnapshotAsOf)는 이중 차감하지 않음. */
+  stockSnapshotAsOf?: string;
   warehouseOf: Record<string, string>; // manufacturerId → ECOUNT 창고
   /** 세종 보관창고 코드 (예: W-SJ). 지정 시 사용가능 재고에서 제조소로 이동 권고를 먼저 차감하고 잔여분만 신규 발주 권고. */
   storageWarehouseCode?: string;
   stock: { warehouseCode: string; itemCode: string; qty: Decimal; usable?: boolean }[];
-  unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal }[]; // 스냅숏 이후 미반영 차감
+  unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal; postingDate?: string }[]; // 스냅숏 이후 미반영 차감
   openPurchases: { materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[];
+  /** 이미 지시·내보내기 완료된 세종→제조소 진행중 창고이동 (재권고 방지 및 입고예정 반영) */
+  openTransfers?: OpenTransfer[];
   params?: (materialItemCode: string, manufacturerId: string) => { leadTimeDays: number; minOrderQty: Decimal | null; orderMultiple: Decimal } | undefined;
   demands: Demand[];
 }
@@ -35,12 +48,15 @@ export interface MrpLine {
   projectedStock: Decimal; // 시작 가용량(음수 그대로 표시)
   openPurchase: Decimal;
   netRequirement: Decimal;
-  /** 세종 보관창고 사용가능 재고 (구버전·보류 제외) */
+  /** 세종 보관창고 사용가능 재고 (구버전·보류 제외, 진행중 이동 차감 후) */
   sejongUsableQty: Decimal;
   /** 세종 → 해당 제조소 창고이동 권고 수량 */
   transferSuggestedQty: Decimal;
   /** 세종 이동 후 남는 신규 발주 권고 수량 (납품처 = 해당 제조소) */
   suggestedQty: Decimal;
+  /** 확정 발주 수량 감소 등으로 이미 발주된 미입고 부자재가 잔여 소요를 초과하는 과잉 예정 수량 */
+  excessQty: Decimal;
+  excessPlanned: boolean;
   needDate: string | null;
   orderByDate: string | null;
   urgent: boolean;
@@ -118,6 +134,10 @@ export function runMrp(input: MrpInput): MrpResult {
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).plus(s.qty));
   }
   for (const s of input.unpostedPostings) {
+    // 스냅숏 기준일 이전 거래는 이미 스냅숏에 반영되었으므로 이중 차감 제외
+    if (input.stockSnapshotAsOf && s.postingDate && s.postingDate < input.stockSnapshotAsOf) {
+      continue;
+    }
     if (storageWh && s.warehouseCode === storageWh) {
       sejongUsablePool.set(s.itemCode, (sejongUsablePool.get(s.itemCode) ?? dec(0)).minus(s.qty));
     }
@@ -126,26 +146,46 @@ export function runMrp(input: MrpInput): MrpResult {
     const k = pairKey(s.itemCode, mfr);
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).minus(s.qty));
   }
+  // 진행중(PLANNED/EXPORTED) 세종→제조소 창고이동은 세종 가용재고에서 선차감해 재권고 방지
+  const openTransfers = input.openTransfers ?? [];
+  for (const t of openTransfers) {
+    if (storageWh && t.fromWarehouseCode === storageWh) {
+      sejongUsablePool.set(t.materialItemCode, (sejongUsablePool.get(t.materialItemCode) ?? dec(0)).minus(t.qty));
+    }
+  }
   for (const [code, q] of sejongUsablePool.entries()) {
     sejongUsablePool.set(code, Decimal.max(q, 0));
   }
 
+  // 납기가 빠른 발주(최소 needDate)가 공유 세종 재고를 먼저 배정받도록 정렬
+  const sortedPairs = [...perPair.entries()].sort(([ka, pa], [kb, pb]) => {
+    const needA = pa.entries[0]?.need ?? "9999-12-31";
+    const needB = pb.entries[0]?.need ?? "9999-12-31";
+    return needA.localeCompare(needB) || ka.localeCompare(kb);
+  });
+
   const lines: MrpLine[] = [];
-  for (const [k, p] of [...perPair.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [k, p] of sortedPairs) {
     const prm = input.params?.(p.m, p.w) ?? { leadTimeDays: 14, minOrderQty: null, orderMultiple: dec(1) };
     const pos = input.openPurchases
       .filter((x) => x.materialItemCode === p.m && x.manufacturerId === p.w)
       .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || decStr(a.openQty).localeCompare(decStr(b.openQty)));
+    const incomingTransfers = openTransfers
+      .filter((t) => t.materialItemCode === p.m && t.manufacturerId === p.w)
+      .map((t) => ({ expectedDate: t.expectedDate, qty: t.qty }))
+      .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
+
     const projected = stockBy.get(k) ?? dec(0);
     let avail = Decimal.max(projected, 0); // 음수 가용은 0(ADR-M7-07)
     let poIdx = 0;
+    let trIdx = 0;
     let gross = dec(0);
     let net = dec(0);
     let needDate: string | null = null;
     const isStorageTarget = Boolean(storageWh && input.warehouseOf[p.w] === storageWh);
     const sejongUsableBefore = !isStorageTarget && storageWh ? (sejongUsablePool.get(p.m) ?? dec(0)) : dec(0);
 
-    // Step 1: Compute manufacturer-local shortage across demand dates
+    // Step 1: Compute manufacturer-local shortage across demand dates (입고예정일 <= 생산시작일만 가용재고 포함)
     let totalTransfer = dec(0);
     let suggested = dec(0);
     let sejongAvail = sejongUsableBefore;
@@ -153,6 +193,9 @@ export function runMrp(input: MrpInput): MrpResult {
     for (const e of p.entries) {
       gross = gross.plus(e.rem);
       while (poIdx < pos.length && pos[poIdx].expectedDate <= e.need) avail = avail.plus(pos[poIdx++].openQty);
+      while (trIdx < incomingTransfers.length && incomingTransfers[trIdx].expectedDate <= e.need) {
+        avail = avail.plus(incomingTransfers[trIdx++].qty);
+      }
       const localShortage = Decimal.max(e.rem.minus(avail), 0);
       avail = Decimal.max(avail.minus(e.rem), 0);
       if (localShortage.gt(0)) {
@@ -178,22 +221,29 @@ export function runMrp(input: MrpInput): MrpResult {
       sejongUsablePool.set(p.m, sejongAvail);
     }
 
+    const totalOpenPo = pos.reduce((s, x) => s.plus(x.openQty), dec(0));
+    const excessQty = totalOpenPo.gt(0)
+      ? Decimal.max(Decimal.max(projected, 0).plus(totalOpenPo).minus(gross), 0)
+      : dec(0);
     const orderByDate = needDate ? addDays(needDate, -prm.leadTimeDays) : null;
     lines.push({
       materialItemCode: p.m,
       manufacturerId: p.w,
       grossOpen: gross,
       projectedStock: projected,
-      openPurchase: pos.reduce((s, x) => s.plus(x.openQty), dec(0)),
+      openPurchase: totalOpenPo,
       netRequirement: net,
       sejongUsableQty: sejongUsableBefore,
       transferSuggestedQty: totalTransfer,
       suggestedQty: suggested,
+      excessQty,
+      excessPlanned: excessQty.gt(0),
       needDate,
       orderByDate,
       urgent: orderByDate !== null && orderByDate < input.today && (suggested.gt(0) || totalTransfer.gt(0)),
     });
   }
+  lines.sort((a, b) => pairKey(a.materialItemCode, a.manufacturerId).localeCompare(pairKey(b.materialItemCode, b.manufacturerId)));
 
   const draftReference = [...draftRef.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, qty]) => {
     const [m, w] = k.split("\u0001");
