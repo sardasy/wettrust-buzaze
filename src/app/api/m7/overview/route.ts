@@ -20,6 +20,8 @@ export async function GET() {
       postings,
       exportBatches,
       issues,
+      latestStock,
+      vendors,
     ] = await Promise.all([
       prisma.manufacturer.findMany({
         where: { active: true },
@@ -42,7 +44,7 @@ export async function GET() {
       }),
       prisma.item.findMany({
         where: { isActive: true, ecountCode: { not: null } },
-        select: { id: true, ecountCode: true, kind: true, name: true, spec: true },
+        select: { id: true, ecountCode: true, kind: true, name: true, spec: true, vendorId: true },
         orderBy: { ecountCode: "asc" },
       }),
       prisma.bomVersion.findMany({
@@ -97,13 +99,82 @@ export async function GET() {
         orderBy: [{ status: "asc" }, { openedAt: "desc" }],
         take: 50,
       }),
+      prisma.stockSnapshotImport.findFirst({
+        orderBy: { asOf: "desc" },
+        include: { _count: { select: { rows: true } } },
+      }),
+      prisma.vendor.findMany({
+        where: { isActive: true },
+        select: { id: true, name: true },
+        orderBy: { name: "asc" },
+      }),
     ]);
+
+    // MRP 행별 원인 완제품(확정 스냅숏 기준)과 발주 전환 여부
+    const mrpLines = latestMrpRun?.lines ?? [];
+    const mrpMaterialCodes = [...new Set(mrpLines.map((l) => l.materialItemId))];
+    const [reqLines, adoptions] = await Promise.all([
+      mrpMaterialCodes.length
+        ? prisma.requirementLine.findMany({
+            where: {
+              materialItemId: { in: mrpMaterialCodes },
+              snapshot: { status: "ACTIVE", poLine: { status: { in: ["CONFIRMED", "IN_PRODUCTION"] } } },
+            },
+            select: {
+              materialItemId: true,
+              grossStockQty: true,
+              snapshot: {
+                select: {
+                  poLine: {
+                    select: {
+                      finishedItemId: true,
+                      orderQty: true,
+                      completedQty: true,
+                      order: { select: { orderNo: true, manufacturerId: true } },
+                    },
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+      mrpLines.length
+        ? prisma.suggestionAdoption.findMany({ where: { mrpRunLineId: { in: mrpLines.map((l) => l.id) } } })
+        : Promise.resolve([]),
+    ]);
+    const adoptedPoLines = adoptions.length
+      ? await prisma.purchaseOrderLine.findMany({
+          where: { id: { in: adoptions.map((a) => a.purchaseOrderLineId) } },
+          select: { id: true, order: { select: { id: true, poNumber: true } } },
+        })
+      : [];
+    const poByLineId = new Map(adoptedPoLines.map((l) => [l.id, l.order]));
+    const adoptionByRunLine = new Map(
+      adoptions.map((a) => [a.mrpRunLineId, poByLineId.get(a.purchaseOrderLineId) ?? null])
+    );
+    const sourcesByPair = new Map<
+      string,
+      { finishedItemCode: string; orderNo: string; orderQty: number; grossQty: string }[]
+    >();
+    for (const r of reqLines) {
+      const pl = r.snapshot.poLine;
+      const k = `${r.materialItemId}\u0001${pl.order.manufacturerId}`;
+      const arr = sourcesByPair.get(k) ?? [];
+      arr.push({
+        finishedItemCode: pl.finishedItemId,
+        orderNo: pl.order.orderNo,
+        orderQty: pl.orderQty,
+        grossQty: String(r.grossStockQty),
+      });
+      sourcesByPair.set(k, arr);
+    }
 
     const finishedItems = allCatalogItems.filter((it) => it.kind === "FINISHED");
     const materialCount = allCatalogItems.filter((it) => it.kind === "MATERIAL").length;
     const itemByCode = new Map(
-      allCatalogItems.map((it) => [it.ecountCode!, { name: it.name, spec: it.spec }])
+      allCatalogItems.map((it) => [it.ecountCode!, { name: it.name, spec: it.spec, vendorId: it.vendorId }])
     );
+    const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
 
     return NextResponse.json({
       manufacturers,
@@ -113,6 +184,15 @@ export async function GET() {
         materialCount,
       },
       finishedItems,
+      vendors,
+      latestStock: latestStock
+        ? {
+            id: latestStock.id,
+            asOf: latestStock.asOf.toISOString(),
+            rowCount: latestStock._count.rows,
+            importedBy: latestStock.importedBy,
+          }
+        : null,
       bomVersions: bomVersions.map((v) => {
         const fgInfo = itemByCode.get(v.finishedItemId);
         return {
@@ -213,6 +293,14 @@ export async function GET() {
                 needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
                 orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
                 urgent: l.urgent,
+                vendorId: matInfo?.vendorId ?? null,
+                vendorName: matInfo?.vendorId ? vendorName.get(matInfo.vendorId) ?? null : null,
+                adoptedPo: adoptionByRunLine.get(l.id) ?? null,
+                sources: (sourcesByPair.get(`${l.materialItemId}\u0001${l.manufacturerId}`) ?? []).map((s) => ({
+                  ...s,
+                  finishedItemName: itemByCode.get(s.finishedItemCode)?.name ?? null,
+                  finishedItemSpec: itemByCode.get(s.finishedItemCode)?.spec ?? null,
+                })),
               };
             }),
           }

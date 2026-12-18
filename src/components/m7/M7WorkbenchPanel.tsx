@@ -9,15 +9,54 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  ListChecks,
   Play,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  ShoppingCart,
   Trash2,
   Upload,
+  Warehouse,
   X,
 } from "lucide-react";
+
+interface RequirementPreviewProduct {
+  finishedItemCode: string;
+  finishedItemName: string | null;
+  finishedItemSpec: string | null;
+  orderQty: number;
+  exact: boolean;
+  baseQty: number | null;
+  errors: { code: string; materialItemCode: string; message: string }[];
+  warnings: string[];
+  lines: {
+    bomLineNo: string;
+    materialItemCode: string;
+    materialItemName: string | null;
+    materialItemSpec: string | null;
+    stage: string;
+    procurementType: string | null;
+    qty: string;
+    unit: string;
+    tracked: boolean;
+  }[];
+}
+
+interface RequirementPreview {
+  title: string;
+  manufacturerName: string | null;
+  products: RequirementPreviewProduct[];
+  materials: {
+    materialItemCode: string;
+    materialItemName: string | null;
+    materialItemSpec: string | null;
+    unit: string;
+    qty: number;
+    sources: { finishedItemCode: string; qty: number }[];
+  }[];
+}
 
 interface ParsedPoDraftLine {
   lineNo: number;
@@ -72,6 +111,8 @@ interface M7Overview {
     materialCount: number;
   };
   finishedItems: { id: string; ecountCode: string | null; name: string; spec: string | null }[];
+  vendors: { id: string; name: string }[];
+  latestStock: { id: string; asOf: string; rowCount: number; importedBy: string } | null;
   bomVersions: {
     id: string;
     finishedItemCode: string;
@@ -160,6 +201,17 @@ interface M7Overview {
       needDate: string | null;
       orderByDate: string | null;
       urgent: boolean;
+      vendorId: string | null;
+      vendorName: string | null;
+      adoptedPo: { id: string; poNumber: string } | null;
+      sources: {
+        finishedItemCode: string;
+        finishedItemName: string | null;
+        finishedItemSpec: string | null;
+        orderNo: string;
+        orderQty: number;
+        grossQty: string;
+      }[];
     }[];
   } | null;
   openPurchases: {
@@ -336,6 +388,12 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
 
   // Inline completion inputs by lineId
   const [compQtyMap, setCompQtyMap] = useState<Record<string, string>>({});
+
+  // BOM 소요량 미리보기 / 현재고 업로드 / MRP → 부자재 발주 전환
+  const [preview, setPreview] = useState<RequirementPreview | null>(null);
+  const [stockWarehouse, setStockWarehouse] = useState("");
+  const [mrpSelected, setMrpSelected] = useState<Set<string>>(() => new Set());
+  const [vendorPick, setVendorPick] = useState<Record<string, string>>({});
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/m7/overview", { cache: "no-store" });
@@ -680,6 +738,161 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
+  const handleDeleteDraftLine = async (lineId: string, label: string) => {
+    if (!window.confirm(`초안 생산발주 라인 ${label}을(를) 삭제할까요? 되돌릴 수 없습니다.`)) return;
+    setLoading(true);
+    onNotify(null);
+    try {
+      const res = await fetch(`/api/m7/production-lines/${lineId}`, {
+        method: "DELETE",
+        headers: m7Headers(),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "초안 삭제 실패");
+      onNotify({
+        type: "ok",
+        text: `초안 라인 ${label} 삭제 완료${json.orderDeleted ? ` (남은 라인이 없어 발주 ${json.orderNo}도 삭제)` : ""}`,
+      });
+      await loadOverview();
+    } catch (e) {
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "초안 삭제 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePreviewRequirements = async (
+    title: string,
+    lines: { finishedItemCode: string; orderQty: number }[],
+    manufacturerId: string
+  ) => {
+    const valid = lines.filter((l) => l.finishedItemCode.trim() && Number.isInteger(l.orderQty) && l.orderQty > 0);
+    if (valid.length === 0) {
+      onNotify({ type: "err", text: "미리볼 완제품 품번과 발주수량(양의 정수)을 입력하세요." });
+      return;
+    }
+    setLoading(true);
+    onNotify(null);
+    try {
+      const res = await fetch("/api/m7/production-orders/preview", {
+        method: "POST",
+        headers: m7Headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ manufacturerId, lines: valid }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "소요량 미리보기 실패");
+      const mfr = data?.manufacturers.find((m) => m.id === manufacturerId);
+      setPreview({
+        title,
+        manufacturerName: mfr ? `${mfr.name} (${mfr.code})` : null,
+        products: json.products,
+        materials: json.materials,
+      });
+    } catch (e) {
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "소요량 미리보기 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStockUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setLoading(true);
+    onNotify(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (stockWarehouse) fd.append("warehouseCode", stockWarehouse);
+      const res = await fetch("/api/m7/stock/import", {
+        method: "POST",
+        headers: m7Headers(),
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "현재고 업로드 실패");
+      onNotify({
+        type: json.skippedCount > 0 ? "err" : "ok",
+        text: json.duplicate
+          ? `이미 반영된 재고 파일입니다 (${file.name}). 새 파일을 올리거나 바로 MRP를 실행하세요.`
+          : `ECOUNT 현재고 반영 완료 — ${json.importedRows}행 (창고 ${json.warehouses.join(", ")})` +
+            (json.carriedRows > 0 ? `, 다른 창고 ${json.carriedRows}행은 직전 값 유지` : "") +
+            (json.skippedCount > 0 ? ` · 제외 ${json.skippedCount}행(${json.skipped[0]?.reason ?? ""})` : "") +
+            ". 이제 MRP를 다시 실행하세요.",
+      });
+      await loadOverview();
+    } catch (e) {
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "현재고 업로드 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAdoptMrp = async () => {
+    const lines = (data?.latestMrpRun?.lines ?? []).filter((l) => mrpSelected.has(l.id) && !l.adoptedPo);
+    if (lines.length === 0) {
+      onNotify({ type: "err", text: "부자재 발주로 전환할 MRP 권고 행을 체크하세요." });
+      return;
+    }
+    const vendorByMaterial: Record<string, string> = {};
+    for (const l of lines) {
+      const v = vendorPick[l.materialItemCode] || l.vendorId || "";
+      if (!v) {
+        onNotify({ type: "err", text: `${l.materialItemName ?? l.materialItemCode}의 발주 업체를 선택하세요.` });
+        return;
+      }
+      vendorByMaterial[l.materialItemCode] = v;
+    }
+    setLoading(true);
+    onNotify(null);
+    try {
+      const res = await fetch("/api/m7/mrp/adopt", {
+        method: "POST",
+        headers: m7Headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ mrpRunLineIds: lines.map((l) => l.id), vendorByMaterial }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "부자재 발주 전환 실패");
+      const orders = json.orders as { id: string; poNumber: string; vendorName: string; lineCount: number }[];
+
+      // 만든 발주서만 ECOUNT 발주서(23열)로 바로 내려받기
+      const exp = await fetch("/api/procurement/ecount-export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          docType: "PURCHASE_ORDER",
+          yearMonth: String(json.orderDate).slice(0, 7),
+          poIds: orders.map((o) => o.id),
+        }),
+      });
+      let downloaded = false;
+      if (exp.ok) {
+        const blob = await exp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `ECOUNT_발주서입력_MRP_${String(json.orderDate).replace(/-/g, "")}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+        downloaded = true;
+      }
+
+      onNotify({
+        type: downloaded ? "ok" : "err",
+        text:
+          `부자재 발주 ${orders.length}건 생성 (${orders.map((o) => `${o.poNumber}·${o.vendorName} ${o.lineCount}행`).join(", ")})` +
+          (downloaded
+            ? " — ECOUNT 발주서(23열) 다운로드 완료. 구매관리 > 부자재 발주에서 확인하세요."
+            : " — 발주는 생성됐지만 ECOUNT 엑셀 다운로드는 실패했습니다. 구매관리 > 부자재 발주에서 다시 내려받으세요."),
+      });
+      setMrpSelected(new Set());
+      await loadOverview();
+    } catch (e) {
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "부자재 발주 전환 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleExportDeductions = async () => {
     setLoading(true);
     onNotify(null);
@@ -731,6 +944,61 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const mfrNameById = new Map((data?.manufacturers ?? []).map((m) => [m.id, `${m.name} (${m.code})`]));
   const effectiveBomCount = (data?.bomVersions ?? []).filter((v) => v.status === "EFFECTIVE").length;
   const pendingPostingCount = (data?.postings ?? []).filter((p) => p.status === "PENDING_EXPORT").length;
+
+  // 실무 진행 순서(스텝 바)
+  const allProdLines = (data?.productionOrders ?? []).flatMap((po) => po.lines);
+  const draftLineCount = allProdLines.filter((l) => l.status === "DRAFT").length;
+  const fixedLineCount = allProdLines.filter((l) => l.status === "CONFIRMED" || l.status === "IN_PRODUCTION").length;
+  const mrpRunLines = data?.latestMrpRun?.lines ?? [];
+  const openSuggestionCount = mrpRunLines.filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo).length;
+  const adoptedCount = mrpRunLines.filter((l) => l.adoptedPo).length;
+  const completionCount = allProdLines.reduce((n, l) => n + l.completions.length, 0);
+  const isApprover =
+    !!data?.approverAssignment &&
+    (actorId === data.approverAssignment.approverId || actorId === data.approverAssignment.deputyId);
+  const flowSteps: { key: string; label: string; done: boolean; detail: string }[] = [
+    { key: "bom", label: "BOM 승인·적용", done: effectiveBomCount > 0, detail: `적용중 ${effectiveBomCount}건` },
+    {
+      key: "order",
+      label: "생산발주 등록",
+      done: allProdLines.length > 0,
+      detail: `${allProdLines.length}라인 (초안 ${draftLineCount})`,
+    },
+    {
+      key: "confirm",
+      label: "라인 확정(승인자)",
+      done: fixedLineCount > 0 && draftLineCount === 0,
+      detail: draftLineCount > 0 ? `초안 ${draftLineCount}건 남음` : `확정 ${fixedLineCount}건`,
+    },
+    {
+      key: "stock",
+      label: "현재고 반영",
+      done: (data?.latestStock?.rowCount ?? 0) > 0,
+      detail:
+        data?.latestStock && data.latestStock.rowCount > 0
+          ? `${data.latestStock.asOf.slice(0, 10)} · ${data.latestStock.rowCount}행`
+          : "ECOUNT 재고 미반영",
+    },
+    {
+      key: "mrp",
+      label: "MRP 실행",
+      done: !!data?.latestMrpRun,
+      detail: data?.latestMrpRun ? `${data.latestMrpRun.runAt.slice(0, 10)} · ${mrpRunLines.length}자재` : "미실행",
+    },
+    {
+      key: "purchase",
+      label: "부자재 발주 전환",
+      done: !!data?.latestMrpRun && openSuggestionCount === 0,
+      detail: `권고 ${openSuggestionCount}건 대기 · 전환 ${adoptedCount}건`,
+    },
+    {
+      key: "complete",
+      label: "생산완료·사급 차감",
+      done: completionCount > 0 && pendingPostingCount === 0,
+      detail: `완료 ${completionCount}건 · 차감 대기 ${pendingPostingCount}건`,
+    },
+  ];
+  const currentStepIdx = flowSteps.findIndex((s) => !s.done);
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -1235,6 +1503,125 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       {/* SUB-TAB 2: PRODUCTION ORDERS & MRP */}
       {subTab === "mrp" && (
         <div className="space-y-4">
+          {/* Workflow step bar */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="mb-3 flex items-center gap-1.5">
+              <ListChecks className="h-4 w-4 text-violet-600" />
+              <h3 className="text-sm font-bold text-slate-900">진행 순서</h3>
+              <span className="text-[11px] text-slate-500">위에서 아래로, 왼쪽부터 순서대로 진행하세요.</span>
+            </div>
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+              {flowSteps.map((s, i) => {
+                const isCurrent = i === currentStepIdx;
+                return (
+                  <li
+                    key={s.key}
+                    className={`rounded-lg border px-2.5 py-2 ${
+                      s.done
+                        ? "border-emerald-200 bg-emerald-50"
+                        : isCurrent
+                          ? "border-violet-400 bg-violet-50 ring-1 ring-violet-300"
+                          : "border-slate-200 bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                      <span
+                        className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] ${
+                          s.done ? "bg-emerald-600 text-white" : isCurrent ? "bg-violet-600 text-white" : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {s.done ? "✓" : i + 1}
+                      </span>
+                      <span className={s.done ? "text-emerald-800" : isCurrent ? "text-violet-800" : "text-slate-700"}>
+                        {s.label}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[10px] text-slate-500" title={s.detail}>
+                      {s.detail}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+
+            {/* 현재 단계에서 바로 누를 수 있는 동작 */}
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
+              {draftLineCount > 0 && !isApprover && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    const next = data?.approverAssignment?.approverId ?? "scm-lead";
+                    setActorId(next);
+                    void switchSession(next);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  승인자({data?.approverAssignment?.approverId ?? "scm-lead"})로 전환해 라인 확정
+                </button>
+              )}
+
+              <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
+                <Warehouse className="h-3.5 w-3.5 text-slate-600" />
+                <span className="font-semibold text-slate-700">ECOUNT 현재고</span>
+                <select
+                  value={stockWarehouse}
+                  onChange={(e) => setStockWarehouse(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
+                  title="엑셀에 창고 열이 없을 때 반영할 제조소 창고"
+                >
+                  <option value="">파일의 창고 열 사용</option>
+                  {(data?.manufacturers ?? []).map((m) => (
+                    <option key={m.id} value={m.ecountWarehouseCode}>
+                      {m.name} 창고({m.ecountWarehouseCode})
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-900">
+                  <Upload className="h-3 w-3" />
+                  재고현황 업로드 (.xlsx)
+                  <input
+                    type="file"
+                    accept=".xlsx"
+                    className="hidden"
+                    disabled={loading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      void handleStockUpload(f);
+                    }}
+                  />
+                </label>
+                <span className="text-[10px] text-slate-500">
+                  {data?.latestStock && data.latestStock.rowCount > 0
+                    ? `최근 ${data.latestStock.asOf.slice(0, 16).replace("T", " ")} · ${data.latestStock.rowCount}행`
+                    : "아직 없음 — 예상 재고가 0에서 시작해 음수로 보입니다"}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleRunMrp}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <Play className="h-3.5 w-3.5" />
+                MRP 실행
+              </button>
+
+              {(!visibleSubTabs || visibleSubTabs.includes("deductions")) && (
+                <button
+                  type="button"
+                  onClick={() => setSubTab("deductions")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  사급 차감 화면으로 →
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Create Production Order Form */}
           <form
             onSubmit={handleCreateProdOrder}
@@ -1550,6 +1937,21 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                     </span>
                   )}
                   <button
+                    type="button"
+                    disabled={loading || pdfDraft.lines.length === 0}
+                    onClick={() =>
+                      handlePreviewRequirements(
+                        `PDF 초안 ${poNo}`,
+                        pdfDraft.lines.map((l) => ({ finishedItemCode: l.finishedItemCode, orderQty: Number(l.orderQty) })),
+                        mfrId
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    <Boxes className="h-3.5 w-3.5" />
+                    BOM 소요량 미리보기
+                  </button>
+                  <button
                     type="submit"
                     disabled={
                       loading ||
@@ -1640,6 +2042,23 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                     </button>
                   </div>
                 </div>
+                <div className="flex justify-end sm:col-span-6">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() =>
+                      handlePreviewRequirements(
+                        `${fgCode || "완제품"} ${Number(orderQty).toLocaleString("ko-KR")}EA (등록 전)`,
+                        [{ finishedItemCode: fgCode, orderQty: Number(orderQty) }],
+                        mfrId
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    <Boxes className="h-3.5 w-3.5" />
+                    등록 전 BOM 소요량 미리보기
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1651,6 +2070,103 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
               ))}
             </datalist>
           </form>
+
+          {/* BOM requirement preview */}
+          {preview && (
+            <div className="rounded-xl border border-indigo-200 bg-white p-4 shadow-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Boxes className="h-4 w-4 text-indigo-600" />
+                  <h4 className="text-sm font-bold text-slate-900">BOM 소요량 미리보기</h4>
+                  <span className="text-xs text-slate-600">{preview.title}</span>
+                  {preview.manufacturerName && (
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">
+                      제조소: {preview.manufacturerName}
+                    </span>
+                  )}
+                  <span className="text-[11px] text-slate-500">저장되지 않는 계산입니다. MRP에는 라인 확정 후 반영됩니다.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreview(null)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  닫기
+                </button>
+              </div>
+
+              <div className="mb-3 flex flex-wrap gap-2">
+                {preview.products.map((p, i) => (
+                  <div
+                    key={`${p.finishedItemCode}-${i}`}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                      p.lines.length === 0
+                        ? "border-rose-200 bg-rose-50 text-rose-800"
+                        : p.exact
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                          : "border-amber-200 bg-amber-50 text-amber-900"
+                    }`}
+                  >
+                    <div className="font-semibold">
+                      {p.finishedItemName ?? p.finishedItemCode}
+                      {p.finishedItemSpec ? ` (${p.finishedItemSpec})` : ""} · {p.orderQty.toLocaleString("ko-KR")}EA
+                    </div>
+                    <div>
+                      {p.lines.length === 0
+                        ? p.errors[0]?.message ?? "BOM 없음"
+                        : p.exact
+                          ? "확정 기준과 같은 계산"
+                          : `추정치(BOM 단위 비례) — ${p.errors[0]?.message ?? "제조소를 선택하면 정확히 계산합니다"}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">자재</th>
+                      <th className="px-3 py-2 text-right">필요 수량</th>
+                      <th className="px-3 py-2">단위</th>
+                      <th className="px-3 py-2">원인 완제품</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {preview.materials.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-6 text-center text-slate-400">
+                          계산할 수 있는 BOM이 없습니다.
+                        </td>
+                      </tr>
+                    ) : (
+                      preview.materials.map((m) => (
+                        <tr key={`${m.materialItemCode}-${m.unit}`}>
+                          <td className="px-3 py-1.5">
+                            <div className="font-semibold text-slate-900">{m.materialItemName ?? m.materialItemCode}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{m.materialItemCode}</div>
+                          </td>
+                          <td className="px-3 py-1.5 text-right font-bold text-indigo-700">
+                            {m.qty.toLocaleString("ko-KR", { maximumFractionDigits: 3 })}
+                          </td>
+                          <td className="px-3 py-1.5 text-slate-600">{m.unit}</td>
+                          <td className="px-3 py-1.5 text-[11px] text-slate-600">
+                            {m.sources
+                              .map((s) => {
+                                const p = preview.products.find((x) => x.finishedItemCode === s.finishedItemCode);
+                                return `${p?.finishedItemName ?? s.finishedItemCode}${p?.finishedItemSpec ? `(${p.finishedItemSpec})` : ""} ${s.qty.toLocaleString("ko-KR", { maximumFractionDigits: 3 })}`;
+                              })
+                              .join(" · ")}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Production Order Lines Table */}
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -1729,14 +2245,40 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                           </td>
                           <td className="px-3 py-2">
                             {l.status === "DRAFT" ? (
-                              <button
-                                type="button"
-                                disabled={loading}
-                                onClick={() => handleConfirmLine(l.id)}
-                                className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                              >
-                                라인 확정 (승인자)
-                              </button>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={loading || !isApprover}
+                                  title={isApprover ? undefined : "승인자(또는 대리 승인자)로 전환해야 확정할 수 있습니다"}
+                                  onClick={() => handleConfirmLine(l.id)}
+                                  className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                                >
+                                  라인 확정 (승인자)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() =>
+                                    handlePreviewRequirements(
+                                      `${po.orderNo}-${l.lineNo} (초안)`,
+                                      [{ finishedItemCode: l.finishedItemCode, orderQty: l.orderQty }],
+                                      po.manufacturer.id
+                                    )
+                                  }
+                                  className="rounded border border-indigo-300 bg-white px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                                >
+                                  소요량
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => handleDeleteDraftLine(l.id, `${po.orderNo}-${l.lineNo}`)}
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                                  title="초안 라인 삭제"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             ) : l.status === "CONFIRMED" || l.status === "IN_PRODUCTION" ? (
                               <div className="flex items-center gap-1.5">
                                 <input
@@ -1777,18 +2319,53 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 <Boxes className="h-4 w-4 text-indigo-600" />
                 <h4 className="text-xs font-bold text-slate-700">최근 MRP 네팅 결과</h4>
               </div>
-              {data?.latestMrpRun && (
-                <span className="font-mono text-[11px] text-slate-500">
-                  실행: {data.latestMrpRun.runAt.slice(0, 16).replace("T", " ")} ({data.latestMrpRun.runBy}) · hash{" "}
-                  {data.latestMrpRun.resultHash.slice(0, 10)}
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {data?.latestMrpRun && (
+                  <span className="font-mono text-[11px] text-slate-500">
+                    실행: {data.latestMrpRun.runAt.slice(0, 16).replace("T", " ")} ({data.latestMrpRun.runBy}) · hash{" "}
+                    {data.latestMrpRun.resultHash.slice(0, 10)}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={loading || mrpSelected.size === 0}
+                  onClick={handleAdoptMrp}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" />
+                  선택 {mrpSelected.size}건 → 부자재 발주 생성 + ECOUNT 발주서 다운로드
+                </button>
+              </div>
             </div>
+            {draftLineCount > 0 && (
+              <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-900">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                초안(DRAFT) 라인 {draftLineCount}건은 MRP에 들어가지 않습니다. 필요한 자재는 위 &quot;소요량&quot; 버튼으로 미리 보고,
+                라인을 확정한 뒤 MRP를 다시 실행하세요.
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
                   <tr>
+                    <th className="w-8 px-3 py-2">
+                      <input
+                        type="checkbox"
+                        aria-label="발주 권고 전체 선택"
+                        checked={
+                          filteredMrpLines.some((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo) &&
+                          filteredMrpLines
+                            .filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo)
+                            .every((l) => mrpSelected.has(l.id))
+                        }
+                        onChange={(e) => {
+                          const selectable = filteredMrpLines.filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo);
+                          setMrpSelected(e.target.checked ? new Set(selectable.map((l) => l.id)) : new Set());
+                        }}
+                      />
+                    </th>
                     <th className="px-3 py-2">자재 품번</th>
+                    <th className="px-3 py-2">원인 완제품</th>
                     <th className="px-3 py-2">제조소</th>
                     <th className="px-3 py-2 text-right">잔여 소요</th>
                     <th className="px-3 py-2 text-right">예상 재고</th>
@@ -1796,25 +2373,62 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                     <th className="px-3 py-2 text-right">순소요</th>
                     <th className="px-3 py-2 text-right">발주 권고</th>
                     <th className="px-3 py-2">필요일 / 발주마감</th>
+                    <th className="px-3 py-2">발주 업체 / 전환</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {!data?.latestMrpRun || filteredMrpLines.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
                         {q
                           ? "검색 조건에 맞는 MRP 자재가 없습니다."
                           : '실행된 MRP 결과가 없습니다. 생산발주 라인을 확정한 뒤 "MRP 소요량 네팅 실행"을 누르세요.'}
                       </td>
                     </tr>
                   ) : (
-                    filteredMrpLines.map((l) => (
-                      <tr key={l.id} className="hover:bg-slate-50/60">
+                    filteredMrpLines.map((l) => {
+                      const selectable = Number(l.suggestedQty) > 0 && !l.adoptedPo;
+                      return (
+                      <tr key={l.id} className={`hover:bg-slate-50/60 ${mrpSelected.has(l.id) ? "bg-violet-50/50" : ""}`}>
                         <td className="px-3 py-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`${l.materialItemCode} 발주 전환 선택`}
+                            disabled={!selectable}
+                            checked={mrpSelected.has(l.id)}
+                            onChange={(e) =>
+                              setMrpSelected((prev) => {
+                                const next = new Set(prev);
+                                if (e.target.checked) next.add(l.id);
+                                else next.delete(l.id);
+                                return next;
+                              })
+                            }
+                          />
+                        </td>
+                        <td className="min-w-[200px] px-3 py-2">
                           <div className="font-semibold text-slate-900">
                             {l.materialItemName ?? l.materialItemCode}
                           </div>
                           <div className="font-mono text-[11px] text-slate-500">{l.materialItemCode}</div>
+                        </td>
+                        <td className="min-w-[180px] px-3 py-2 text-[11px]">
+                          {l.sources.length === 0 ? (
+                            <span className="text-slate-400">-</span>
+                          ) : (
+                            <div className="space-y-0.5">
+                              {l.sources.slice(0, 3).map((s, i) => (
+                                <div key={`${s.orderNo}-${s.finishedItemCode}-${i}`} className="text-slate-700">
+                                  <span className="font-semibold">{s.finishedItemName ?? s.finishedItemCode}</span>
+                                  {s.finishedItemSpec ? <span className="text-slate-500"> ({s.finishedItemSpec})</span> : null}
+                                  <span className="text-slate-500"> · {s.orderNo} {s.orderQty.toLocaleString("ko-KR")}EA</span>
+                                </div>
+                              ))}
+                              {l.sources.length > 3 && (
+                                <div className="text-slate-400">외 {l.sources.length - 3}건</div>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-2">{mfrNameById.get(l.manufacturerId) ?? l.manufacturerId}</td>
                         <td className="px-3 py-2 text-right">{Number(l.grossOpen).toLocaleString("ko-KR")}</td>
@@ -1839,8 +2453,35 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             </span>
                           )}
                         </td>
+                        <td className="px-3 py-2">
+                          {l.adoptedPo ? (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              발주 전환됨 · {l.adoptedPo.poNumber}
+                            </span>
+                          ) : Number(l.suggestedQty) <= 0 ? (
+                            <span className="text-[11px] text-slate-400">권고 없음</span>
+                          ) : l.vendorId && !vendorPick[l.materialItemCode] ? (
+                            <span className="text-[11px] text-slate-700">{l.vendorName ?? "등록 업체"}</span>
+                          ) : (
+                            <select
+                              value={vendorPick[l.materialItemCode] ?? l.vendorId ?? ""}
+                              onChange={(e) =>
+                                setVendorPick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))
+                              }
+                              className="w-36 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px]"
+                            >
+                              <option value="">업체 선택 필요</option>
+                              {(data?.vendors ?? []).map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>

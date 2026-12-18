@@ -4,7 +4,10 @@ import type { BomVersionRecord } from "../bom";
 import type { ItemCatalog } from "../item-master";
 import { canRefix, type Completion, type CompletionInput, planCompletion, type ProdLine } from "../production-order";
 import { effectiveRuleSet, matchRule, type Manufacturer, type SupplyRuleSet } from "../supply-rule";
-import { buildSnapshot, type MrpResult, type OpenPurchasePort, type RequirementSnapshot, runMrp, type SnapshotError } from "../mrp";
+import {
+  buildSnapshot, containerRuleForStage, cumulativeRequirement, type MrpResult, type OpenPurchasePort, type RequirementSnapshot, runMrp, type SnapshotError,
+} from "../mrp";
+import { dec } from "../shared/decimal";
 import {
   buildEcountExport, postingsForCompletion, type ConsumptionPosting, type ExportBatch, negativeIssues, projectedStock, type ReconIssue, type StockRow,
 } from "../consumption";
@@ -88,6 +91,66 @@ export class PlanningApp {
     });
     if (!r.ok) throw new PlanningError("SNAPSHOT_REJECTED", "라인을 확정할 수 없습니다", r.errors satisfies SnapshotError[]);
     return r.snapshot;
+  }
+
+  /**
+   * 확정 전 소요량 미리보기. 저장하지 않고 권한도 요구하지 않습니다.
+   * 공급 규칙·단위 환산이 다 갖춰지면 확정 때와 같은 계산(buildSnapshot)을,
+   * 아니면 BOM 단위 비례 추정치를 돌려주고 막힌 이유를 errors에 담습니다.
+   */
+  async previewRequirements(input: { finishedItemCode: string; orderQty: number; manufacturerId?: string | null }) {
+    const now = this.d.now();
+    const bom = await this.d.bom.getEffectiveBom(input.finishedItemCode, now);
+    if (!bom) {
+      return {
+        finishedItemCode: input.finishedItemCode,
+        orderQty: input.orderQty,
+        exact: false,
+        bomVersionId: null,
+        baseQty: null,
+        lines: [],
+        errors: [{ code: "NO_EFFECTIVE_BOM", materialItemCode: "", message: `${input.finishedItemCode}에 적용 중인 BOM이 없습니다` }],
+        warnings: [] as string[],
+      };
+    }
+    const errors: { code: string; materialItemCode: string; message: string }[] = [];
+    if (input.manufacturerId) {
+      const rs = effectiveRuleSet(await this.d.ruleSets(), input.manufacturerId, now);
+      if (!rs) {
+        errors.push({ code: "NO_SUPPLY_RULE_SET", materialItemCode: "", message: "제조소에 적용 중인 공급 규칙 세트가 없습니다" });
+      } else {
+        const r = buildSnapshot({
+          id: "preview", newLineId: () => "preview", poLine: { id: "preview", finishedItemCode: input.finishedItemCode, orderQty: input.orderQty },
+          bom, ruleSet: rs, catalog: await this.d.catalog(), fixedBy: "preview", fixedAt: now,
+        });
+        if (r.ok) {
+          return {
+            finishedItemCode: input.finishedItemCode,
+            orderQty: input.orderQty,
+            exact: true,
+            bomVersionId: bom.id,
+            baseQty: bom.baseQty,
+            lines: r.snapshot.lines.map((l) => ({
+              bomLineNo: l.bomLineNo, materialItemCode: l.materialItemCode, stage: l.stage, procurementType: l.procurementType as string | null,
+              qty: l.grossStockQty.toString(), unit: l.stockUnit, tracked: l.tracked,
+            })),
+            errors: [],
+            warnings: r.snapshot.warnings,
+          };
+        }
+        errors.push(...r.errors);
+      }
+    }
+    // 추정치: BOM 단위 그대로, 인박스 규칙은 비례로 근사
+    const lines = bom.lines.map((l) => {
+      const rule = containerRuleForStage(l.stage);
+      const qty = cumulativeRequirement(
+        { baseQty: bom.baseQty, qtyPerBase: l.qtyPerBase, lossRatePct: l.lossRatePct, containerRule: rule === "PER_INNER_BOX" ? "PROPORTIONAL" : rule, innerPerCarton: null, bomUnit: l.unit, conversionFactor: dec(1) },
+        input.orderQty,
+      );
+      return { bomLineNo: l.lineNo, materialItemCode: l.materialItemCode, stage: l.stage, procurementType: null as string | null, qty: qty.toString(), unit: l.unit, tracked: true };
+    });
+    return { finishedItemCode: input.finishedItemCode, orderQty: input.orderQty, exact: false, bomVersionId: bom.id, baseQty: bom.baseQty, lines, errors, warnings: [] as string[] };
   }
 
   /** 라인 확정: 적용 중 BOM과 공급 규칙으로 스냅숏을 고정합니다(FF-13·FF-17·FF-18). */
