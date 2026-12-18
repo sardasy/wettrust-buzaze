@@ -14,7 +14,7 @@ import type {
   SaveUploadInput,
 } from "../ports";
 import type { ApprovalPort } from "../service";
-import { BomService } from "../service";
+import { BomError, BomService } from "../service";
 import type { ItemCatalog } from "../../item-master";
 import type { PackagingStage } from "../template";
 import type { Issue } from "../validate";
@@ -85,8 +85,16 @@ function mapVersionRow(v: {
 }
 
 export class PrismaBomRepository implements BomRepository {
+  constructor(private readonly tx?: Prisma.TransactionClient) {}
+
+  private get db() { return this.tx ?? prisma; }
+
+  private atomic<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.tx ? operation(this.tx) : prisma.$transaction(operation);
+  }
+
   async findBatchBySha(sha: string): Promise<BatchRecord | null> {
-    const b = await prisma.bomUploadBatch.findUnique({ where: { fileSha256: sha } });
+    const b = await this.db.bomUploadBatch.findUnique({ where: { fileSha256: sha } });
     if (!b) return null;
     return {
       id: b.id,
@@ -102,7 +110,7 @@ export class PrismaBomRepository implements BomRepository {
   }
 
   async getBatch(id: string) {
-    const b = await prisma.bomUploadBatch.findUnique({
+    const b = await this.db.bomUploadBatch.findUnique({
       where: { id },
       include: {
         rows: { orderBy: { rowNumber: "asc" } },
@@ -141,10 +149,10 @@ export class PrismaBomRepository implements BomRepository {
   }
 
   async saveUpload(input: SaveUploadInput): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await this.atomic(async (tx) => {
       if (input.discardVersionIds.length > 0) {
         await tx.bomVersion.updateMany({
-          where: { id: { in: input.discardVersionIds }, status: "DRAFT" },
+          where: { id: { in: input.discardVersionIds }, status: { in: input.applications?.length ? ["DRAFT", "APPROVED"] : ["DRAFT"] } },
           data: { status: "DISCARDED" },
         });
       }
@@ -218,13 +226,14 @@ export class PrismaBomRepository implements BomRepository {
           },
         });
       }
+      if (input.applications?.length) await this.publishOn(tx, input.applications);
     });
   }
 
   async listVersionHeads(fgCodes: string[]): Promise<Map<string, BomVersionHead[]>> {
     const map = new Map<string, BomVersionHead[]>();
     if (fgCodes.length === 0) return map;
-    const rows = await prisma.bomVersion.findMany({
+    const rows = await this.db.bomVersion.findMany({
       where: { finishedItemId: { in: fgCodes } },
       orderBy: { versionNo: "asc" },
     });
@@ -246,7 +255,7 @@ export class PrismaBomRepository implements BomRepository {
   }
 
   async getVersion(id: string): Promise<BomVersionRecord | null> {
-    const v = await prisma.bomVersion.findUnique({
+    const v = await this.db.bomVersion.findUnique({
       where: { id },
       include: { lines: { orderBy: { lineNo: "asc" } } },
     });
@@ -259,7 +268,7 @@ export class PrismaBomRepository implements BomRepository {
     to: BomVersionStatus,
     at: Date
   ): Promise<void> {
-    const updated = await prisma.bomVersion.updateMany({
+    const updated = await this.db.bomVersion.updateMany({
       where: { id, status: from },
       data: {
         status: to,
@@ -272,7 +281,7 @@ export class PrismaBomRepository implements BomRepository {
   }
 
   async activate(id: string, at: Date): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await this.atomic(async (tx) => {
       const target = await tx.bomVersion.findUnique({ where: { id } });
       if (!target || target.status !== "APPROVED") {
         throw new Error(`version ${id} is not APPROVED`);
@@ -291,7 +300,7 @@ export class PrismaBomRepository implements BomRepository {
   }
 
   async listApproved(): Promise<BomVersionRecord[]> {
-    const rows = await prisma.bomVersion.findMany({
+    const rows = await this.db.bomVersion.findMany({
       where: { status: "APPROVED" },
       include: { lines: { orderBy: { lineNo: "asc" } } },
       orderBy: { versionNo: "asc" },
@@ -299,8 +308,39 @@ export class PrismaBomRepository implements BomRepository {
     return rows.map(mapVersionRow);
   }
 
+  async listPending(): Promise<BomVersionRecord[]> {
+    const rows = await this.db.bomVersion.findMany({
+      where: { status: { in: ["DRAFT", "APPROVED"] } },
+      include: { lines: { orderBy: { lineNo: "asc" } } },
+      orderBy: [{ finishedItemId: "asc" }, { versionNo: "asc" }],
+    });
+    return rows.map(mapVersionRow);
+  }
+
+  async publish(records: ApprovalRecord[]): Promise<void> {
+    await this.atomic((tx) => this.publishOn(tx, records));
+  }
+
+  private async publishOn(tx: Prisma.TransactionClient, records: ApprovalRecord[]) {
+    for (const record of records) {
+      const target = await tx.bomVersion.findUniqueOrThrow({ where: { id: record.subjectId } });
+      if (target.status !== "DRAFT" && target.status !== "APPROVED") {
+        throw new BomError("STALE_BOM_PREVIEW", "BOM 버전 상태가 바뀌었습니다. 다시 미리보세요.");
+      }
+      await tx.bomVersion.updateMany({
+        where: { finishedItemId: target.finishedItemId, status: "EFFECTIVE" },
+        data: { status: "SUPERSEDED", supersededAt: record.decidedAt },
+      });
+      await tx.bomVersion.update({
+        where: { id: target.id, status: target.status },
+        data: { status: "EFFECTIVE", effectiveAt: record.decidedAt, decidedAt: target.decidedAt ?? record.decidedAt },
+      });
+    }
+    await tx.approvalRecord.createMany({ data: records });
+  }
+
   async findEffectiveAt(fgCode: string, at: Date): Promise<BomVersionRecord | null> {
-    const row = await prisma.bomVersion.findFirst({
+    const row = await this.db.bomVersion.findFirst({
       where: {
         finishedItemId: fgCode,
         effectiveAt: { lte: at },
@@ -366,12 +406,13 @@ export function createPrismaBomRuntime(opts: {
   catalog: () => Promise<ItemCatalog>;
   now: () => Date;
   newId: () => string;
+  tx?: Prisma.TransactionClient;
 }): {
   bom: BomService;
   approvals: ApprovalPort;
   bomQuery: { getEffectiveBom(fgCode: string, at: Date): Promise<BomVersionRecord | null> };
 } {
-  const repo = new PrismaBomRepository();
+  const repo = new PrismaBomRepository(opts.tx);
   const approvals = new PrismaApprovalPort();
   const files = new LocalFileStore();
   const bom = new BomService({

@@ -1,3 +1,4 @@
+import type { ApprovalRecord } from "../../approval";
 // 메모리 저장소: 테스트와 Prisma 어댑터의 기준 동작. DB 제약(부분 유니크·승인 후 줄 잠금)을 같은 규칙으로 흉내 냅니다.
 import type { BatchRecord, BomRepository, BomVersionRecord, FileStore, SaveUploadInput } from "../ports";
 import type { BomVersionHead, BomVersionStatus } from "../versioning";
@@ -7,6 +8,7 @@ import type { Cell } from "../../excel-io";
 export class MemoryBomRepository implements BomRepository {
   batches = new Map<string, { batch: BatchRecord; rows: { rowNumber: number; raw: Cell[] }[]; issues: Issue[]; versionIds: string[] }>();
   versions = new Map<string, BomVersionRecord>();
+  applications: ApprovalRecord[] = [];
 
   async findBatchBySha(sha: string) {
     for (const b of this.batches.values()) if (b.batch.fileSha256 === sha) return b.batch;
@@ -17,7 +19,13 @@ export class MemoryBomRepository implements BomRepository {
   }
   async saveUpload(i: SaveUploadInput) {
     if ([...this.batches.values()].some((b) => b.batch.fileSha256 === i.batch.fileSha256)) throw new Error("unique fileSha256");
-    for (const id of i.discardVersionIds) this.mustStatus(id, "DRAFT").status = "DISCARDED";
+    for (const id of i.discardVersionIds) {
+      const version = this.versions.get(id);
+      if (!version || (version.status !== "DRAFT" && !(i.applications?.length && version.status === "APPROVED"))) {
+        throw new Error("BOM is no longer pending");
+      }
+      version.status = "DISCARDED";
+    }
     for (const v of i.newVersions) {
       this.checkOnePending(v.finishedItemCode, v.id);
       this.versions.set(v.id, cloneVersion(v));
@@ -28,6 +36,7 @@ export class MemoryBomRepository implements BomRepository {
       issues: i.issues,
       versionIds: i.newVersions.map((v) => v.id),
     });
+    if (i.applications?.length) await this.publish(i.applications);
   }
   async listVersionHeads(fgCodes: string[]) {
     const m = new Map<string, BomVersionHead[]>();
@@ -48,6 +57,29 @@ export class MemoryBomRepository implements BomRepository {
   }
   async activate(id: string, at: Date) {
     const v = this.mustStatus(id, "APPROVED");
+    this.makeEffective(v, at);
+  }
+
+  async listPending() {
+    return [...this.versions.values()].filter((v) => v.status === "DRAFT" || v.status === "APPROVED")
+      .sort((a, b) => a.finishedItemCode.localeCompare(b.finishedItemCode) || a.versionNo - b.versionNo)
+      .map(cloneVersion);
+  }
+
+  async publish(records: ApprovalRecord[]) {
+    const targets = records.map((record) => {
+      const version = this.versions.get(record.subjectId);
+      if (!version || (version.status !== "APPROVED" && version.status !== "DRAFT")) throw new Error("BOM is no longer pending");
+      return { version, record };
+    });
+    for (const { version, record } of targets) {
+      this.makeEffective(version, record.decidedAt);
+      version.decidedAt ??= record.decidedAt;
+      this.applications.push(record);
+    }
+  }
+
+  private makeEffective(v: BomVersionRecord, at: Date) {
     for (const o of this.versions.values()) {
       if (o.finishedItemCode === v.finishedItemCode && o.status === "EFFECTIVE") {
         o.status = "SUPERSEDED";

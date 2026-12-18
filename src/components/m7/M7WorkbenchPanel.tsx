@@ -14,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   ShoppingCart,
   Trash2,
   Upload,
@@ -91,6 +90,20 @@ interface ParsedPoDraft {
   lines: ParsedPoDraftLine[];
 }
 
+interface BomApplicationPreview {
+  token: string;
+  targets: Array<{
+    id: string;
+    finishedItemCode: string;
+    finishedItemName: string;
+    versionNo: number;
+    currentVersionNo: number | null;
+    status: string;
+    eligible: boolean;
+    issues: Array<{ ruleCode: string; severity: string; message: string; rowNumber?: number }>;
+  }>;
+}
+
 interface M7Overview {
   manufacturers: {
     id: string;
@@ -126,6 +139,7 @@ interface M7Overview {
     createdBy: string;
     createdAt: string;
     decidedAt: string | null;
+    appliedBy: string | null;
     effectiveAt: string | null;
     lineCount: number;
     lines: {
@@ -363,7 +377,9 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [data, setData] = useState<M7Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [subTab, setSubTab] = useState<SubTab>(defaultSubTab);
-  const [actorId, setActorId] = useState<string>("scm-staff");
+  const [actorId, setActorId] = useState<string | null>(null);
+  const [bomApplication, setBomApplication] = useState<BomApplicationPreview | null>(null);
+  const [bomUploadResult, setBomUploadResult] = useState<{ batchId: string; issueCount: number } | null>(null);
   const [expandedBomId, setExpandedBomId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -403,54 +419,30 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     if (!res.ok) return;
     const json = (await res.json()) as M7Overview;
     setData(json);
-    if (!mfrId && json.manufacturers.length > 0) {
-      setMfrId(json.manufacturers[0].id);
-    }
+    setMfrId((current) => current || json.manufacturers[0]?.id || "");
     const effectiveFg = json.bomVersions.find((v) => v.status === "EFFECTIVE")?.finishedItemCode;
-    if (!fgCode || (effectiveFg && !json.bomVersions.some((v) => v.status === "EFFECTIVE" && v.finishedItemCode === fgCode))) {
-      const nextFg = effectiveFg ?? json.finishedItems[0]?.ecountCode ?? "";
-      if (nextFg) setFgCode(nextFg);
-    }
-  }, [mfrId, fgCode]);
-
-  const switchSession = useCallback(
-    async (nextUserId: string, silent = false) => {
-      try {
-        const res = await fetch("/api/m7/auth/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: nextUserId }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          if (!silent) onNotify({ type: "err", text: json.message || "세션 전환 실패" });
-          return;
-        }
-        setActorId(json.userId || nextUserId);
-      } catch {
-        if (!silent) onNotify({ type: "err", text: "서버 세션 전환 오류" });
-      }
-    },
-    [onNotify]
-  );
+    setFgCode((current) => current || effectiveFg || json.finishedItems[0]?.ecountCode || "");
+  }, []);
 
   useEffect(() => {
     let active = true;
-    fetch("/api/m7/auth/session", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((s) => {
-        if (!active || !s) return;
-        if (s.authenticated && s.userId) {
-          setActorId(s.userId);
-        } else if (s.demoLoginEnabled) {
-          void switchSession("scm-staff", true);
+    async function loadSession() {
+      const response = await fetch("/api/m7/auth/session", { cache: "no-store" });
+      if (!response.ok || !active) return;
+      const session = await response.json();
+      if (session.authenticated) {
+        if (active) setActorId(session.userId);
+      } else if (session.demoLoginEnabled && active) {
+        const demo = await fetch("/api/m7/auth/session", { method: "POST" });
+        if (demo.ok) {
+          const login = await demo.json();
+          if (active) setActorId(login.userId);
         }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [switchSession]);
+      }
+    }
+    void loadSession().catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     loadOverview();
@@ -496,9 +488,14 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "BOM 업로드 실패");
+      setBomUploadResult(json);
+      setBomApplication(null);
       onNotify({
         type: json.status === "REJECTED" ? "err" : "ok",
-        text: `BOM 업로드 완료 (${json.status}) — 신규 버전 ${json.createdVersionIds?.length ?? 0}건${json.reused ? " (동일 파일 재사용)" : ""}`,
+        text: json.status === "REJECTED"
+          ? "BOM 검증을 통과하지 못해 적용이 중단되었습니다."
+          : json.reused ? "이미 처리한 BOM 파일입니다."
+          : `BOM 업로드 완료 · 즉시 적용 ${json.appliedVersionIds?.length ?? 0}건`,
       });
       await loadOverview();
     } catch (e) {
@@ -508,56 +505,41 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleApproveBom = async (versionId: string, decision: "APPROVE" | "REJECT" | "APPLY") => {
+  const handleReviewBoms = async () => {
     setLoading(true);
     onNotify(null);
     try {
-      const res = await fetch(`/api/m7/bom/versions/${versionId}/approve`, {
-        method: "POST",
-        headers: m7Headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          decision,
-          comment:
-            decision === "APPROVE"
-              ? "웹 워크벤치 승인"
-              : decision === "APPLY"
-                ? "웹 워크벤치 즉시 적용"
-                : "웹 워크벤치 반려",
-        }),
-      });
+      const res = await fetch("/api/m7/bom/activate", { cache: "no-store" });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.message || "승인/반려/적용 처리 실패");
-      onNotify({
-        type: "ok",
-        text: `BOM 버전 ${
-          decision === "APPROVE" ? "승인" : decision === "APPLY" ? "즉시 적용(EFFECTIVE)" : "반려"
-        } 완료 (${actorId})`,
-      });
-      await loadOverview();
+      if (!res.ok) throw new Error(json.message || "BOM 검증 결과를 불러올 수 없습니다.");
+      setBomApplication(json);
     } catch (e) {
-      onNotify({ type: "err", text: e instanceof Error ? e.message : "승인 오류" });
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "BOM 미리보기 오류" });
     } finally {
       setLoading(false);
     }
   };
 
-  const handleActivateBoms = async () => {
+  const handleApplyReviewedBoms = async () => {
+    if (!bomApplication?.targets.some((target) => target.eligible)) return;
     setLoading(true);
     onNotify(null);
     try {
       const res = await fetch("/api/m7/bom/activate", {
         method: "POST",
-        headers: m7Headers(),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: bomApplication.token }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.message || "활성화 실패");
-      onNotify({
-        type: "ok",
-        text: `적용일 도래 BOM 활성화 완료: ${json.activatedCount}건`,
-      });
+      if (!res.ok) {
+        if (res.status === 409) setBomApplication(null);
+        throw new Error(json.message || "BOM 일괄 적용에 실패했습니다.");
+      }
+      setBomApplication(null);
+      onNotify({ type: "ok", text: `기존 BOM ${json.activatedCount}건을 적용했습니다.` });
       await loadOverview();
     } catch (e) {
-      onNotify({ type: "err", text: e instanceof Error ? e.message : "활성화 오류" });
+      onNotify({ type: "err", text: e instanceof Error ? e.message : "BOM 일괄 적용 오류" });
     } finally {
       setLoading(false);
     }
@@ -614,8 +596,16 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleCreateProdOrder = async (e: React.FormEvent) => {
+  const pdfCannotSubmit = Boolean(pdfDraft && (
+    pdfDraft.partialParseBlocked || pdfDraft.lines.length === 0 ||
+    pdfDraft.lines.some((line) => !line.finishedItemCode.trim() || !Number.isInteger(line.orderQty) ||
+      line.orderQty <= 0 || line.needsQtyReview)
+  ));
+
+  const handleCreateProdOrder = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (pdfCannotSubmit || loading) return;
+    const mode = ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "DRAFT" ? "DRAFT" : "CONFIRM";
     setLoading(true);
     onNotify(null);
     try {
@@ -644,14 +634,17 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       const res = await fetch("/api/m7/production-orders", {
         method: "POST",
         headers: m7Headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, mode }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.message || "생산발주 등록 실패");
+      if (!res.ok) {
+        const details = Array.isArray(json.details) ? json.details.map((detail: { message: string }) => detail.message).join(" · ") : "";
+        throw new Error([json.message || "생산발주 등록 실패", details].filter(Boolean).join(" · "));
+      }
       const lineCnt = Array.isArray(json.lines) ? json.lines.length : 1;
       onNotify({
         type: "ok",
-        text: `생산발주 ${poNo} 등록 완료 (DRAFT · ${lineCnt}개 라인)`,
+        text: mode === "DRAFT" ? `생산발주 ${poNo} 초안 저장 · ${lineCnt}개 라인` : `생산발주 ${poNo} 확정 · ${lineCnt}개 라인 스냅숏 고정 및 MRP 계산 완료`,
       });
       setPdfDraft(null);
       setPoNo(`PROD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Math.floor(10 + Math.random() * 89)}`);
@@ -675,7 +668,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       if (!res.ok) throw new Error(json.message || "라인 확정 실패");
       onNotify({
         type: "ok",
-        text: `생산발주 라인 확정 완료 — 소요 스냅숏 ${json.lines?.length ?? 0}행 고정`,
+        text: `라인 확정 및 MRP 계산 완료 · 소요 스냅숏 ${json.lines?.length ?? 0}행 고정`,
       });
       await loadOverview();
     } catch (e) {
@@ -866,9 +859,9 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
           yearMonth: String(json.orderDate).slice(0, 7),
           poIds: orders.map((o) => o.id),
         }),
-      });
+      }).catch(() => null);
       let downloaded = false;
-      if (exp.ok) {
+      if (exp?.ok) {
         const blob = await exp.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -888,6 +881,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             : " — 발주는 생성됐지만 ECOUNT 엑셀 다운로드는 실패했습니다. 구매관리 > 부자재 발주에서 다시 내려받으세요."),
       });
       setMrpSelected(new Set());
+      setVendorPick({});
       await loadOverview();
     } catch (e) {
       onNotify({ type: "err", text: e instanceof Error ? e.message : "부자재 발주 전환 오류" });
@@ -957,42 +951,18 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   // 실무 진행 순서(스텝 바)
   const allProdLines = (data?.productionOrders ?? []).flatMap((po) => po.lines);
   const draftLineCount = allProdLines.filter((l) => l.status === "DRAFT").length;
-  const fixedLineCount = allProdLines.filter((l) => l.status === "CONFIRMED" || l.status === "IN_PRODUCTION").length;
+  const fixedLineCount = allProdLines.filter((l) => l.activeSnapshotId).length;
   const mrpRunLines = data?.latestMrpRun?.lines ?? [];
   const openSuggestionCount = mrpRunLines.filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo).length;
   const adoptedCount = mrpRunLines.filter((l) => l.adoptedPo).length;
   const completionCount = allProdLines.reduce((n, l) => n + l.completions.length, 0);
-  const isApprover =
-    !!data?.approverAssignment &&
-    (actorId === data.approverAssignment.approverId || actorId === data.approverAssignment.deputyId);
   const flowSteps: { key: string; label: string; done: boolean; detail: string }[] = [
-    { key: "bom", label: "BOM 승인·적용", done: effectiveBomCount > 0, detail: `적용중 ${effectiveBomCount}건` },
+    { key: "bom", label: "BOM 적용", done: effectiveBomCount > 0, detail: `적용중 ${effectiveBomCount}건` },
     {
       key: "order",
-      label: "생산발주 등록",
-      done: allProdLines.length > 0,
-      detail: `${allProdLines.length}라인 (초안 ${draftLineCount})`,
-    },
-    {
-      key: "confirm",
-      label: "라인 확정(승인자)",
-      done: fixedLineCount > 0 && draftLineCount === 0,
-      detail: draftLineCount > 0 ? `초안 ${draftLineCount}건 남음` : `확정 ${fixedLineCount}건`,
-    },
-    {
-      key: "stock",
-      label: "현재고 반영",
-      done: (data?.latestStock?.rowCount ?? 0) > 0,
-      detail:
-        data?.latestStock && data.latestStock.rowCount > 0
-          ? `${data.latestStock.asOf.slice(0, 10)} · ${data.latestStock.rowCount}행`
-          : "ECOUNT 재고 미반영",
-    },
-    {
-      key: "mrp",
-      label: "MRP 실행",
-      done: !!data?.latestMrpRun,
-      detail: data?.latestMrpRun ? `${data.latestMrpRun.runAt.slice(0, 10)} · ${mrpRunLines.length}자재` : "미실행",
+      label: "생산발주 확정 · MRP 계산",
+      done: fixedLineCount > 0 && !!data?.latestMrpRun,
+      detail: `확정 ${fixedLineCount}건 · 초안 ${draftLineCount}건`,
     },
     {
       key: "purchase",
@@ -1091,7 +1061,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 M7-1 · M7-2
               </span>
               <h2 className="text-base font-bold text-slate-900">
-                BOM 버전 승인 · MRP 소요량 네팅 · WT 사급재고 차감
+                BOM 적용 · MRP 소요량 네팅 · WT 사급재고 차감
               </h2>
             </div>
             <p className="mt-1 text-xs text-slate-500">
@@ -1100,23 +1070,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
-              <ShieldCheck className="h-3.5 w-3.5 text-violet-600" />
-              <span className="font-semibold text-slate-600">작업자(FF-02):</span>
-              <select
-                value={actorId}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setActorId(next);
-                  void switchSession(next);
-                }}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold text-slate-800"
-              >
-                <option value="scm-staff">scm-staff (작성·실행)</option>
-                <option value="scm-lead">scm-lead (승인자)</option>
-                <option value="scm-deputy">scm-deputy (대리 승인자)</option>
-              </select>
-            </div>
+            <span className="text-xs text-slate-600">{actorId ? `작업자 ${actorId}` : "M7 세션 없음"}</span>
 
             <button
               type="button"
@@ -1181,7 +1135,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              ["bom", `1. BOM 업로드·승인 (${data?.bomVersions.length ?? 0})`],
+              ["bom", `1. BOM 업로드·적용 (${data?.bomVersions.length ?? 0})`],
               ["mrp", `2. 생산발주·MRP 네팅 (${data?.productionOrders.length ?? 0})`],
               ["deductions", `3. 사급재고 차감·예외 (${data?.postings.length ?? 0})`],
             ] as [SubTab, string][]
@@ -1298,7 +1252,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             <div>
               <h3 className="text-sm font-bold text-slate-900">BOM 양식 업로드 (.xlsx)</h3>
               <p className="text-xs text-slate-500">
-                업로드 시 파일·행 검증 후 완제품별 <code>DRAFT</code> 버전을 생성합니다. 승인은 작성자와 다른 승인자(FF-02)로 전환해 실행하세요.
+                파일과 품목 검증을 통과하면 즉시 적용하고, 기존 버전은 이력으로 보관합니다.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1320,14 +1274,76 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
               <button
                 type="button"
                 disabled={loading}
-                onClick={handleActivateBoms}
+                onClick={handleReviewBoms}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                적용일 도래 BOM 활성화
+                기존 BOM 일괄 적용 미리보기
               </button>
             </div>
           </div>
+
+          {bomUploadResult && bomUploadResult.issueCount > 0 && (
+            <a className="inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-indigo-700"
+              href={`/api/m7/bom/upload?batchId=${encodeURIComponent(bomUploadResult.batchId)}`}>
+              <Download className="h-3.5 w-3.5" />
+              업로드 검증 보고서 다운로드 ({bomUploadResult.issueCount}건)
+            </a>
+          )}
+
+          {bomApplication && (
+            <section aria-label="기존 BOM 적용 미리보기" className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">기존 BOM 적용 미리보기</h4>
+                  <p className="mt-1 text-xs text-slate-600">
+                    대상 {bomApplication.targets.length}건 · 적용 가능 {bomApplication.targets.filter((target) => target.eligible).length}건
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" disabled={loading} onClick={() => setBomApplication(null)} className="rounded border border-slate-300 px-3 py-1.5 text-xs">
+                    닫기
+                  </button>
+                  <button type="button" disabled={loading || !bomApplication.targets.some((target) => target.eligible)}
+                    onClick={handleApplyReviewedBoms} className="rounded bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                    검증 통과 BOM 일괄 적용
+                  </button>
+                </div>
+              </div>
+              {bomApplication.targets.length > 0 && (
+                <div className="mt-3 max-h-96 overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-700">
+                      <tr><th className="p-2">완제품</th><th className="p-2">버전</th><th className="p-2">검증 결과</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {bomApplication.targets.map((target) => (
+                        <tr key={target.id}>
+                          <td className="p-2">{target.finishedItemName} ({target.finishedItemCode})</td>
+                          <td className="p-2">{target.currentVersionNo === null ? "신규" : `v${target.currentVersionNo}`} → v{target.versionNo} ({STATUS_LABEL[target.status] ?? target.status})</td>
+                          <td className="p-2">
+                            <strong className={target.eligible ? "text-emerald-800" : "text-rose-800"}>{target.eligible ? "적용 가능" : "적용 제외"}</strong>
+                            {target.issues.length > 0 && (
+                              <details className="mt-1">
+                                <summary className="cursor-pointer text-slate-600">검증 메시지 {target.issues.length}건</summary>
+                                <ul className="space-y-1 pt-1">
+                                  {target.issues.map((issue, index) => (
+                                    <li key={index} className={issue.severity === "ERROR" ? "text-rose-800" : "text-slate-700"}>
+                                      {issue.ruleCode} · {issue.message}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
@@ -1422,38 +1438,12 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             <td className="px-3 py-2">{v.effectiveFrom ?? "즉시 적용형"}</td>
                             <td className="px-3 py-2 text-slate-600">{v.createdBy}</td>
                             <td className="px-3 py-2">
-                              {v.status === "DRAFT" ? (
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => handleApproveBom(v.id, "APPROVE")}
-                                    className="rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                  >
-                                    승인
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={loading}
-                                    onClick={() => handleApproveBom(v.id, "REJECT")}
-                                    className="rounded border border-rose-300 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                                  >
-                                    반려
-                                  </button>
-                                </div>
-                              ) : v.status === "APPROVED" ? (
-                                <button
-                                  type="button"
-                                  disabled={loading}
-                                  onClick={() => handleApproveBom(v.id, "APPLY")}
-                                  className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                                >
-                                  즉시 적용
-                                </button>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">
-                                  {v.effectiveAt ? `적용됨 (${v.effectiveAt.slice(0, 10)})` : "-"}
+                              {v.effectiveAt ? (
+                                <span className="text-[11px] text-slate-600">
+                                  {v.effectiveAt.slice(0, 10)} {v.appliedBy && `· ${v.appliedBy}`}
                                 </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-500">미적용</span>
                               )}
                             </td>
                           </tr>
@@ -1519,7 +1509,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
               <h3 className="text-sm font-bold text-slate-900">진행 순서</h3>
               <span className="text-[11px] text-slate-500">위에서 아래로, 왼쪽부터 순서대로 진행하세요.</span>
             </div>
-            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {flowSteps.map((s, i) => {
                 const isCurrent = i === currentStepIdx;
                 return (
@@ -1555,22 +1545,6 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
 
             {/* 현재 단계에서 바로 누를 수 있는 동작 */}
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
-              {draftLineCount > 0 && !isApprover && (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    const next = data?.approverAssignment?.approverId ?? "scm-lead";
-                    setActorId(next);
-                    void switchSession(next);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-300 bg-violet-50 px-3 py-1.5 font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-50"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  승인자({data?.approverAssignment?.approverId ?? "scm-lead"})로 전환해 라인 확정
-                </button>
-              )}
-
               <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
                 <Warehouse className="h-3.5 w-3.5 text-slate-600" />
                 <span className="font-semibold text-slate-700">ECOUNT 현재고</span>
@@ -1962,22 +1936,16 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                   </button>
                   <button
                     type="submit"
-                    disabled={
-                      loading ||
-                      Boolean(pdfDraft.partialParseBlocked) ||
-                      pdfDraft.lines.length === 0 ||
-                      pdfDraft.lines.some(
-                        (l) =>
-                          !l.finishedItemCode.trim() ||
-                          !Number.isInteger(l.orderQty) ||
-                          l.orderQty <= 0 ||
-                          l.needsQtyReview
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-violet-700 disabled:opacity-50"
+                    value="CONFIRM"
+                    disabled={loading || pdfCannotSubmit}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-700 disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    PDF 초안 일괄 등록 ({pdfDraft.lines.length}개 라인 DRAFT)
+                    생산발주 확정 &amp; MRP 계산
+                  </button>
+                  <button type="submit" value="DRAFT" disabled={loading || pdfCannotSubmit}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50">
+                    임시 저장(초안)
                   </button>
                 </div>
               </div>
@@ -2042,14 +2010,17 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                       className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                       required
                     />
-                    <button
-                      type="submit"
-                      disabled={loading}
-                      className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
-                    >
-                      등록
-                    </button>
                   </div>
+                </div>
+                <div className="flex flex-wrap justify-end gap-2 sm:col-span-6">
+                  <button type="submit" value="CONFIRM" disabled={loading}
+                    className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50">
+                    생산발주 확정 &amp; MRP 계산
+                  </button>
+                  <button type="submit" value="DRAFT" disabled={loading}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50">
+                    임시 저장(초안)
+                  </button>
                 </div>
                 <div className="flex justify-end sm:col-span-6">
                   <button
@@ -2257,12 +2228,11 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <button
                                   type="button"
-                                  disabled={loading || !isApprover}
-                                  title={isApprover ? undefined : "승인자(또는 대리 승인자)로 전환해야 확정할 수 있습니다"}
+                                  disabled={loading}
                                   onClick={() => handleConfirmLine(l.id)}
                                   className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
                                 >
-                                  라인 확정 (승인자)
+                                  라인 확정 · MRP 계산
                                 </button>
                                 <button
                                   type="button"
@@ -2350,7 +2320,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
               <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-900">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                 초안(DRAFT) 라인 {draftLineCount}건은 MRP에 들어가지 않습니다. 필요한 자재는 위 &quot;소요량&quot; 버튼으로 미리 보고,
-                라인을 확정한 뒤 MRP를 다시 실행하세요.
+                라인을 확정하면 MRP가 자동 계산됩니다.
               </div>
             )}
             <div className="overflow-x-auto">
@@ -2469,15 +2439,14 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             </span>
                           ) : Number(l.suggestedQty) <= 0 ? (
                             <span className="text-[11px] text-slate-400">권고 없음</span>
-                          ) : l.vendorId && !vendorPick[l.materialItemCode] ? (
-                            <span className="text-[11px] text-slate-700">{l.vendorName ?? "등록 업체"}</span>
                           ) : (
                             <select
                               value={vendorPick[l.materialItemCode] ?? l.vendorId ?? ""}
                               onChange={(e) =>
                                 setVendorPick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))
                               }
-                              className="w-36 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px]"
+                              aria-label={`${l.materialItemName ?? l.materialItemCode} 발주 업체`}
+                              className="w-36 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
                             >
                               <option value="">업체 선택 필요</option>
                               {(data?.vendors ?? []).map((v) => (

@@ -184,6 +184,8 @@ enum Decision {
   REJECTED
   CANCELLED // 구현 변경(I-4): 승인 후 적용 전 취소
   BLOCKED_SELF // 구현 변경(I-4): 막힌 자기 승인 시도도 월 검토에 올림
+  APPLIED
+  VENDOR_SELECTED
 }
 
 model ApproverAssignment {

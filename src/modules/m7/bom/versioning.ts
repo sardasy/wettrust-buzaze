@@ -20,12 +20,12 @@ export type VersionPlan =
   | { fgKey: string; action: "BLOCKED"; issues: Issue[] };
 
 /** 완제품별 현재 버전 상태를 보고 만들지·건너뛸지·막을지 정합니다. */
-export function planVersions(fgs: FgResult[], versionsByFg: Map<string, BomVersionHead[]>): VersionPlan[] {
+export function planVersions(fgs: FgResult[], versionsByFg: Map<string, BomVersionHead[]>, immediately = false): VersionPlan[] {
   return fgs.map((fg) => {
     if (fg.status !== "PASS" || !fg.fgCode) return { fgKey: fg.fgKey, action: "BLOCKED", issues: [] };
     const vs = versionsByFg.get(fg.fgCode) ?? [];
     const approved = vs.find((v) => v.status === "APPROVED");
-    if (approved) {
+    if (approved && !immediately) {
       return {
         fgKey: fg.fgKey, action: "BLOCKED",
         issues: [{ ruleCode: "B07", severity: "ERROR", fgKey: fg.fgKey, message: `승인됐지만 아직 적용 전인 버전 v${approved.versionNo}이 있습니다. 먼저 적용하거나 취소해 주세요` }],
@@ -35,9 +35,9 @@ export function planVersions(fgs: FgResult[], versionsByFg: Map<string, BomVersi
     if (effective && effective.contentHash === fg.contentHash) {
       return { fgKey: fg.fgKey, action: "SKIP_SAME", issues: [{ ruleCode: "B06", severity: "INFO", fgKey: fg.fgKey, message: `현재 적용 버전 v${effective.versionNo}과 내용이 같아 버전을 만들지 않습니다` }] };
     }
-    const draft = vs.find((v) => v.status === "DRAFT");
+    const draft = vs.find((v) => v.status === "DRAFT") ?? (immediately ? approved : undefined);
     const issues: Issue[] = draft
-      ? [{ ruleCode: "B08", severity: "WARNING", fgKey: fg.fgKey, message: `이전 초안 v${draft.versionNo}을 폐기하고 새 초안을 만듭니다` }]
+      ? [{ ruleCode: "B08", severity: "WARNING", fgKey: fg.fgKey, message: `대기 버전 v${draft.versionNo}을 폐기하고 새 버전을 저장합니다` }]
       : [];
     const versionNo = vs.reduce((m, v) => Math.max(m, v.versionNo), 0) + 1;
     return { fgKey: fg.fgKey, action: "CREATE_DRAFT", versionNo, discardDraftId: draft?.id ?? null, issues };

@@ -1,3 +1,4 @@
+import type { ApprovalRecord } from "../approval";
 // bom 모듈이 저장소에 요구하는 것. Prisma 어댑터와 메모리 어댑터가 같은 계약을 따릅니다.
 import type { Decimal } from "../shared/decimal";
 import type { Cell } from "../excel-io";
@@ -47,6 +48,7 @@ export interface SaveUploadInput {
   issues: Issue[];
   newVersions: BomVersionRecord[];
   discardVersionIds: string[];
+  applications?: ApprovalRecord[];
 }
 
 export interface BomRepository {
@@ -60,6 +62,8 @@ export interface BomRepository {
   /** 한 트랜잭션: 같은 완제품의 적용 중 버전을 대체됨으로, 이 버전을 적용 중으로. */
   activate(id: string, at: Date): Promise<void>;
   listApproved(): Promise<BomVersionRecord[]>;
+  listPending(): Promise<BomVersionRecord[]>;
+  publish(records: ApprovalRecord[]): Promise<void>;
   /** 날짜 시점에 적용 중이던 버전(적용 시각 ≤ at < 대체 시각). */
   findEffectiveAt(fgCode: string, at: Date): Promise<BomVersionRecord | null>;
 }

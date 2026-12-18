@@ -4,7 +4,7 @@ import {
   buildM7SessionSetCookieHeader,
   createM7SessionToken,
   isDemoLoginEnabled,
-  M7_DEMO_ACCOUNTS,
+  M7_DEMO_ACCOUNT,
   verifyM7RequestSession,
 } from "@/lib/m7-session";
 
@@ -15,7 +15,6 @@ export async function GET(req: Request) {
     userId: session?.userId ?? null,
     role: session?.role ?? null,
     demoLoginEnabled: isDemoLoginEnabled(),
-    accounts: isDemoLoginEnabled() ? M7_DEMO_ACCOUNTS : [],
   });
 }
 
@@ -31,9 +30,8 @@ export async function POST(req: Request) {
   }
 
   const body = (await req.json().catch(() => ({}))) as { userId?: string };
-  const requestedId = (body.userId || "").trim();
-  const account = M7_DEMO_ACCOUNTS.find((a) => a.userId === requestedId);
-  if (!account) {
+  const account = M7_DEMO_ACCOUNT;
+  if (body.userId !== undefined && body.userId !== account.userId) {
     return NextResponse.json(
       {
         code: "INVALID_ACCOUNT",

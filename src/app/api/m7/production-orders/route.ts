@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { getM7, requireM7User, toM7Response, withM7Transaction } from "@/modules/m7/planning-app/infra/runtime";
 
 interface LineInput {
   finishedItemCode?: string;
@@ -39,8 +38,12 @@ export async function POST(req: Request) {
       dueDate?: string;
       orderedOn?: string;
       lines?: LineInput[];
+      mode?: "DRAFT" | "CONFIRM";
     };
 
+    if (body.mode !== undefined && body.mode !== "DRAFT" && body.mode !== "CONFIRM") {
+      return NextResponse.json({ code: "INVALID_MODE", message: "초안 저장 또는 즉시 확정을 선택하세요." }, { status: 400 });
+    }
     const orderNo = (body.orderNo || "").trim();
     const manufacturerId = (body.manufacturerId || "").trim();
     const orderedOnStr = (body.orderedOn || new Date().toISOString().slice(0, 10)).trim();
@@ -92,59 +95,69 @@ export async function POST(req: Request) {
       );
     }
 
-    const mfr = await prisma.manufacturer.findUnique({ where: { id: manufacturerId } });
-    if (!mfr) {
-      return NextResponse.json(
-        { code: "INVALID_MANUFACTURER", message: "존재하지 않는 제조소입니다." },
-        { status: 400 }
-      );
-    }
+    return await withM7Transaction(async (tx) => {
+      const mfr = await tx.manufacturer.findUnique({ where: { id: manufacturerId, active: true } });
+      if (!mfr) {
+        return NextResponse.json(
+          { code: "INVALID_MANUFACTURER", message: "존재하지 않는 제조소입니다." },
+          { status: 400 }
+        );
+      }
 
-    const uniqueFgCodes = [...new Set(normalizedLines.map((l) => l.finishedItemId))];
-    const validItems = await prisma.item.findMany({
-      where: { ecountCode: { in: uniqueFgCodes }, isActive: true, kind: "FINISHED" },
-      select: { ecountCode: true },
-    });
-    const validCodeSet = new Set(validItems.map((i) => i.ecountCode!));
-    const missingCodes = uniqueFgCodes.filter((c) => !validCodeSet.has(c));
-    if (missingCodes.length > 0) {
-      return NextResponse.json(
-        {
-          code: "INVALID_FINISHED_ITEM",
-          message: `등록되지 않았거나 완제품(FINISHED)이 아닌 품번이 포함되어 있습니다: ${missingCodes.join(", ")}`,
+      const uniqueFgCodes = [...new Set(normalizedLines.map((l) => l.finishedItemId))];
+      const validItems = await tx.item.findMany({
+        where: { ecountCode: { in: uniqueFgCodes }, isActive: true, kind: "FINISHED" },
+        select: { ecountCode: true },
+      });
+      const validCodeSet = new Set(validItems.map((i) => i.ecountCode!));
+      const missingCodes = uniqueFgCodes.filter((c) => !validCodeSet.has(c));
+      if (missingCodes.length > 0) {
+        return NextResponse.json(
+          {
+            code: "INVALID_FINISHED_ITEM",
+            message: `등록되지 않았거나 완제품(FINISHED)이 아닌 품번이 포함되어 있습니다: ${missingCodes.join(", ")}`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const existing = await tx.productionOrder.findUnique({ where: { orderNo } });
+      if (existing) {
+        return NextResponse.json(
+          { code: "DUPLICATE_ORDER_NO", message: `이미 등록된 생산발주번호(${orderNo})입니다.` },
+          { status: 409 }
+        );
+      }
+
+      const created = await tx.productionOrder.create({
+        data: {
+          orderNo,
+          manufacturerId,
+          orderedOn: orderedOnDate,
+          createdBy: user,
+          lines: {
+            create: normalizedLines.map((l) => ({
+              lineNo: l.lineNo,
+              finishedItemId: l.finishedItemId,
+              orderQty: l.orderQty,
+              dueDate: l.dueDate!,
+              status: "DRAFT",
+            })),
+          },
         },
-        { status: 400 }
-      );
-    }
+        include: { lines: true },
+      });
 
-    const existing = await prisma.productionOrder.findUnique({ where: { orderNo } });
-    if (existing) {
-      return NextResponse.json(
-        { code: "DUPLICATE_ORDER_NO", message: `이미 등록된 생산발주번호(${orderNo})입니다.` },
-        { status: 409 }
-      );
-    }
+      if (body.mode !== "CONFIRM") return NextResponse.json(created, { status: 201 });
 
-    const created = await prisma.productionOrder.create({
-      data: {
-        orderNo,
-        manufacturerId,
-        orderedOn: orderedOnDate,
-        createdBy: user,
-        lines: {
-          create: normalizedLines.map((l) => ({
-            lineNo: l.lineNo,
-            finishedItemId: l.finishedItemId,
-            orderQty: l.orderQty,
-            dueDate: l.dueDate!,
-            status: "DRAFT",
-          })),
-        },
-      },
-      include: { lines: true },
+      const { planning } = getM7({ tx });
+      for (const line of created.lines) await planning.confirmLine(line.id, user);
+      const mrp = await planning.runMrp(user);
+      const confirmed = await tx.productionOrder.findUniqueOrThrow({
+        where: { id: created.id }, include: { lines: { orderBy: { lineNo: "asc" } } },
+      });
+      return NextResponse.json({ ...confirmed, mrpRunId: mrp.id }, { status: 201 });
     });
-
-    return NextResponse.json(created, { status: 201 });
   } catch (e) {
     return toM7Response(e);
   }

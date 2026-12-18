@@ -69,10 +69,16 @@ async function readLatestStock(db: Prisma.TransactionClient) {
 }
 
 export class PrismaPlanningStore implements PlanningStore {
-  constructor(private readonly reader: Prisma.TransactionClient = prisma) {}
+  constructor(private readonly tx?: Prisma.TransactionClient) {}
+
+  private get reader() { return this.tx ?? prisma; }
+
+  private atomic<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.tx ? operation(this.tx) : prisma.$transaction(operation);
+  }
 
   async getLine(id: string): Promise<ProdLine | null> {
-    const row = await prisma.productionOrderLine.findUnique({
+    const row = await this.reader.productionOrderLine.findUnique({
       where: { id },
       include: { order: { select: { manufacturerId: true } } },
     });
@@ -155,7 +161,7 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async saveSnapshot(s: RequirementSnapshot, line: ProdLine): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await this.atomic(async (tx) => {
       await tx.requirementSnapshot.updateMany({
         where: { poLineId: s.poLineId, status: "ACTIVE" },
         data: { status: "SUPERSEDED" },
@@ -446,7 +452,7 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string; asOfStockId: string }): Promise<void> {
-    await prisma.mrpRun.create({
+    await this.reader.mrpRun.create({
       data: {
         id: r.id,
         runAt: r.ranAt,
@@ -475,8 +481,8 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 }
 
-export async function loadM7CatalogFromPrisma(): Promise<ItemCatalog> {
-  const rows = await prisma.item.findMany({
+export async function loadM7CatalogFromPrisma(db: Prisma.TransactionClient = prisma): Promise<ItemCatalog> {
+  const rows = await db.item.findMany({
     where: { isActive: true },
     include: { conversions: true },
   });

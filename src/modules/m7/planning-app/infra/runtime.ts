@@ -1,7 +1,8 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
 import { randomUUID } from "node:crypto";
 import { verifyM7RequestSession } from "@/lib/m7-session";
-import { APPROVAL_SCOPE, type BomService } from "../../bom";
+import { type BomService } from "../../bom";
 import { createPrismaBomRuntime } from "../../bom/infra/prisma";
 import { PlanningApp } from "..";
 import { PrismaOpenPurchasePort } from "./open-purchases-prisma";
@@ -17,35 +18,38 @@ export interface M7Runtime {
   planning: PlanningApp;
 }
 
-export function getM7(opts: { now?: () => Date; newId?: () => string; mrpReader?: Prisma.TransactionClient } = {}): M7Runtime {
+export function getM7(opts: { now?: () => Date; newId?: () => string; tx?: Prisma.TransactionClient } = {}): M7Runtime {
   const now = opts.now ?? (() => new Date());
   const newId = opts.newId ?? (() => randomUUID());
 
-  const { bom, approvals, bomQuery } = createPrismaBomRuntime({
-    catalog: loadM7CatalogFromPrisma,
+  const { bom, bomQuery } = createPrismaBomRuntime({
+    catalog: () => loadM7CatalogFromPrisma(opts.tx),
     now,
     newId,
+    tx: opts.tx,
   });
-  const store = new PrismaPlanningStore(opts.mrpReader);
-  const openPurchases = new PrismaOpenPurchasePort(opts.mrpReader);
+  const store = new PrismaPlanningStore(opts.tx);
+  const openPurchases = new PrismaOpenPurchasePort(opts.tx);
 
   const planning = new PlanningApp({
     store,
     bom: bomQuery,
-    ruleSets: () => loadM7RuleSetsFromPrisma(opts.mrpReader),
-    manufacturers: () => loadM7ManufacturersFromPrisma(opts.mrpReader),
-    catalog: loadM7CatalogFromPrisma,
+    ruleSets: () => loadM7RuleSetsFromPrisma(opts.tx),
+    manufacturers: () => loadM7ManufacturersFromPrisma(opts.tx),
+    catalog: () => loadM7CatalogFromPrisma(opts.tx),
     openPurchases,
-    canConfirm: async (actorId, at) => {
-      const a = await approvals.activeAssignment(APPROVAL_SCOPE, at);
-      if (!a) return false;
-      return actorId === a.approverId || (a.deputyId !== null && actorId === a.deputyId);
-    },
+    // The route supplies the current verified session identity.
+    canConfirm: async (userId) => Boolean(userId),
     now,
     newId,
   });
 
   return { bom, planning };
+}
+
+/** Share the same transaction across workflow writes and their reads. */
+export function withM7Transaction<T>(run: (tx: Prisma.TransactionClient) => Promise<T>) {
+  return prisma.$transaction(run, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
 }
 
 /**
@@ -69,11 +73,16 @@ export async function requireM7User(req: Request): Promise<string | Response> {
 }
 
 export function toM7Response(e: unknown): Response {
+  if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2025", "P2034"].includes(e.code)) {
+    return Response.json({
+      code: "M7_CONFLICT", message: "다른 작업에서 데이터가 변경되었습니다. 새로고침 후 다시 시도하세요.",
+    }, { status: 409 });
+  }
   if (e instanceof Error && "code" in e) {
     const err = e as Error & { code: string; details?: unknown };
     return Response.json(
       { code: err.code, message: err.message, details: err.details ?? null },
-      { status: err.code === "NOT_FOUND" ? 404 : ["STALE_MRP", "ALREADY_ADOPTED", "EXPORT_PENDING"].includes(err.code) ? 409 : 400 }
+      { status: err.code === "NOT_FOUND" ? 404 : ["STALE_MRP", "ALREADY_ADOPTED", "EXPORT_PENDING", "STALE_BOM_PREVIEW"].includes(err.code) ? 409 : 400 }
     );
   }
   console.error("[m7-api-error]", e);

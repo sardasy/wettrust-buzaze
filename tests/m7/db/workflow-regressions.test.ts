@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
+import { BOM_HEADER, MATERIAL_HEADER_REQUIRED, SHEET_BOM, SHEET_MATERIALS } from "@/modules/m7/bom/template";
 import { readWorkbook, writeWorkbook, type Cell } from "@/modules/m7/excel-io";
 
 const baseUrl = process.env.DATABASE_URL;
@@ -17,6 +18,10 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
   let admin: pg.Client;
   let stockRoute: typeof import("@/app/api/m7/stock/import/route");
   let adoptRoute: typeof import("@/app/api/m7/mrp/adopt/route");
+  let bomUploadRoute: typeof import("@/app/api/m7/bom/upload/route");
+  let bomApplyRoute: typeof import("@/app/api/m7/bom/activate/route");
+  let productionRoute: typeof import("@/app/api/m7/production-orders/route");
+  let confirmRoute: typeof import("@/app/api/m7/production-lines/[id]/confirm/route");
   let exportRoute: typeof import("@/app/api/m7/deductions/export/route");
   let runtime: typeof import("@/modules/m7/planning-app/infra/runtime");
   let storeModule: typeof import("@/modules/m7/planning-app/infra/prisma");
@@ -36,10 +41,12 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     await admin.query(readFileSync(join(process.cwd(), "prisma/sql/m7_constraints.sql"), "utf8"));
     process.env.DATABASE_URL = url.toString();
     ({ prisma: db } = await import("@/lib/prisma"));
-    [stockRoute, adoptRoute, exportRoute, runtime, storeModule] = await Promise.all([
+    [stockRoute, adoptRoute, exportRoute, runtime, storeModule, bomUploadRoute, bomApplyRoute, productionRoute, confirmRoute] = await Promise.all([
       import("@/app/api/m7/stock/import/route"), import("@/app/api/m7/mrp/adopt/route"),
       import("@/app/api/m7/deductions/export/route"), import("@/modules/m7/planning-app/infra/runtime"),
-      import("@/modules/m7/planning-app/infra/prisma"),
+      import("@/modules/m7/planning-app/infra/prisma"), import("@/app/api/m7/bom/upload/route"),
+      import("@/app/api/m7/bom/activate/route"), import("@/app/api/m7/production-orders/route"),
+      import("@/app/api/m7/production-lines/[id]/confirm/route"),
     ]);
     cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("regression", "STAFF")}`;
     manufacturers = await Promise.all(["A", "B"].map((name) => db.manufacturer.create({
@@ -133,9 +140,9 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     return db.mrpRunLine.findMany({ where: { runId: run.id, materialItemId: code } });
   }
 
-  const adopt = (ids: string[], date = orderDate) => adoptRoute.POST(new Request("http://localhost", {
+  const adopt = (ids: string[], date = orderDate, vendorByMaterial?: Record<string, string>) => adoptRoute.POST(new Request("http://localhost", {
     method: "POST", headers: { cookie, "content-type": "application/json" },
-    body: JSON.stringify({ mrpRunLineIds: ids, orderDate: date }),
+    body: JSON.stringify({ mrpRunLineIds: ids, orderDate: date, vendorByMaterial }),
   }));
 
   it("rejects stale runs and unverified units, exports converted quantities to each actual warehouse", async () => {
@@ -196,6 +203,185 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     await expect(db.suggestionAdoption.create({ data: {
       mrpRunLineId: adoption.mrpRunLineId, purchaseOrderLineId: "different-line", adoptedBy: "regression",
     } })).rejects.toMatchObject({ code: "P2002" });
+  });
+
+  function bomRow(fg: string, material: string, qty: number) {
+    return [fg, fg, 120, "1", "1차 용기", material, material, null, null, qty, "EA", 0, null, "REV-1", null, null];
+  }
+
+  function bomFile(rows: Cell[][]) {
+    return writeWorkbook([
+      { name: SHEET_BOM, header: [...BOM_HEADER], rows },
+      { name: SHEET_MATERIALS, header: [...MATERIAL_HEADER_REQUIRED], rows: [] },
+    ]);
+  }
+
+  async function uploadBom(bytes: Uint8Array) {
+    const body = new FormData();
+    body.set("file", new File([new Uint8Array(bytes)], "bom.xlsx"));
+    return bomUploadRoute.POST(new Request("http://localhost", { method: "POST", headers: { cookie }, body }));
+  }
+
+  async function createBomItems(codes: string[], material: string) {
+    await db.item.createMany({ data: [
+      ...codes.map((code) => ({ ecountCode: code, name: code, kind: "FINISHED" as const })),
+      { ecountCode: material, name: material, stockUnit: "EA" },
+    ] });
+  }
+
+  it("applies valid uploads immediately, preserves the previous version and audits the operator", async () => {
+    await createBomItems(["AUTO-FG", "BAD-FG"], "AUTO-MAT");
+    expect((await bomUploadRoute.POST(new Request("http://localhost", { method: "POST" }))).status).toBe(401);
+    const first = await bomFile([bomRow("AUTO-FG", "AUTO-MAT", 120)]);
+    const response = await uploadBom(first);
+    expect(response.status).toBe(200);
+    const uploaded = await response.json();
+    expect(uploaded.appliedVersionIds).toHaveLength(1);
+    expect(await (await uploadBom(first)).json()).toMatchObject({ reused: true, appliedVersionIds: [] });
+
+    const invalid = await uploadBom(await bomFile([bomRow("AUTO-FG", "AUTO-MAT", 130), bomRow("BAD-FG", "MISSING", 120)]));
+    expect(await invalid.json()).toMatchObject({ status: "REJECTED", createdVersionIds: [], appliedVersionIds: [] });
+    expect(await db.bomVersion.count({ where: { finishedItemId: "AUTO-FG" } })).toBe(1);
+
+    const next = await uploadBom(await bomFile([bomRow("AUTO-FG", "AUTO-MAT", 240)]));
+    expect((await next.json()).appliedVersionIds).toHaveLength(1);
+    const versions = await db.bomVersion.findMany({ where: { finishedItemId: "AUTO-FG" }, orderBy: { versionNo: "asc" } });
+    expect(versions.map(({ status }) => status)).toEqual(["SUPERSEDED", "EFFECTIVE"]);
+    expect(versions[0].supersededAt).toEqual(versions[1].effectiveAt);
+    const audit = await db.approvalRecord.findFirstOrThrow({ where: { subjectId: versions[1].id, decision: "APPLIED" } });
+    expect(audit).toMatchObject({ requestedBy: "regression", decidedBy: "regression", decidedAt: versions[1].effectiveAt });
+    await expect(db.bomLine.updateMany({ where: { versionId: versions[1].id }, data: { qtyPerBase: 500 } }))
+      .rejects.toThrow("BOM line is locked");
+  });
+
+  it("previews both legacy statuses, excludes invalid BOMs, and requires a fresh preview before publication", async () => {
+    const codes = ["LEG-DRAFT", "LEG-APPROVED", "LEG-BLOCKED"];
+    await createBomItems(codes, "LEG-MAT");
+    const staged = await runtime.getM7().bom.upload({
+      file: await bomFile(codes.map((code) => bomRow(code, "LEG-MAT", 120))), fileName: "legacy.xlsx", uploadedBy: "original-author",
+    });
+    const versions = await db.bomVersion.findMany({ where: { id: { in: staged.createdVersionIds } } });
+    const approved = versions.find((version) => version.finishedItemId === "LEG-APPROVED")!;
+    const blocked = versions.find((version) => version.finishedItemId === "LEG-BLOCKED")!;
+    const oldDecision = new Date("2025-11-01T00:00:00Z");
+    await db.bomVersion.update({ where: { id: approved.id }, data: { status: "APPROVED", decidedAt: oldDecision } });
+    const preview = () => bomApplyRoute.GET(new Request("http://localhost", { headers: { cookie } }));
+    const apply = (token?: string) => bomApplyRoute.POST(new Request("http://localhost", {
+      method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ token }),
+    }));
+    expect((await apply()).status).toBe(400);
+    const first = await (await preview()).json();
+    expect(first.targets.map((target: { status: string }) => target.status)).toEqual(["APPROVED", "DRAFT", "DRAFT"]);
+    expect(await db.bomVersion.count({ where: { id: { in: staged.createdVersionIds }, status: "EFFECTIVE" } })).toBe(0);
+
+    await db.bomLine.updateMany({ where: { versionId: blocked.id }, data: { materialItemId: "DELETED-ITEM" } });
+    expect((await apply(first.token)).status).toBe(409);
+    const second = await (await preview()).json();
+    expect(second.targets).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: blocked.id, eligible: false, issues: expect.arrayContaining([expect.objectContaining({ ruleCode: "R04" })]) }),
+    ]));
+    const outcomes = await Promise.all([apply(second.token), apply(second.token)]);
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual([200, 409]);
+    const applied = outcomes.find((outcome) => outcome.ok)!;
+    expect(await applied.json()).toMatchObject({ activatedCount: 2 });
+    expect((await db.bomVersion.findUniqueOrThrow({ where: { id: blocked.id } })).status).toBe("DRAFT");
+    expect((await db.bomVersion.findUniqueOrThrow({ where: { id: approved.id } })).decidedAt).toEqual(oldDecision);
+    expect(await db.approvalRecord.findFirst({ where: { subjectId: approved.id, decision: "APPLIED" } }))
+      .toMatchObject({ requestedBy: "original-author", decidedBy: "regression" });
+  });
+
+  it("atomically creates, confirms and runs MRP for the logged-in operator, while allowing optional drafts", async () => {
+    await createBomItems(["ORDER-FG", "NO-BOM"], "ORDER-MAT");
+    const active = await uploadBom(await bomFile([bomRow("ORDER-FG", "ORDER-MAT", 120)]));
+    const [bomId] = (await active.json()).appliedVersionIds;
+    const manufacturerId = manufacturers[0].id;
+    await db.supplyRuleSet.create({ data: {
+      manufacturerId, versionNo: 1, status: "EFFECTIVE", effectiveAt: new Date("2025-01-01"), defaultType: "WT_CONSIGNED", createdBy: "regression",
+    } });
+    const line = (finishedItemCode: string) => ({ finishedItemCode, orderQty: 120, dueDate: "2095-01-20" });
+    const create = (orderNo: string, mode: "CONFIRM" | "DRAFT", lines = [line("ORDER-FG")], session = cookie) =>
+      productionRoute.POST(new Request("http://localhost", {
+        method: "POST", headers: { cookie: session, "content-type": "application/json" },
+        body: JSON.stringify({ orderNo, manufacturerId, mode, lines }),
+      }));
+
+    const priorRuns = await db.mrpRun.count();
+    const failed = await create("ROLLBACK", "CONFIRM", [line("ORDER-FG"), line("NO-BOM")]);
+    expect(failed.status).toBe(400);
+    expect(await failed.json()).toMatchObject({ code: "NO_EFFECTIVE_BOM" });
+    expect(await db.productionOrder.findUnique({ where: { orderNo: "ROLLBACK" } })).toBeNull();
+    expect(await db.requirementSnapshot.count({ where: { bomVersionId: bomId } })).toBe(0);
+    expect(await db.mrpRun.count()).toBe(priorRuns);
+
+    // Fail the final write after the order and requirement snapshot have both been created.
+    await db.$executeRaw`ALTER TABLE "MrpRun" ADD CONSTRAINT mrp_test_failure CHECK ("runBy" <> 'force-failure')`;
+    try {
+      const session = `${M7_SESSION_COOKIE}=${createM7SessionToken("force-failure", "STAFF")}`;
+      const failedMrp = await create("MRP-ROLLBACK", "CONFIRM", [line("ORDER-FG")], session);
+      expect(failedMrp.ok).toBe(false);
+      expect(await db.productionOrder.findUnique({ where: { orderNo: "MRP-ROLLBACK" } })).toBeNull();
+      expect(await db.requirementSnapshot.count({ where: { bomVersionId: bomId } })).toBe(0);
+      expect(await db.mrpRun.count()).toBe(priorRuns);
+    } finally {
+      await db.$executeRaw`ALTER TABLE "MrpRun" DROP CONSTRAINT mrp_test_failure`;
+    }
+
+    const response = await create("CONFIRMED-ORDER", "CONFIRM");
+    const order = await response.json();
+    expect(response.status, JSON.stringify(order)).toBe(201);
+    expect(order).toMatchObject({ createdBy: "regression", lines: [{ status: "CONFIRMED", confirmedBy: "regression" }] });
+    expect(await db.mrpRun.findUnique({ where: { id: order.mrpRunId }, include: { lines: true } })).toMatchObject({
+      runBy: "regression", lines: expect.arrayContaining([expect.objectContaining({ materialItemId: "ORDER-MAT" })]),
+    });
+    await uploadBom(await bomFile([bomRow("ORDER-FG", "ORDER-MAT", 240)]));
+    const snapshot = await db.requirementSnapshot.findFirstOrThrow({ where: { poLineId: order.lines[0].id } });
+    expect(snapshot).toMatchObject({ bomVersionId: bomId, fixedBy: "regression", status: "ACTIVE" });
+
+    const draft = await (await create("DRAFT-ORDER", "DRAFT")).json();
+    expect(draft.lines[0].status).toBe("DRAFT");
+    expect(draft.mrpRunId).toBeUndefined();
+    const id = draft.lines[0].id;
+    const confirmation = await confirmRoute.POST(new Request("http://localhost", { method: "POST", headers: { cookie } }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(confirmation.status).toBe(200);
+    expect(await confirmation.json()).toMatchObject({ fixedBy: "regression", mrpRunId: expect.any(String) });
+    expect(await db.requirementSnapshot.count({ where: { poLineId: id, status: "ACTIVE" } })).toBe(1);
+  });
+
+  it("suggests a recent vendor, remembers the operator's selection with the purchase, and audits the change", async () => {
+    const item = await db.item.create({ data: { name: "Remember Vendor", ecountCode: "REMEMBER" } });
+    const recentVendor = await db.vendor.create({ data: {
+      name: "Recent Vendor", businessRegNo: "100-00-00000", businessRegNoDigits: "1000000000",
+    } });
+    await db.purchaseOrder.create({ data: {
+      poNumber: "RECENT-REMEMBER", orderDate, vendorId: recentVendor.id,
+      lines: { create: { lineCode: "RECENT-REMEMBER-1", itemId: item.id, itemName: item.name, orderQty: 1, unitPrice: 1 } },
+    } });
+    await demand("REMEMBER", manufacturers[0].id);
+    const [line] = await runMrp("REMEMBER");
+    const { GET: overview } = await import("@/app/api/m7/overview/route");
+    const result = await (await overview()).json();
+    expect(result.latestMrpRun.lines.find((row: { id: string }) => row.id === line.id).vendorId).toBe(recentVendor.id);
+
+    const rejected = await adopt([line.id], orderDate, { REMEMBER: "missing-vendor" });
+    expect(rejected.status).toBe(400);
+    expect((await db.item.findUniqueOrThrow({ where: { id: item.id } })).vendorId).toBeNull();
+
+    const saved = await adopt([line.id], orderDate, { REMEMBER: vendorId });
+    expect(saved.status).toBe(200);
+    expect((await db.item.findUniqueOrThrow({ where: { id: item.id } })).vendorId).toBe(vendorId);
+    const audit = await db.approvalRecord.findFirstOrThrow({ where: { subjectId: item.id, decision: "VENDOR_SELECTED" } });
+    expect(audit.decidedBy).toBe("regression");
+    expect(JSON.parse(audit.comment!)).toMatchObject({ previousVendorId: null, vendorId });
+
+    await demand("REMEMBER", manufacturers[1].id);
+    const fresh = await runMrp("REMEMBER");
+    const newLine = fresh.find((candidate) => candidate.manufacturerId === manufacturers[1].id)!;
+    const defaulted = await adopt([newLine.id], orderDate);
+    expect(defaulted.status).toBe(200);
+    const { orders } = await defaulted.json();
+    expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: orders[0].id } })).vendorId).toBe(vendorId);
   });
 
   it("recovers an interrupted legacy export and retries a failed generation without losing or duplicating postings", async () => {

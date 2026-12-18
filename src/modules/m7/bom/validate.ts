@@ -222,7 +222,7 @@ export function validateUpload(sheets: SheetMap, catalog: ItemCatalog, todayKst:
     // R14 적용 시작일
     const eff = parseDate(c[COL["적용 시작일"]]);
     if (eff === "INVALID") add("R14", "ERROR", "적용 시작일이 날짜가 아닙니다");
-    else if (eff && eff < todayKst) add("R14", "WARNING", "적용 시작일이 오늘 이전이라 승인 즉시 적용합니다");
+    else if (eff && eff < todayKst) add("R14", "WARNING", "적용 시작일이 오늘 이전입니다");
 
     // R15 덧붙인 열
     const extra = c.slice(BOM_HEADER.length).some((x) => x !== null);

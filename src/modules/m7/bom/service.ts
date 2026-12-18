@@ -4,11 +4,12 @@ import type { ItemCatalog } from "../item-master";
 import {
   type ApprovalRecord, type ApproverAssignment, type AuthResult, authorize, isRecordableBlock,
 } from "../approval";
-import { sha256 } from "../shared/hash";
+import { sha256, stableStringify } from "../shared/hash";
 import { kstDate } from "../shared/time";
 import type { BomRepository, BomVersionRecord, FileStore, UploadStatus } from "./ports";
 import { type Issue, summarize, validateUpload } from "./validate";
 import { dueForActivation, planVersions, transition, type VersionPlan } from "./versioning";
+import { validateStoredVersion } from "./stored-validation";
 import { BOM_HEADER, SHEET_BOM } from "./template";
 
 export interface ApprovalPort {
@@ -38,12 +39,12 @@ export class BomService {
   constructor(private d: BomServiceDeps) {}
 
   /** 엑셀 업로드. 같은 파일(SHA-256)이면 이전 배치를 그대로 돌려줍니다(F04, FF-04). */
-  async upload(input: { file: Uint8Array; fileName: string; uploadedBy: string }) {
+  async upload(input: { file: Uint8Array; fileName: string; uploadedBy: string; immediately?: boolean }) {
     const sha = sha256(input.file);
     const existing = await this.d.repo.findBatchBySha(sha);
     if (existing) {
       const b = await this.d.repo.getBatch(existing.id);
-      return { batchId: existing.id, reused: true, status: existing.status, createdVersionIds: b?.versionIds ?? [], plans: [] as VersionPlan[], summary: null };
+      return { batchId: existing.id, reused: true, status: existing.status, createdVersionIds: b?.versionIds ?? [], appliedVersionIds: [] as string[], issueCount: b?.issues.length ?? 0, plans: [] as VersionPlan[], summary: null };
     }
     const now = this.d.now();
     const sheets = await readWorkbook(input.file);
@@ -51,13 +52,24 @@ export class BomService {
     const v = validateUpload(sheets, catalog, kstDate(now));
     const fgCodes = v.fgs.map((f) => f.fgCode).filter((c): c is string => !!c);
     const heads = await this.d.repo.listVersionHeads(fgCodes);
-    const plans = v.fileRejected ? [] : planVersions(v.fgs, heads);
+    const plans = v.fileRejected ? [] : planVersions(v.fgs, heads, input.immediately);
+    const failedImmediateUpload = input.immediately && (v.fileRejected || plans.some((p) => p.action === "BLOCKED"));
+    if (input.immediately && !failedImmediateUpload) {
+      for (const fg of v.fgs) {
+        if (fg.effectiveFrom && fg.effectiveFrom > kstDate(now)) {
+          fg.issues.push({
+            ruleCode: "APPLY_EARLY", severity: "WARNING", fgKey: fg.fgKey,
+            message: `예정일 ${fg.effectiveFrom} 전에 즉시 적용됩니다`,
+          });
+        }
+      }
+    }
 
     const batchId = this.d.newId();
     const newVersions: BomVersionRecord[] = [];
     const discard: string[] = [];
     for (const p of plans) {
-      if (p.action !== "CREATE_DRAFT") continue;
+      if (failedImmediateUpload || p.action !== "CREATE_DRAFT") continue;
       const fg = v.fgs.find((f) => f.fgKey === p.fgKey)!;
       if (p.discardDraftId) discard.push(p.discardDraftId);
       newVersions.push({
@@ -71,21 +83,72 @@ export class BomService {
         })),
       });
     }
-    const status: UploadStatus = v.fileRejected || newVersions.length + plans.filter((p) => p.action === "SKIP_SAME").length === 0
+    const status: UploadStatus = failedImmediateUpload || v.fileRejected || newVersions.length + plans.filter((p) => p.action === "SKIP_SAME").length === 0
       ? "REJECTED"
       : plans.every((p) => p.action !== "BLOCKED") ? "VALIDATED" : "PARTIAL";
     const blobKey = `bom-uploads/${sha}.xlsx`;
     await this.d.files.put(blobKey, input.file);
     const issues: Issue[] = [...v.fileIssues, ...v.fgs.flatMap((f) => f.issues), ...plans.flatMap((p) => p.issues)];
+    const applications = input.immediately ? newVersions.map((version) => this.application(version, input.uploadedBy, now, "BOM 업로드 즉시 적용")) : [];
     await this.d.repo.saveUpload({
       batch: {
         id: batchId, fileName: input.fileName, fileSha256: sha, fileBlobKey: blobKey,
         templateVersion: String(sheets["작성규칙"] ? "v2" : "unknown"), status,
         uploadedBy: input.uploadedBy, uploadedAt: now, header: sheets[SHEET_BOM]?.header ?? [...BOM_HEADER],
       },
-      stagingRows: v.stagingRows, issues, newVersions, discardVersionIds: discard,
+      stagingRows: v.stagingRows, issues, newVersions, discardVersionIds: discard, applications,
     });
-    return { batchId, reused: false, status, createdVersionIds: newVersions.map((x) => x.id), plans, summary: summarize(v) };
+    return { batchId, reused: false, status, createdVersionIds: newVersions.map((x) => x.id), appliedVersionIds: applications.map((x) => x.subjectId), issueCount: issues.length, plans, summary: summarize(v) };
+  }
+
+  private application(version: BomVersionRecord, actor: string, at: Date, comment: string): ApprovalRecord {
+    return {
+      id: this.d.newId(), subjectType: SUBJECT_BOM_VERSION, subjectId: version.id, requestedBy: version.createdBy,
+      decidedBy: actor, decision: "APPLIED", asDeputy: false, comment, decidedAt: at,
+    };
+  }
+
+  private async pendingReview(now: Date) {
+    const versions = await this.d.repo.listPending();
+    const catalog = await this.d.catalog();
+    const heads = await this.d.repo.listVersionHeads([...new Set(versions.map((v) => v.finishedItemCode))]);
+    const targets = versions.map((version) => {
+      const codes = heads.get(version.finishedItemCode) ?? [];
+      const current = codes.find((head) => head.status === "EFFECTIVE");
+      const issues = validateStoredVersion(version, catalog, kstDate(now));
+      if (current && current.versionNo >= version.versionNo) {
+        issues.push({ ruleCode: "OLDER_VERSION", severity: "ERROR", message: "현재 적용 버전보다 오래된 버전입니다" });
+      }
+      if (codes.filter((head) => head.status === "DRAFT" || head.status === "APPROVED").length > 1) {
+        issues.push({ ruleCode: "MULTIPLE_PENDING", severity: "ERROR", message: "동일 완제품에 적용 대기 버전이 여러 개 있습니다" });
+      }
+      return {
+        id: version.id, finishedItemCode: version.finishedItemCode, versionNo: version.versionNo, status: version.status,
+        finishedItemName: catalog.get(version.finishedItemCode)?.name ?? version.finishedItemCode,
+        currentVersionNo: current?.versionNo ?? null, currentVersionId: current?.id ?? null,
+        effectiveFrom: version.effectiveFrom, lineCount: version.lines.length, issues,
+        eligible: !issues.some((issue) => issue.severity === "ERROR"),
+      };
+    });
+    const token = sha256(stableStringify(JSON.parse(JSON.stringify({ versions, targets }))));
+    return { versions, targets, token };
+  }
+
+  async previewPendingApplications() {
+    const { targets, token } = await this.pendingReview(this.d.now());
+    return { targets, token };
+  }
+
+  async applyReviewedVersions(token: string, actor: string) {
+    const now = this.d.now();
+    const review = await this.pendingReview(now);
+    if (review.token !== token) throw new BomError("STALE_BOM_PREVIEW", "BOM 적용 대상이 변경되었습니다. 다시 미리보세요.");
+    const eligible = new Set(review.targets.filter((target) => target.eligible).map((target) => target.id));
+    if (!eligible.size) throw new BomError("NO_APPLICABLE_BOMS", "검증을 통과한 적용 대상이 없습니다.");
+    const records = review.versions.filter((version) => eligible.has(version.id))
+      .map((version) => this.application(version, actor, now, "기존 BOM 검증 후 일괄 적용"));
+    await this.d.repo.publish(records);
+    return { activatedCount: records.length, activatedIds: records.map((record) => record.subjectId) };
   }
 
   /** 올린 파일과 같은 줄 순서로 규칙 코드·설명 열을 붙인 오류 보고서. */

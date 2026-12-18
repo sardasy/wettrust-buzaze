@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { PrismaOpenPurchasePort } from "@/modules/m7/planning-app/infra/open-purchases-prisma";
+import { preferredM7Vendors } from "@/modules/m7/planning-app/infra/vendors";
 import { toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
 export async function GET() {
@@ -124,7 +125,8 @@ export async function GET() {
     // MRP 행별 원인 완제품(확정 스냅숏 기준)과 발주 전환 여부
     const mrpLines = latestMrpRun?.lines ?? [];
     const mrpMaterialCodes = [...new Set(mrpLines.map((l) => l.materialItemId))];
-    const [reqLines, adoptions] = await Promise.all([
+    const materialCodes = new Set(mrpMaterialCodes);
+    const [reqLines, adoptions, preferredVendors, appliedBoms] = await Promise.all([
       mrpMaterialCodes.length
         ? prisma.requirementLine.findMany({
             where: {
@@ -152,7 +154,14 @@ export async function GET() {
       mrpLines.length
         ? prisma.suggestionAdoption.findMany({ where: { mrpRunLineId: { in: mrpLines.map((l) => l.id) } } })
         : Promise.resolve([]),
+      preferredM7Vendors(prisma, allCatalogItems.filter((item) => item.ecountCode && materialCodes.has(item.ecountCode)), new Set(vendors.map((vendor) => vendor.id))),
+      prisma.approvalRecord.findMany({
+        where: { subjectType: "BOM_VERSION", subjectId: { in: bomVersions.map((version) => version.id) }, decision: "APPLIED" },
+        select: { subjectId: true, decidedBy: true },
+        orderBy: [{ decidedAt: "asc" }, { id: "asc" }],
+      }),
     ]);
+    const bomApplier = new Map(appliedBoms.map((record) => [record.subjectId, record.decidedBy]));
     const adoptedPoLines = adoptions.length
       ? await prisma.purchaseOrderLine.findMany({
           where: { id: { in: adoptions.map((a) => a.purchaseOrderLineId) } },
@@ -183,7 +192,7 @@ export async function GET() {
     const finishedItems = allCatalogItems.filter((it) => it.kind === "FINISHED");
     const materialCount = allCatalogItems.filter((it) => it.kind === "MATERIAL").length;
     const itemByCode = new Map(
-      allCatalogItems.map((it) => [it.ecountCode!, { name: it.name, spec: it.spec, vendorId: it.vendorId }])
+      allCatalogItems.map((it) => [it.ecountCode!, it])
     );
     const vendorName = new Map(vendors.map((v) => [v.id, v.name]));
 
@@ -217,6 +226,7 @@ export async function GET() {
           effectiveFrom: v.effectiveFrom ? v.effectiveFrom.toISOString().slice(0, 10) : null,
           sourceDoc: v.sourceDoc,
           createdBy: v.createdBy,
+          appliedBy: bomApplier.get(v.id) ?? null,
           createdAt: v.createdAt.toISOString(),
           decidedAt: v.decidedAt?.toISOString() ?? null,
           effectiveAt: v.effectiveAt?.toISOString() ?? null,
@@ -290,6 +300,7 @@ export async function GET() {
             resultHash: latestMrpRun.resultHash,
             lines: latestMrpRun.lines.map((l) => {
               const matInfo = itemByCode.get(l.materialItemId);
+              const preferredVendorId = matInfo ? preferredVendors.get(matInfo.id) : undefined;
               return {
                 id: l.id,
                 materialItemCode: l.materialItemId,
@@ -304,8 +315,8 @@ export async function GET() {
                 needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
                 orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
                 urgent: l.urgent,
-                vendorId: matInfo?.vendorId ?? null,
-                vendorName: matInfo?.vendorId ? vendorName.get(matInfo.vendorId) ?? null : null,
+                vendorId: preferredVendorId ?? null,
+                vendorName: preferredVendorId ? vendorName.get(preferredVendorId) ?? null : null,
                 adoptedPo: adoptionByRunLine.get(l.id) ?? null,
                 sources: (sourcesByPair.get(`${l.materialItemId}\u0001${l.manufacturerId}`) ?? []).map((s) => ({
                   ...s,
