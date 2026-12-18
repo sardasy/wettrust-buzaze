@@ -9,12 +9,7 @@ export interface M7SessionPayload {
   exp: number;
 }
 
-export const M7_DEMO_ACCOUNTS: ReadonlyArray<{ userId: string; label: string; role: string }> = [
-  { userId: "scm-staff", label: "scm-staff (SCM 담당자 · 작성)", role: "STAFF" },
-  { userId: "scm-lead", label: "scm-lead (승인자 · 확정)", role: "APPROVER" },
-  { userId: "scm-deputy", label: "scm-deputy (대리 승인자)", role: "DEPUTY" },
-  { userId: "ceo", label: "ceo (검토자)", role: "REVIEWER" },
-];
+export const M7_DEMO_ACCOUNT = { userId: "scm-staff", role: "STAFF" } as const;
 
 // Ephemeral per-process fallback secret ONLY for non-production local development/test.
 // In production, M7_SESSION_SECRET must be set explicitly (fail-closed if missing).

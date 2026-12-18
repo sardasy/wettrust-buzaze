@@ -751,6 +751,8 @@ enum Decision {
   REJECTED
   CANCELLED
   BLOCKED_SELF
+  APPLIED
+  VENDOR_SELECTED
 }
 
 model ApproverAssignment {

@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normUnit, sameUnit } from "@/modules/m7/item-master";
 import { PlanningError } from "@/modules/m7/planning-app";
 import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { preferredM7Vendors } from "@/modules/m7/planning-app/infra/vendors";
 import { dec, Decimal } from "@/modules/m7/shared/decimal";
 import { kstDate } from "@/modules/m7/shared/time";
 
@@ -49,7 +51,7 @@ export async function POST(req: Request) {
       if (!targets.length) throw new PlanningError("ALREADY_ADOPTED", "전환할 권고 행이 없습니다.");
 
 
-      const current = await getM7({ mrpReader: tx }).planning.calculateMrp();
+      const current = await getM7({ tx }).planning.calculateMrp();
       const currentByPair = new Map(current.lines.map((line) => [key(line.materialItemCode, line.manufacturerId), line]));
       for (const target of targets) {
         const line = currentByPair.get(key(target.materialItemId, target.manufacturerId));
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
 
       const materialCodes = [...new Set(targets.map((line) => line.materialItemId))];
       const manufacturerIds = [...new Set(targets.map((line) => line.manufacturerId))];
-      const [items, manufacturers, requirements] = await Promise.all([
+      const [items, manufacturers, requirements, vendors] = await Promise.all([
         tx.item.findMany({ where: { ecountCode: { in: materialCodes }, isActive: true }, include: { conversions: true } }),
         tx.manufacturer.findMany({ where: { id: { in: manufacturerIds }, active: true } }),
         tx.requirementLine.findMany({
@@ -76,7 +78,10 @@ export async function POST(req: Request) {
             poLine: { select: { order: { select: { manufacturerId: true } } } },
           } } },
         }),
+        tx.vendor.findMany({ where: { isActive: true }, select: { id: true, name: true, taxType: true } }),
       ]);
+      const vendorById = new Map(vendors.map((vendor) => [vendor.id, vendor]));
+      const preferred = await preferredM7Vendors(tx, items, new Set(vendorById.keys()));
       const itemByCode = new Map(items.map((item) => [item.ecountCode, item]));
       const manufacturerById = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
       const unitsByPair = new Map<string, Set<string>>();
@@ -91,7 +96,7 @@ export async function POST(req: Request) {
         const item = itemByCode.get(target.materialItemId);
         const manufacturer = manufacturerById.get(target.manufacturerId);
         if (!item || !manufacturer) throw new PlanningError("INVALID_MASTER", "활성 품목 또는 제조소를 찾을 수 없습니다.");
-        const vendorId = body.vendorByMaterial?.[target.materialItemId]?.trim() || item.vendorId;
+        const vendorId = body.vendorByMaterial?.[target.materialItemId]?.trim() || preferred.get(item.id);
         if (!vendorId) throw new PlanningError("VENDOR_REQUIRED", `${target.materialItemId}의 발주 업체를 선택하세요.`);
         const unit = normalizeUnit(item.unit);
         const [stockUnit, ...otherUnits] = unitsByPair.get(key(target.materialItemId, target.manufacturerId)) ?? [];
@@ -109,10 +114,6 @@ export async function POST(req: Request) {
         return { target, item, manufacturer, vendorId, factor, qty };
       });
 
-      const vendors = await tx.vendor.findMany({
-        where: { id: { in: prepared.map((line) => line.vendorId) }, isActive: true },
-      });
-      const vendorById = new Map(vendors.map((vendor) => [vendor.id, vendor]));
       const groups = new Map<string, typeof prepared>();
       for (const line of prepared) {
         if (!vendorById.has(line.vendorId)) throw new PlanningError("UNKNOWN_VENDOR", "활성 발주 업체를 선택하세요.");
@@ -156,6 +157,18 @@ export async function POST(req: Request) {
           });
         }
         orders.push({ id: order.id, poNumber, vendorName: vendor.name, lineCount: lines.length });
+      }
+      const selections = new Map(prepared.map((line) => [line.item.id, line]));
+      for (const { item, vendorId: selection } of selections.values()) {
+        if (item.vendorId === selection) continue;
+        await tx.item.update({ where: { id: item.id }, data: { vendorId: selection } });
+        await tx.approvalRecord.create({
+          data: {
+            id: randomUUID(), subjectType: "ITEM_VENDOR", subjectId: item.id,
+            requestedBy: user, decidedBy: user, decision: "VENDOR_SELECTED",
+            comment: JSON.stringify({ previousVendorId: item.vendorId, vendorId: selection, mrpRunId: latest.id }),
+          },
+        });
       }
       return { orders, adoptedCount: targets.length, skippedAlreadyAdopted: adopted.length, orderDate };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });

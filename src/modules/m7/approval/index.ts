@@ -14,7 +14,7 @@ export interface ApproverAssignment {
  * 결정 종류. 설계의 APPROVED·REJECTED에 더해, 월 검토에 올려야 하는
  * 승인 후 취소(CANCELLED)와 막힌 자기 승인 시도(BLOCKED_SELF)를 같은 표에 남깁니다(구현 변경 I-4).
  */
-export type Decision = "APPROVED" | "REJECTED" | "CANCELLED" | "BLOCKED_SELF";
+export type Decision = "APPROVED" | "REJECTED" | "CANCELLED" | "BLOCKED_SELF" | "APPLIED" | "VENDOR_SELECTED";
 
 export interface ApprovalRecord {
   id: string;
