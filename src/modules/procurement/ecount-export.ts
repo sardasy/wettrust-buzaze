@@ -81,6 +81,14 @@ export async function exportPurchaseOrdersToEcount(params: {
     throw new Error("ECOUNT 발주서 업로드 대상 발주 건이 없습니다.");
   }
 
+  const hasMrpOrders = orders.some((order) =>
+    order.poNumber.startsWith("MRP-") || order.lines.some((line) => line.manufacturerId)
+  );
+  const manufacturers = hasMrpOrders ? await prisma.manufacturer.findMany({
+    select: { id: true, name: true, ecountWarehouseCode: true },
+  }) : [];
+  const manufacturersById = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
+
   // Check duplicate export warning per poNumber (Fitness ⑥)
   const existingBatches = await prisma.ecountUploadBatch.findMany({
     where: {
@@ -98,14 +106,15 @@ export async function exportPurchaseOrdersToEcount(params: {
     totalSupplyAmount: bigint;
   }[] = [];
 
-  orders.forEach((order, orderIdx) => {
+  let sequence = 0;
+  orders.forEach((order) => {
     if (existingPoSet.has(order.poNumber)) {
       duplicateWarnings.push(
         `중복 업로드 경고: 발주번호 ${order.poNumber}의 ECOUNT 발주서 파일이 이미 생성된 이력이 있습니다.`
       );
     }
 
-    const seqNo = String(orderIdx + 1); // 1 PO = 1 sequenceNo (max 4 chars)
+    const sequenceByWarehouse = new Map<string, string>();
     let orderSupply = 0n;
 
     for (const line of order.lines) {
@@ -126,6 +135,22 @@ export async function exportPurchaseOrdersToEcount(params: {
       });
       orderSupply += supplyAmount;
 
+      let warehouseCode: string | undefined;
+      if (line.manufacturerId || order.poNumber.startsWith("MRP-")) {
+        // Older MRP orders only recorded the delivery location on each line.
+        const matches = manufacturers.filter((manufacturer) => manufacturer.name === line.deliveryLocation);
+        const manufacturer = line.manufacturerId ? manufacturersById.get(line.manufacturerId)
+          : matches.length === 1 ? matches[0] : undefined;
+        warehouseCode = manufacturer?.ecountWarehouseCode.trim();
+        if (!warehouseCode) throw new Error(`${line.lineCode}: 제조소의 ECOUNT 입고창고를 확인하세요.`);
+      }
+      const warehouseKey = warehouseCode ?? config.warehouseCode;
+      let seqNo = sequenceByWarehouse.get(warehouseKey);
+      if (!seqNo) {
+        seqNo = String(++sequence);
+        sequenceByWarehouse.set(warehouseKey, seqNo);
+      }
+
       uploadRows.push({
         orderDate: order.orderDate,
         sequenceNo: seqNo,
@@ -134,6 +159,7 @@ export async function exportPurchaseOrdersToEcount(params: {
         ecountVendorCode: order.vendor.ecountVendorCode ?? "",
         vendorName: order.vendor.name,
         requestedDeliveryDate: order.requestedDeliveryDate,
+        warehouseCode,
         ecountItemCode: matchedItem?.ecountItemCode ?? "",
         itemName: line.itemName,
         spec: line.spec,

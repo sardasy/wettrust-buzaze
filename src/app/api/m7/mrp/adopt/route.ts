@@ -1,177 +1,171 @@
-import type { PaymentType, TaxType } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { normUnit, sameUnit } from "@/modules/m7/item-master";
+import { PlanningError } from "@/modules/m7/planning-app";
+import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { dec, Decimal } from "@/modules/m7/shared/decimal";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface AdoptBody {
   mrpRunLineIds?: string[];
   orderDate?: string;
-  /** 자재 품번 → 발주 업체 ID. 품목 마스터에 업체가 없을 때 지정합니다. */
   vendorByMaterial?: Record<string, string>;
 }
 
-const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const key = (material: string, manufacturer: string) => JSON.stringify([material, manufacturer]);
+const dateText = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
+const normalizeUnit = (unit: string) => normUnit(unit) ?? unit.trim().toUpperCase();
 
-function kstToday(): string {
-  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-}
-
-// POST /api/m7/mrp/adopt -> MRP 발주 권고 행을 구매관리 > 부자재 발주(WT 사급)로 전환
-// 업체별로 발주서 1건씩 만들고, 권고 행↔발주 행을 SuggestionAdoption으로 남깁니다(같은 권고 행은 한 번만).
 export async function POST(req: Request) {
   const user = await requireM7User(req);
   if (user instanceof Response) return user;
   try {
     const body = (await req.json()) as AdoptBody;
-    const ids = [...new Set((Array.isArray(body.mrpRunLineIds) ? body.mrpRunLineIds : []).filter(Boolean))];
-    const orderDate = (body.orderDate || "").trim() || kstToday();
-    const vendorByMaterial = body.vendorByMaterial ?? {};
-    if (ids.length === 0) {
-      return Response.json({ code: "INVALID_INPUT", message: "발주로 전환할 MRP 권고 행을 선택하세요." }, { status: 400 });
-    }
-    if (!YMD.test(orderDate)) {
-      return Response.json({ code: "INVALID_INPUT", message: "발주일은 YYYY-MM-DD 형식이어야 합니다." }, { status: 400 });
-    }
-
-    const [runLines, adopted] = await Promise.all([
-      prisma.mrpRunLine.findMany({ where: { id: { in: ids } } }),
-      prisma.suggestionAdoption.findMany({ where: { mrpRunLineId: { in: ids } }, select: { mrpRunLineId: true } }),
-    ]);
-    const adoptedSet = new Set(adopted.map((a) => a.mrpRunLineId));
-    const targets = runLines.filter((l) => !adoptedSet.has(l.id) && Number(l.suggestedQty) > 0);
-    if (targets.length === 0) {
-      return Response.json(
-        { code: "NOTHING_TO_ADOPT", message: "전환할 권고 행이 없습니다(이미 발주로 전환됐거나 권고 수량이 0입니다)." },
-        { status: 409 }
-      );
+    const ids = [...new Set((Array.isArray(body.mrpRunLineIds) ? body.mrpRunLineIds : [])
+      .filter((id) => typeof id === "string" && id.trim()))];
+    if (!ids.length) throw new PlanningError("INVALID_INPUT", "발주로 전환할 MRP 권고 행을 선택하세요.");
+    const orderDate = body.orderDate?.trim() || kstDate(new Date());
+    const parsedDate = new Date(`${orderDate}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate) || !Number.isFinite(parsedDate.getTime()) || dateText(parsedDate) !== orderDate) {
+      throw new PlanningError("INVALID_INPUT", "발주일은 유효한 YYYY-MM-DD 형식이어야 합니다.");
     }
 
-    const materialCodes = [...new Set(targets.map((t) => t.materialItemId))];
-    const [items, manufacturers] = await Promise.all([
-      prisma.item.findMany({
-        where: { ecountCode: { in: materialCodes } },
-        select: {
-          id: true, ecountCode: true, name: true, spec: true, unit: true, defaultUnitPrice: true, vendorId: true,
-        },
-      }),
-      prisma.manufacturer.findMany({ select: { id: true, name: true } }),
-    ]);
-    const itemByCode = new Map(items.map((i) => [i.ecountCode!, i]));
-    const mfrName = new Map(manufacturers.map((m) => [m.id, m.name]));
-
-    const missingItem = materialCodes.filter((c) => !itemByCode.has(c));
-    if (missingItem.length > 0) {
-      return Response.json(
-        { code: "UNKNOWN_MATERIAL", message: `품목 마스터에 없는 자재가 있습니다: ${missingItem.join(", ")}`, details: missingItem },
-        { status: 400 }
-      );
-    }
-    const vendorOf = (code: string) => (vendorByMaterial[code] || "").trim() || itemByCode.get(code)!.vendorId || null;
-    const missingVendor = materialCodes.filter((c) => !vendorOf(c));
-    if (missingVendor.length > 0) {
-      return Response.json(
-        {
-          code: "VENDOR_REQUIRED",
-          message: `발주 업체가 지정되지 않은 자재가 있습니다: ${missingVendor.join(", ")}. 업체를 선택해 주세요.`,
-          details: missingVendor,
-        },
-        { status: 400 }
-      );
-    }
-
-    const vendorIds = [...new Set(materialCodes.map((c) => vendorOf(c)!))];
-    const vendors = await prisma.vendor.findMany({ where: { id: { in: vendorIds } }, select: { id: true, name: true, taxType: true } });
-    const vendorById = new Map(vendors.map((v) => [v.id, v]));
-    const unknownVendor = vendorIds.filter((v) => !vendorById.has(v));
-    if (unknownVendor.length > 0) {
-      return Response.json({ code: "UNKNOWN_VENDOR", message: "존재하지 않는 업체가 지정되었습니다." }, { status: 400 });
-    }
-
-    const groups = new Map<string, typeof targets>();
-    for (const t of targets) {
-      const v = vendorOf(t.materialItemId)!;
-      groups.set(v, [...(groups.get(v) ?? []), t]);
-    }
-
-    const ymd = orderDate.replace(/-/g, "");
-    const created = await prisma.$transaction(async (tx) => {
-      // 동시에 같은 권고 행을 전환하는 요청을 한 번 더 걸러냅니다.
-      const raced = await tx.suggestionAdoption.count({ where: { mrpRunLineId: { in: targets.map((t) => t.id) } } });
-      if (raced > 0) {
-        throw Object.assign(new Error("다른 사용자가 방금 같은 권고 행을 발주로 전환했습니다. 새로고침 후 다시 시도하세요."), {
-          code: "ALREADY_ADOPTED",
-        });
+    const result = await prisma.$transaction(async (tx) => {
+      const latest = await tx.mrpRun.findFirst({
+        orderBy: [{ runAt: "desc" }, { id: "desc" }], select: { id: true },
+      });
+      const requested = await tx.mrpRunLine.findMany({
+        where: { id: { in: ids } },
+        orderBy: [{ manufacturerId: "asc" }, { materialItemId: "asc" }],
+      });
+      if (!latest || requested.length !== ids.length || requested.some((line) => line.runId !== latest.id)) {
+        throw new PlanningError("STALE_MRP", "최신 MRP 결과에서 권고 행을 다시 선택하세요.");
       }
-      const existingCount = await tx.purchaseOrder.count({ where: { poNumber: { startsWith: `MRP-${ymd}-` } } });
-      let seq = existingCount;
-      const out: { id: string; poNumber: string; vendorName: string; lineCount: number }[] = [];
+      const adopted = await tx.suggestionAdoption.findMany({
+        where: { mrpRunLineId: { in: ids } }, select: { mrpRunLineId: true },
+      });
+      const adoptedIds = new Set(adopted.map((line) => line.mrpRunLineId));
+      const targets = requested.filter((line) => !adoptedIds.has(line.id) && line.suggestedQty.gt(0));
+      if (!targets.length) throw new PlanningError("ALREADY_ADOPTED", "전환할 권고 행이 없습니다.");
 
-      for (const [vendorId, lines] of groups) {
+
+      const current = await getM7({ mrpReader: tx }).planning.calculateMrp();
+      const currentByPair = new Map(current.lines.map((line) => [key(line.materialItemCode, line.manufacturerId), line]));
+      for (const target of targets) {
+        const line = currentByPair.get(key(target.materialItemId, target.manufacturerId));
+        if (!line || !line.suggestedQty.gt(0) ||
+            !line.suggestedQty.eq(target.suggestedQty.toString()) ||
+            line.needDate !== dateText(target.needDate) || line.orderByDate !== dateText(target.orderByDate)) {
+          throw new PlanningError("STALE_MRP", "현재 재고, 미입고 발주 또는 소요량이 바뀌었습니다. MRP를 다시 실행하세요.");
+        }
+      }
+
+      const materialCodes = [...new Set(targets.map((line) => line.materialItemId))];
+      const manufacturerIds = [...new Set(targets.map((line) => line.manufacturerId))];
+      const [items, manufacturers, requirements] = await Promise.all([
+        tx.item.findMany({ where: { ecountCode: { in: materialCodes }, isActive: true }, include: { conversions: true } }),
+        tx.manufacturer.findMany({ where: { id: { in: manufacturerIds }, active: true } }),
+        tx.requirementLine.findMany({
+          where: {
+            materialItemId: { in: materialCodes }, procurementType: "WT_CONSIGNED", tracked: true,
+            snapshot: { status: "ACTIVE", poLine: {
+              status: { in: ["CONFIRMED", "IN_PRODUCTION"] }, order: { manufacturerId: { in: manufacturerIds } },
+            } },
+          },
+          select: { materialItemId: true, stockUnit: true, snapshot: { select: {
+            poLine: { select: { order: { select: { manufacturerId: true } } } },
+          } } },
+        }),
+      ]);
+      const itemByCode = new Map(items.map((item) => [item.ecountCode, item]));
+      const manufacturerById = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
+      const unitsByPair = new Map<string, Set<string>>();
+      for (const requirement of requirements) {
+        const pair = key(requirement.materialItemId, requirement.snapshot.poLine.order.manufacturerId);
+        const units = unitsByPair.get(pair) ?? new Set<string>();
+        units.add(normalizeUnit(requirement.stockUnit));
+        unitsByPair.set(pair, units);
+      }
+
+      const prepared = targets.map((target) => {
+        const item = itemByCode.get(target.materialItemId);
+        const manufacturer = manufacturerById.get(target.manufacturerId);
+        if (!item || !manufacturer) throw new PlanningError("INVALID_MASTER", "활성 품목 또는 제조소를 찾을 수 없습니다.");
+        const vendorId = body.vendorByMaterial?.[target.materialItemId]?.trim() || item.vendorId;
+        if (!vendorId) throw new PlanningError("VENDOR_REQUIRED", `${target.materialItemId}의 발주 업체를 선택하세요.`);
+        const unit = normalizeUnit(item.unit);
+        const [stockUnit, ...otherUnits] = unitsByPair.get(key(target.materialItemId, target.manufacturerId)) ?? [];
+        if (!stockUnit || otherUnits.some((other) => !sameUnit(stockUnit, other))) {
+          throw new PlanningError("INVALID_STOCK_UNIT", `${target.materialItemId}의 확정 소요량에 재고 단위를 하나로 지정해야 합니다.`);
+        }
+        const conversion = item.conversions.find((value) => normalizeUnit(value.bomUnit) === unit);
+        const factor = sameUnit(unit, stockUnit) ? dec(1)
+          : item.stockUnit && sameUnit(normalizeUnit(item.stockUnit), stockUnit) && conversion?.verifiedBy && conversion.verifiedAt
+            ? dec(conversion.factor.toString()) : null;
+        if (!factor?.gt(0)) {
+          throw new PlanningError("UNVERIFIED_CONVERSION", `${target.materialItemId}: 구매 단위 ${item.unit} → 재고 단위 ${stockUnit} 환산을 확인하세요.`);
+        }
+        const qty = dec(target.suggestedQty.toString()).div(factor).toDecimalPlaces(3, Decimal.ROUND_UP);
+        return { target, item, manufacturer, vendorId, factor, qty };
+      });
+
+      const vendors = await tx.vendor.findMany({
+        where: { id: { in: prepared.map((line) => line.vendorId) }, isActive: true },
+      });
+      const vendorById = new Map(vendors.map((vendor) => [vendor.id, vendor]));
+      const groups = new Map<string, typeof prepared>();
+      for (const line of prepared) {
+        if (!vendorById.has(line.vendorId)) throw new PlanningError("UNKNOWN_VENDOR", "활성 발주 업체를 선택하세요.");
+        const groupKey = key(line.vendorId, line.manufacturer.id);
+        const group = groups.get(groupKey) ?? [];
+        group.push(line);
+        groups.set(groupKey, group);
+      }
+
+      const prefix = `MRP-${orderDate.replaceAll("-", "")}-`;
+      const existing = await tx.purchaseOrder.findMany({ where: { poNumber: { startsWith: prefix } }, select: { poNumber: true } });
+      let seq = existing.reduce((max, order) => Math.max(max, Number(order.poNumber.slice(prefix.length)) || 0), 0);
+      const orders = [];
+      for (const lines of groups.values()) {
+        const { manufacturer, vendorId } = lines[0];
         const vendor = vendorById.get(vendorId)!;
-        let poNumber = "";
-        do {
-          seq += 1;
-          poNumber = `MRP-${ymd}-${String(seq).padStart(3, "0")}`;
-        } while (await tx.purchaseOrder.findUnique({ where: { poNumber }, select: { id: true } }));
-
-        const needDates = lines.map((l) => l.needDate?.toISOString().slice(0, 10)).filter((d): d is string => Boolean(d)).sort();
-        const sorted = [...lines].sort((a, b) => a.materialItemId.localeCompare(b.materialItemId));
-        const firstLocation = mfrName.get(sorted[0].manufacturerId) ?? "";
-
+        const poNumber = `${prefix}${String(++seq).padStart(3, "0")}`;
+        const needDates = lines.map(({ target }) => dateText(target.needDate)).filter((date): date is string => date !== null).sort();
         const order = await tx.purchaseOrder.create({
           data: {
-            poNumber,
-            vendorId,
-            orderDate,
-            requestedDeliveryDate: needDates[0] ?? null,
-            deliveryLocation: firstLocation || null,
-            status: "CONFIRMED",
-            note: `M7 MRP 권고 전환 (run ${sorted[0].runId.slice(0, 8)}, by ${user})`,
-            lines: {
-              create: sorted.map((l, idx) => {
-                const item = itemByCode.get(l.materialItemId)!;
-                const unitPrice = item.defaultUnitPrice ? Number(item.defaultUnitPrice) : 0;
-                const location = mfrName.get(l.manufacturerId) ?? firstLocation;
-                return {
-                  lineCode: `${poNumber}-L${String(idx + 1).padStart(2, "0")}`,
-                  itemId: item.id,
-                  itemName: item.name,
-                  spec: item.spec,
-                  unit: item.unit || "ea",
-                  orderQty: l.suggestedQty,
-                  unitPrice,
-                  taxType: vendor.taxType as TaxType,
-                  paymentType: (unitPrice === 0 ? "FREE" : "PAID") as PaymentType,
-                  deliveryLocation: location,
-                  isConsigned: true,
-                  note: `MRP 필요일 ${l.needDate?.toISOString().slice(0, 10) ?? "-"} / 발주마감 ${l.orderByDate?.toISOString().slice(0, 10) ?? "-"}`,
-                };
-              }),
-            },
+            poNumber, vendorId, orderDate, requestedDeliveryDate: needDates[0] ?? null,
+            deliveryLocation: manufacturer.name, status: "CONFIRMED",
+            note: `M7 MRP 권고 전환 (run ${latest.id.slice(0, 8)}, by ${user})`,
           },
-          include: { lines: { orderBy: { lineCode: "asc" } } },
         });
-
-        const lineIdByCode = new Map(order.lines.map((ol) => [ol.lineCode, ol.id]));
-        await tx.suggestionAdoption.createMany({
-          data: sorted.map((l, idx) => ({
-            mrpRunLineId: l.id,
-            purchaseOrderLineId: lineIdByCode.get(`${poNumber}-L${String(idx + 1).padStart(2, "0")}`)!,
-            adoptedBy: user,
-          })),
-        });
-
-        out.push({ id: order.id, poNumber, vendorName: vendor.name, lineCount: order.lines.length });
+        for (const [index, { target, item, factor, qty }] of lines.entries()) {
+          const unitPrice = item.defaultUnitPrice ?? 0;
+          const purchaseLine = await tx.purchaseOrderLine.create({
+            data: {
+              orderId: order.id, lineCode: `${poNumber}-L${String(index + 1).padStart(2, "0")}`,
+              itemId: item.id, itemName: item.name, spec: item.spec, unit: item.unit,
+              orderQty: qty.toString(), unitPrice, taxType: vendor.taxType,
+              paymentType: Number(unitPrice) === 0 ? "FREE" : "PAID",
+              manufacturerId: manufacturer.id, stockUnitsPerOrderUnit: factor.toString(),
+              deliveryLocation: manufacturer.name, isConsigned: true,
+              note: `MRP 필요일 ${dateText(target.needDate) ?? "-"} / 발주마감 ${dateText(target.orderByDate) ?? "-"}`,
+            },
+          });
+          await tx.suggestionAdoption.create({
+            data: { mrpRunLineId: target.id, purchaseOrderLineId: purchaseLine.id, adoptedBy: user },
+          });
+        }
+        orders.push({ id: order.id, poNumber, vendorName: vendor.name, lineCount: lines.length });
       }
-      return out;
-    });
-
-    return Response.json({
-      orders: created,
-      adoptedCount: targets.length,
-      skippedAlreadyAdopted: runLines.filter((l) => adoptedSet.has(l.id)).length,
-      orderDate,
-    });
-  } catch (e) {
-    return toM7Response(e);
+      return { orders, adoptedCount: targets.length, skippedAlreadyAdopted: adopted.length, orderDate };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
+    return Response.json(result);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2034"].includes(error.code)) {
+      return Response.json({
+        code: "ADOPTION_CONFLICT", message: "다른 발주 전환과 충돌했습니다. 최신 MRP 결과를 다시 확인하세요.",
+      }, { status: 409 });
+    }
+    return toM7Response(error);
   }
 }

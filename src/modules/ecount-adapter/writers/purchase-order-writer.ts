@@ -32,6 +32,7 @@ export async function writeEcountPurchaseOrderExcel(params: {
 
   params.rows.forEach((row, index) => {
     const rowIdx = index + 1;
+    const warehouseCode = row.warehouseCode ?? params.config.warehouseCode;
     validateCommonUploadRow({
       rowIdx,
       date: row.orderDate,
@@ -40,7 +41,7 @@ export async function writeEcountPurchaseOrderExcel(params: {
       vendorName: row.vendorName,
       ecountItemCode: row.ecountItemCode,
       itemName: row.itemName,
-      config: params.config,
+      config: { ...params.config, warehouseCode },
     });
 
     const orderDate = formatYYYYMMDD(row.orderDate, `${rowIdx}행 일자`);
@@ -74,7 +75,7 @@ export async function writeEcountPurchaseOrderExcel(params: {
       row.ecountVendorCode.trim(),       // C: 거래처코드
       row.vendorName,                    // D: 거래처명
       params.config.managerCode,         // E: 담당자
-      params.config.warehouseCode,       // F: 입고창고
+      warehouseCode,                     // F: 입고창고
       tradeType,                         // G: 거래유형
       "",                                // H: 통화
       "",                                // I: 환율

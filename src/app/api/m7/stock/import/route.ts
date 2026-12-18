@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { parseEcountStockGrid, StockImportError, type GridCell } from "@/modules/m7/consumption/stock-import";
 import { readWorkbook } from "@/modules/m7/excel-io";
 import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
-import { dec } from "@/modules/m7/shared/decimal";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -65,25 +64,27 @@ export async function POST(req: Request) {
       throw err;
     }
 
-    // 파일에 없는 창고는 직전 스냅숏 값을 유지
-    const fileWarehouses = new Set(parsed.rows.map((r) => r.warehouseCode));
-    const prev = await prisma.stockSnapshotImport.findFirst({ orderBy: { asOf: "desc" }, include: { rows: true } });
-    const carried = (prev?.rows ?? [])
-      .filter((r) => !fileWarehouses.has(r.warehouseCode))
-      .map((r) => ({ warehouseCode: r.warehouseCode, itemCode: r.itemCode, qty: dec(String(r.qty)) }));
-
-    const result = await getM7().planning.importStockSnapshot(bytes, [...parsed.rows, ...carried]);
-    if (!result.duplicate) {
-      await prisma.stockSnapshotImport.update({ where: { id: result.snapshot.id }, data: { importedBy: user } });
+    if (parsed.skipped.length > 0) {
+      return Response.json({
+        code: "INVALID_STOCK_ROWS",
+        message: `재고를 반영하지 않았습니다. 오류 ${parsed.skipped.length}행을 수정하세요. ${parsed.skipped[0].reason}`,
+        skipped: parsed.skipped.slice(0, 50),
+      }, { status: 400 });
     }
+
+    const fileWarehouses = [...new Set(parsed.rows.map((row) => row.warehouseCode))];
+    const result = await getM7().planning.importStockSnapshot(bytes, parsed.rows, {
+      importedBy: user,
+      replaceWarehouses: fileWarehouses,
+    });
 
     return Response.json({
       duplicate: result.duplicate,
       snapshotId: result.snapshot.id,
       fileName: file.name,
       importedRows: parsed.rows.length,
-      carriedRows: result.duplicate ? 0 : carried.length,
-      warehouses: [...fileWarehouses],
+      carriedRows: result.carriedRows,
+      warehouses: fileWarehouses,
       skipped: parsed.skipped.slice(0, 50),
       skippedCount: parsed.skipped.length,
     });

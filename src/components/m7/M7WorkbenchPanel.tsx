@@ -232,9 +232,12 @@ interface M7Overview {
     status: string;
     exportBatchId: string | null;
   }[];
+  pendingPostingCount: number;
+  interruptedExportCount: number;
   exportBatches: {
     id: string;
     fileSha256: string;
+    downloadAvailable: boolean;
     rowCount: number;
     createdBy: string;
     createdAt: string;
@@ -893,20 +896,25 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleExportDeductions = async () => {
+  const handleExportDeductions = async (existingBatchId?: string) => {
     setLoading(true);
     onNotify(null);
     try {
-      const res = await fetch("/api/m7/deductions/export", {
-        method: "POST",
-        headers: m7Headers(),
-      });
+      const urlPath = existingBatchId
+        ? `/api/m7/deductions/export?batchId=${encodeURIComponent(existingBatchId)}`
+        : "/api/m7/deductions/export";
+      const res = await fetch(urlPath, { method: existingBatchId ? "GET" : "POST", headers: m7Headers() });
+      if (res.status === 204) {
+        onNotify({ type: "ok", text: "새로 내보낼 차감 전기가 없습니다." });
+        await loadOverview();
+        return;
+      }
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.message || "차감 엑셀 생성 실패");
       }
       const blob = await res.blob();
-      const batchId = res.headers.get("X-Export-Batch-Id") || "deductions";
+      const batchId = res.headers.get("x-m7-export-batch") || "deductions";
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -943,7 +951,8 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
 
   const mfrNameById = new Map((data?.manufacturers ?? []).map((m) => [m.id, `${m.name} (${m.code})`]));
   const effectiveBomCount = (data?.bomVersions ?? []).filter((v) => v.status === "EFFECTIVE").length;
-  const pendingPostingCount = (data?.postings ?? []).filter((p) => p.status === "PENDING_EXPORT").length;
+  const pendingPostingCount = data?.pendingPostingCount ?? 0;
+  const interruptedExportCount = data?.interruptedExportCount ?? 0;
 
   // 실무 진행 순서(스텝 바)
   const allProdLines = (data?.productionOrders ?? []).flatMap((po) => po.lines);
@@ -994,7 +1003,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     {
       key: "complete",
       label: "생산완료·사급 차감",
-      done: completionCount > 0 && pendingPostingCount === 0,
+      done: completionCount > 0 && pendingPostingCount === 0 && interruptedExportCount === 0,
       detail: `완료 ${completionCount}건 · 차감 대기 ${pendingPostingCount}건`,
     },
   ];
@@ -2502,12 +2511,14 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             </div>
             <button
               type="button"
-              disabled={loading || pendingPostingCount === 0}
-              onClick={handleExportDeductions}
+              disabled={loading || (pendingPostingCount === 0 && interruptedExportCount === 0)}
+              onClick={() => handleExportDeductions()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
             >
               <Download className="h-3.5 w-3.5" />
-              ECOUNT 차감 엑셀 다운로드 ({pendingPostingCount}건 대기)
+              {interruptedExportCount > 0
+                ? `중단된 차감 엑셀 복구 (${interruptedExportCount}개 배치)`
+                : `ECOUNT 차감 엑셀 다운로드 (${pendingPostingCount}건 대기)`}
             </button>
           </div>
 
@@ -2552,25 +2563,37 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             </span>
                           ) : (
                             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                              미확인 (EXPORTED)
+                              {b.fileSha256.startsWith("pending:") ? "생성 중단" : "미확인 (EXPORTED)"}
                             </span>
                           )}
                         </td>
                         <td className="px-3 py-2">
-                          {!b.confirmedAt ? (
-                            <button
-                              type="button"
-                              disabled={loading}
-                              onClick={() => handleConfirmExport(b.id)}
-                              className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                            >
-                              ECOUNT 반영 완료 확인
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">
-                              {b.confirmedAt.slice(0, 16).replace("T", " ")}
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            {b.downloadAvailable && (
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleExportDeductions(b.id)}
+                                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                              >
+                                다시 다운로드
+                              </button>
+                            )}
+                            {!b.confirmedAt && !b.fileSha256.startsWith("pending:") ? (
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleConfirmExport(b.id)}
+                                className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                              >
+                                ECOUNT 반영 완료 확인
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                {b.confirmedAt?.slice(0, 16).replace("T", " ") ?? "차감 엑셀 생성 필요"}
+                              </span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))

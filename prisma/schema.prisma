@@ -398,6 +398,9 @@ model PurchaseOrderLine {
   note              String?
   createdAt         DateTime      @default(now())
 
+  manufacturerId         String?
+  stockUnitsPerOrderUnit Decimal? @db.Decimal(18, 6)
+
   receipts    Receipt[]
   allocations Allocation[]
 
@@ -993,7 +996,7 @@ model MrpRunLine {
 
 model SuggestionAdoption {
   id                  String   @id @default(cuid())
-  mrpRunLineId        String
+  mrpRunLineId        String   @unique
   purchaseOrderLineId String   @unique
   adoptedBy           String
   adoptedAt           DateTime @default(now())
@@ -1028,6 +1031,7 @@ model EcountExportBatch {
   id                  String               @id @default(cuid())
   fileSha256          String               @unique
   blobKey             String
+  fileBytes           Bytes?
   rowCount            Int
   createdBy           String
   createdAt           DateTime             @default(now())

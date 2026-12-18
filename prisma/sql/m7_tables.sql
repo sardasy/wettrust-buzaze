@@ -426,6 +426,7 @@ CREATE TABLE "EcountExportBatch" (
     "id" TEXT NOT NULL,
     "fileSha256" TEXT NOT NULL,
     "blobKey" TEXT NOT NULL,
+    "fileBytes" BYTEA,
     "rowCount" INTEGER NOT NULL,
     "createdBy" TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -559,6 +560,8 @@ CREATE UNIQUE INDEX "RequirementLine_snapshotId_materialItemId_key" ON "Requirem
 CREATE UNIQUE INDEX "MrpRunLine_runId_materialItemId_manufacturerId_key" ON "MrpRunLine"("runId", "materialItemId", "manufacturerId");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "SuggestionAdoption_mrpRunLineId_key" ON "SuggestionAdoption"("mrpRunLineId");
+
 CREATE UNIQUE INDEX "SuggestionAdoption_purchaseOrderLineId_key" ON "SuggestionAdoption"("purchaseOrderLineId");
 
 -- CreateIndex

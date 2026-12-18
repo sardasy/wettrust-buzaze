@@ -90,6 +90,7 @@ export interface EcountPurchaseOrderUploadRow {
   ecountVendorCode: string;
   vendorName: string;
   requestedDeliveryDate?: string | null;
+  warehouseCode?: string;
   ecountItemCode: string;
   itemName: string;
   spec?: string | null;
