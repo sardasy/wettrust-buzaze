@@ -6,7 +6,7 @@ import type { MrpResult, RequirementSnapshot } from "../../mrp";
 import type { Completion, ProdLine } from "../../production-order";
 import { dec } from "../../shared/decimal";
 import type { Manufacturer, SupplyRuleSet } from "../../supply-rule";
-import type { PlanningStore, StockSnapshot } from "..";
+import { matchesLegacyStock, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot } from "..";
 
 function toDateOnlyUtc(ymd: string): Date {
   return new Date(`${ymd}T00:00:00.000Z`);
@@ -44,7 +44,33 @@ function mapProdLine(l: {
   };
 }
 
+function mapPosting(p: Prisma.ConsumptionPostingGetPayload<object>): ConsumptionPosting {
+  return {
+    id: p.id, completionId: p.completionId, requirementLineId: p.requirementLineId,
+    materialItemCode: p.materialItemId, warehouseCode: p.warehouseCode, qty: dec(String(p.qtyStockUnit)),
+    unit: p.unit, postingDate: fromDateOnlyUtc(p.postedOn), status: p.status, exportBatchId: p.exportBatchId,
+  };
+}
+
+function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: true } }>): StockSnapshot {
+  return {
+    id: s.id,
+    fileSha256: s.fileSha256,
+    takenAt: s.asOf,
+    rows: s.rows.map((row) => ({ warehouseCode: row.warehouseCode, itemCode: row.itemCode, qty: dec(String(row.qty)) })),
+  };
+}
+
+async function readLatestStock(db: Prisma.TransactionClient) {
+  const snapshot = await db.stockSnapshotImport.findFirst({
+    include: { rows: true }, orderBy: [{ asOf: "desc" }, { id: "desc" }],
+  });
+  return snapshot ? mapStock(snapshot) : null;
+}
+
 export class PrismaPlanningStore implements PlanningStore {
+  constructor(private readonly reader: Prisma.TransactionClient = prisma) {}
+
   async getLine(id: string): Promise<ProdLine | null> {
     const row = await prisma.productionOrderLine.findUnique({
       where: { id },
@@ -54,7 +80,7 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async listLines(): Promise<ProdLine[]> {
-    const rows = await prisma.productionOrderLine.findMany({
+    const rows = await this.reader.productionOrderLine.findMany({
       include: { order: { select: { manufacturerId: true } } },
       orderBy: [{ dueDate: "asc" }, { lineNo: "asc" }],
     });
@@ -88,7 +114,7 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async activeSnapshot(lineId: string): Promise<RequirementSnapshot | null> {
-    const row = await prisma.requirementSnapshot.findFirst({
+    const row = await this.reader.requirementSnapshot.findFirst({
       where: { poLineId: lineId, status: "ACTIVE" },
       include: { lines: { orderBy: { bomLineNo: "asc" } } },
     });
@@ -279,129 +305,50 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async postings(): Promise<ConsumptionPosting[]> {
-    const rows = await prisma.consumptionPosting.findMany({
+    const rows = await this.reader.consumptionPosting.findMany({
       orderBy: [{ postedOn: "asc" }, { id: "asc" }],
     });
-    return rows.map((p) => ({
-      id: p.id,
-      completionId: p.completionId,
-      requirementLineId: p.requirementLineId,
-      materialItemCode: p.materialItemId,
-      warehouseCode: p.warehouseCode,
-      qty: dec(String(p.qtyStockUnit)),
-      unit: p.unit,
-      postingDate: fromDateOnlyUtc(p.postedOn),
-      status: p.status,
-      exportBatchId: p.exportBatchId,
-    }));
+    return rows.map(mapPosting);
   }
 
-  async saveExport(batch: ExportBatch, postingIds: string[]): Promise<void> {
-    await prisma.$transaction(async (tx) => {
-      await tx.ecountExportBatch.create({
-        data: {
-          id: batch.id,
-          fileSha256: batch.fileSha256,
-          blobKey: `exports/${batch.id}.xlsx`,
-          rowCount: batch.rowCount,
-          createdBy: batch.createdBy,
-          createdAt: batch.createdAt,
-          uploadedConfirmedAt: batch.confirmedAt,
-          uploadedConfirmedBy: batch.confirmedBy,
-        },
-      });
-
-      if (postingIds.length > 0) {
-        const updated = await tx.consumptionPosting.updateMany({
-          where: {
-            id: { in: postingIds },
-            status: "PENDING_EXPORT",
-            exportBatchId: null,
-          },
-          data: { status: "EXPORTED", exportBatchId: batch.id },
-        });
-        if (updated.count !== postingIds.length) {
-          throw new Error("CONCURRENT_EXPORT_CONFLICT");
-        }
-      }
-    });
-  }
-
-  async claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]> {
+  async createExport(build: BuildExport): Promise<ExportBatch | null> {
     return prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT "id"
-        FROM "ConsumptionPosting"
-        WHERE "status" = 'PENDING_EXPORT' AND "exportBatchId" IS NULL
-        ORDER BY "postedOn" ASC, "id" ASC
-        FOR UPDATE SKIP LOCKED
-      `;
-      if (locked.length === 0) return [];
-
-      const ids = locked.map((r) => r.id);
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(7, 1)::text`;
+      // Resume claims left by older versions before taking new postings.
+      const interrupted = await tx.ecountExportBatch.findFirst({
+        where: { fileSha256: { startsWith: "pending:" }, uploadedConfirmedAt: null },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      });
       const rows = await tx.consumptionPosting.findMany({
-        where: { id: { in: ids } },
+        where: interrupted
+          ? { exportBatchId: interrupted.id, status: "EXPORTED" }
+          : { status: "PENDING_EXPORT", exportBatchId: null },
         orderBy: [{ postedOn: "asc" }, { id: "asc" }],
       });
+      if (rows.length === 0) {
+        if (interrupted) await tx.ecountExportBatch.delete({ where: { id: interrupted.id } });
+        return null;
+      }
 
-      await tx.ecountExportBatch.create({
-        data: {
-          id: batchId,
-          fileSha256: `pending:${batchId}`,
-          blobKey: `exports/${batchId}.xlsx`,
-          rowCount: rows.length,
-          createdBy: by,
-          createdAt: at,
-        },
-      });
+      const batch = await build(rows.map((row) => ({
+        ...mapPosting(row), status: "PENDING_EXPORT", exportBatchId: null,
+      })), interrupted?.id, interrupted?.createdBy, interrupted?.createdAt);
+      if (!batch) return null;
 
-      await tx.consumptionPosting.updateMany({
-        where: {
-          id: { in: ids },
-          status: "PENDING_EXPORT",
-          exportBatchId: null,
-        },
-        data: {
-          status: "EXPORTED",
-          exportBatchId: batchId,
-        },
-      });
-
-      return rows.map((p) => ({
-        id: p.id,
-        completionId: p.completionId,
-        requirementLineId: p.requirementLineId,
-        materialItemCode: p.materialItemId,
-        warehouseCode: p.warehouseCode,
-        qty: dec(String(p.qtyStockUnit)),
-        unit: p.unit,
-        postingDate: fromDateOnlyUtc(p.postedOn),
-        status: "PENDING_EXPORT" as const,
-        exportBatchId: null,
-      }));
-    });
-  }
-
-  async finalizeExport(batch: ExportBatch): Promise<void> {
-    await prisma.ecountExportBatch.update({
-      where: { id: batch.id },
-      data: {
-        fileSha256: batch.fileSha256,
-        rowCount: batch.rowCount,
-      },
-    });
-  }
-
-  async releaseExportClaim(batchId: string): Promise<void> {
-    await prisma.$transaction(async (tx) => {
-      await tx.consumptionPosting.updateMany({
-        where: { exportBatchId: batchId, status: "EXPORTED" },
-        data: { status: "PENDING_EXPORT", exportBatchId: null },
-      });
-      await tx.ecountExportBatch.deleteMany({
-        where: { id: batchId },
-      });
-    });
+      const file = { fileSha256: batch.fileSha256, rowCount: batch.rowCount, fileBytes: new Uint8Array(batch.file) };
+      if (interrupted) {
+        await tx.ecountExportBatch.update({ where: { id: interrupted.id }, data: file });
+      } else {
+        await tx.ecountExportBatch.create({
+          data: { ...file, id: batch.id, blobKey: `exports/${batch.id}.xlsx`, createdBy: batch.createdBy, createdAt: batch.createdAt },
+        });
+        await tx.consumptionPosting.updateMany({
+          where: { id: { in: batch.postingIds } },
+          data: { status: "EXPORTED", exportBatchId: batch.id },
+        });
+      }
+      return batch;
+    }, { timeout: 30_000 });
   }
 
   async getExport(id: string): Promise<ExportBatch | null> {
@@ -419,7 +366,7 @@ export class PrismaPlanningStore implements PlanningStore {
       createdAt: b.createdAt,
       confirmedAt: b.uploadedConfirmedAt,
       confirmedBy: b.uploadedConfirmedBy,
-      file: new Uint8Array(),
+      file: b.fileBytes ?? new Uint8Array(),
     };
   }
 
@@ -437,57 +384,41 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async latestStock(): Promise<StockSnapshot | null> {
-    const s = await prisma.stockSnapshotImport.findFirst({
-      include: { rows: true },
-      orderBy: { asOf: "desc" },
-    });
-    if (!s) return null;
-    return {
-      id: s.id,
-      fileSha256: s.fileSha256,
-      takenAt: s.asOf,
-      rows: s.rows.map((r) => ({
-        warehouseCode: r.warehouseCode,
-        itemCode: r.itemCode,
-        qty: dec(String(r.qty)),
-      })),
-    };
+    return readLatestStock(this.reader);
   }
 
-  async findStockBySha(sha: string): Promise<StockSnapshot | null> {
-    const s = await prisma.stockSnapshotImport.findUnique({
-      where: { fileSha256: sha },
-      include: { rows: true },
-    });
-    if (!s) return null;
-    return {
-      id: s.id,
-      fileSha256: s.fileSha256,
-      takenAt: s.asOf,
-      rows: s.rows.map((r) => ({
-        warehouseCode: r.warehouseCode,
-        itemCode: r.itemCode,
-        qty: dec(String(r.qty)),
-      })),
-    };
-  }
+  async importStock(input: StockSnapshot, options: StockImportWriteOptions) {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(7, 2)::text`;
+      const existing = await tx.stockSnapshotImport.findUnique({
+        where: { fileSha256: input.fileSha256 }, include: { rows: true },
+      });
+      if (existing) return { duplicate: true, snapshot: mapStock(existing), carriedRows: 0 };
 
-  async saveStock(s: StockSnapshot): Promise<void> {
-    await prisma.stockSnapshotImport.create({
-      data: {
-        id: s.id,
-        fileSha256: s.fileSha256,
-        asOf: s.takenAt,
-        importedBy: "SYSTEM",
-        rows: {
-          create: s.rows.map((r) => ({
-            warehouseCode: r.warehouseCode,
-            itemCode: r.itemCode,
-            qty: r.qty.toString(),
-          })),
+      const warehouses = options.replaceWarehouses;
+      if (warehouses && options.legacyFileSha256) {
+        const legacy = await tx.stockSnapshotImport.findUnique({
+          where: { fileSha256: options.legacyFileSha256 }, include: { rows: true },
+        });
+        if (legacy && matchesLegacyStock(mapStock(legacy), input, warehouses)) {
+          return { duplicate: true, snapshot: mapStock(legacy), carriedRows: 0 };
+        }
+      }
+
+      const previous = await readLatestStock(tx);
+      const selected = new Set(warehouses);
+      const carried = warehouses ? (previous?.rows ?? []).filter((row) => !selected.has(row.warehouseCode)) : [];
+      // The timestamp must sort after the snapshot this transaction just merged.
+      const asOf = new Date(Math.max(Date.now(), (previous?.takenAt.getTime() ?? 0) + 1));
+      const snapshot = { ...input, takenAt: asOf, rows: [...input.rows, ...carried] };
+      await tx.stockSnapshotImport.create({
+        data: {
+          id: snapshot.id, fileSha256: snapshot.fileSha256, asOf, importedBy: options.importedBy ?? "SYSTEM",
+          rows: { create: snapshot.rows.map((row) => ({ ...row, qty: row.qty.toString() })) },
         },
-      },
-    });
+      });
+      return { duplicate: false, snapshot, carriedRows: carried.length };
+    }, { timeout: 30_000 });
   }
 
   async issues(): Promise<ReconIssue[]> {
@@ -514,16 +445,12 @@ export class PrismaPlanningStore implements PlanningStore {
     }));
   }
 
-  async saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string }): Promise<void> {
-    const latestStock = await prisma.stockSnapshotImport.findFirst({
-      select: { id: true },
-      orderBy: { asOf: "desc" },
-    });
+  async saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string; asOfStockId: string }): Promise<void> {
     await prisma.mrpRun.create({
       data: {
         id: r.id,
         runAt: r.ranAt,
-        asOfStockId: latestStock?.id ?? "NONE",
+        asOfStockId: r.asOfStockId,
         inputHash: r.inputHash,
         resultHash: r.resultHash,
         draftReference: r.draftReference as unknown as Prisma.InputJsonValue,
@@ -590,8 +517,8 @@ export async function loadM7CatalogFromPrisma(): Promise<ItemCatalog> {
   return new MapCatalog(m7Items, conversions);
 }
 
-export async function loadM7ManufacturersFromPrisma(): Promise<Manufacturer[]> {
-  const rows = await prisma.manufacturer.findMany({ where: { active: true } });
+export async function loadM7ManufacturersFromPrisma(db: Prisma.TransactionClient = prisma): Promise<Manufacturer[]> {
+  const rows = await db.manufacturer.findMany({ where: { active: true } });
   return rows.map((m) => ({
     id: m.id,
     code: m.code,
@@ -602,8 +529,8 @@ export async function loadM7ManufacturersFromPrisma(): Promise<Manufacturer[]> {
   }));
 }
 
-export async function loadM7RuleSetsFromPrisma(): Promise<SupplyRuleSet[]> {
-  const rows = await prisma.supplyRuleSet.findMany({
+export async function loadM7RuleSetsFromPrisma(db: Prisma.TransactionClient = prisma): Promise<SupplyRuleSet[]> {
+  const rows = await db.supplyRuleSet.findMany({
     include: { rules: true },
     orderBy: { versionNo: "asc" },
   });

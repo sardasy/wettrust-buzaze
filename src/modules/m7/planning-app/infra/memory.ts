@@ -2,7 +2,7 @@
 import type { Completion, ProdLine } from "../../production-order";
 import type { MrpResult, RequirementSnapshot } from "../../mrp";
 import type { ConsumptionPosting, ExportBatch, ReconIssue } from "../../consumption";
-import type { PlanningStore, StockSnapshot } from "..";
+import { matchesLegacyStock, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot } from "..";
 
 export class MemoryPlanningStore implements PlanningStore {
   lines = new Map<string, ProdLine>();
@@ -32,39 +32,21 @@ export class MemoryPlanningStore implements PlanningStore {
     this.lines.set(line.id, line);
   }
   async postings() { return [...this.postingList]; }
-  async saveExport(b: ExportBatch, ids: string[]) {
-    this.exportList.push(b);
-    const set = new Set(ids);
-    this.postingList = this.postingList.map((p) => (set.has(p.id) ? { ...p, status: "EXPORTED" as const, exportBatchId: b.id } : p));
-  }
-  async claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]> {
-    const pending = this.postingList.filter((p) => p.status === "PENDING_EXPORT" && p.exportBatchId === null);
-    if (pending.length === 0) return [];
-    const claimedIds = new Set(pending.map((p) => p.id));
-    this.exportList.push({
-      id: batchId,
-      fileSha256: `pending:${batchId}`,
-      postingIds: [...claimedIds],
-      rowCount: pending.length,
-      createdBy: by,
-      createdAt: at,
-      confirmedAt: null,
-      confirmedBy: null,
-      file: new Uint8Array(),
+  private exportQueue = Promise.resolve();
+
+  async createExport(build: BuildExport): Promise<ExportBatch | null> {
+    const result = this.exportQueue.then(async () => {
+      const batch = await build(this.postingList.filter((posting) => posting.status === "PENDING_EXPORT"));
+      if (!batch) return null;
+      this.exportList.push(batch);
+      const ids = new Set(batch.postingIds);
+      this.postingList = this.postingList.map((posting) =>
+        ids.has(posting.id) ? { ...posting, status: "EXPORTED", exportBatchId: batch.id } : posting
+      );
+      return batch;
     });
-    this.postingList = this.postingList.map((p) =>
-      claimedIds.has(p.id) ? { ...p, status: "EXPORTED" as const, exportBatchId: batchId } : p
-    );
-    return pending.map((p) => ({ ...p }));
-  }
-  async finalizeExport(batch: ExportBatch): Promise<void> {
-    this.exportList = this.exportList.map((b) => (b.id === batch.id ? batch : b));
-  }
-  async releaseExportClaim(batchId: string): Promise<void> {
-    this.postingList = this.postingList.map((p) =>
-      p.exportBatchId === batchId ? { ...p, status: "PENDING_EXPORT" as const, exportBatchId: null } : p
-    );
-    this.exportList = this.exportList.filter((b) => b.id !== batchId);
+    this.exportQueue = result.then(() => undefined, () => undefined);
+    return result;
   }
   async getExport(id: string) { return this.exportList.find((b) => b.id === id) ?? null; }
   async confirmExport(id: string, by: string, at: Date) {
@@ -72,8 +54,19 @@ export class MemoryPlanningStore implements PlanningStore {
     this.postingList = this.postingList.map((p) => (p.exportBatchId === id ? { ...p, status: "CONFIRMED_IN_ECOUNT" as const } : p));
   }
   async latestStock() { return this.stockList[this.stockList.length - 1] ?? null; }
-  async findStockBySha(sha: string) { return this.stockList.find((s) => s.fileSha256 === sha) ?? null; }
-  async saveStock(s: StockSnapshot) { this.stockList.push(s); }
+  async importStock(input: StockSnapshot, options: StockImportWriteOptions) {
+    const warehouses = options.replaceWarehouses;
+    const duplicate = this.stockList.find((snapshot) => snapshot.fileSha256 === input.fileSha256 ||
+      (warehouses && snapshot.fileSha256 === options.legacyFileSha256 && matchesLegacyStock(snapshot, input, warehouses))
+    );
+    if (duplicate) return { duplicate: true, snapshot: duplicate, carriedRows: 0 };
+    const selected = new Set(warehouses);
+    const previous = this.stockList.at(-1);
+    const carried = warehouses ? (previous?.rows ?? []).filter((row) => !selected.has(row.warehouseCode)) : [];
+    const snapshot = { ...input, rows: [...input.rows, ...carried] };
+    this.stockList.push(snapshot);
+    return { duplicate: false, snapshot, carriedRows: carried.length };
+  }
   async issues() { return [...this.issueList]; }
   async saveMrpRun(r: MrpResult & { id: string }) { this.runs.push(r); }
 }

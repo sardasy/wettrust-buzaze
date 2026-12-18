@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { verifyM7RequestSession } from "@/lib/m7-session";
 import { APPROVAL_SCOPE, type BomService } from "../../bom";
@@ -16,7 +17,7 @@ export interface M7Runtime {
   planning: PlanningApp;
 }
 
-export function getM7(opts: { now?: () => Date; newId?: () => string } = {}): M7Runtime {
+export function getM7(opts: { now?: () => Date; newId?: () => string; mrpReader?: Prisma.TransactionClient } = {}): M7Runtime {
   const now = opts.now ?? (() => new Date());
   const newId = opts.newId ?? (() => randomUUID());
 
@@ -25,14 +26,14 @@ export function getM7(opts: { now?: () => Date; newId?: () => string } = {}): M7
     now,
     newId,
   });
-  const store = new PrismaPlanningStore();
-  const openPurchases = new PrismaOpenPurchasePort();
+  const store = new PrismaPlanningStore(opts.mrpReader);
+  const openPurchases = new PrismaOpenPurchasePort(opts.mrpReader);
 
   const planning = new PlanningApp({
     store,
     bom: bomQuery,
-    ruleSets: loadM7RuleSetsFromPrisma,
-    manufacturers: loadM7ManufacturersFromPrisma,
+    ruleSets: () => loadM7RuleSetsFromPrisma(opts.mrpReader),
+    manufacturers: () => loadM7ManufacturersFromPrisma(opts.mrpReader),
     catalog: loadM7CatalogFromPrisma,
     openPurchases,
     canConfirm: async (actorId, at) => {
@@ -72,7 +73,7 @@ export function toM7Response(e: unknown): Response {
     const err = e as Error & { code: string; details?: unknown };
     return Response.json(
       { code: err.code, message: err.message, details: err.details ?? null },
-      { status: err.code === "NOT_FOUND" ? 404 : 400 }
+      { status: err.code === "NOT_FOUND" ? 404 : ["STALE_MRP", "ALREADY_ADOPTED", "EXPORT_PENDING"].includes(err.code) ? 409 : 400 }
     );
   }
   console.error("[m7-api-error]", e);

@@ -25,6 +25,29 @@ export interface StockSnapshot {
   rows: StockRow[];
 }
 
+export type BuildExport = (postings: ConsumptionPosting[], id?: string, by?: string, at?: Date) => Promise<ExportBatch | null>;
+
+export interface StockImportOptions {
+  importedBy?: string;
+  replaceWarehouses?: string[];
+}
+
+export type StockImportWriteOptions = StockImportOptions & { legacyFileSha256?: string };
+
+export interface StockImportResult {
+  duplicate: boolean;
+  snapshot: StockSnapshot;
+  carriedRows: number;
+}
+
+export function matchesLegacyStock(snapshot: StockSnapshot, input: StockSnapshot, warehouses: string[]) {
+  const selected = new Set(warehouses);
+  const rows = snapshot.rows.filter((row) => selected.has(row.warehouseCode));
+  const key = (row: StockRow) => JSON.stringify([row.warehouseCode, row.itemCode]);
+  const quantities = new Map(rows.map((row) => [key(row), row.qty]));
+  return rows.length === input.rows.length && input.rows.every((row) => quantities.get(key(row))?.eq(row.qty));
+}
+
 /** 이 계층이 쓰는 저장소. Prisma 어댑터는 메서드 하나를 한 트랜잭션으로 구현합니다. */
 export interface PlanningStore {
   getLine(id: string): Promise<ProdLine | null>;
@@ -37,18 +60,13 @@ export interface PlanningStore {
   /** 완료·전기·예외·라인 캐시를 한 트랜잭션에서. sourceKey 고유 제약이 최종 방어선. */
   saveCompletion(c: Completion, postings: ConsumptionPosting[], issues: ReconIssue[], line: ProdLine): Promise<void>;
   postings(): Promise<ConsumptionPosting[]>;
-  saveExport(batch: ExportBatch, postingIds: string[]): Promise<void>;
-  /** 트랜잭션 안에서 PENDING_EXPORT 전기를 행 잠금으로 선점해 단일 배치에 원자적으로 배정합니다. */
-  claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]>;
-  finalizeExport(batch: ExportBatch): Promise<void>;
-  releaseExportClaim(batchId: string): Promise<void>;
+  createExport(build: BuildExport): Promise<ExportBatch | null>;
   getExport(id: string): Promise<ExportBatch | null>;
   confirmExport(id: string, by: string, at: Date): Promise<void>;
   latestStock(): Promise<StockSnapshot | null>;
-  findStockBySha(sha: string): Promise<StockSnapshot | null>;
-  saveStock(s: StockSnapshot): Promise<void>;
+  importStock(input: StockSnapshot, options: StockImportWriteOptions): Promise<StockImportResult>;
   issues(): Promise<ReconIssue[]>;
-  saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string }): Promise<void>;
+  saveMrpRun(r: MrpResult & { id: string; ranAt: Date; ranBy: string; asOfStockId: string }): Promise<void>;
 }
 
 export interface PlanningDeps {
@@ -204,42 +222,37 @@ export class PlanningApp {
   async exportDeductions(by: string) {
     const batchId = this.d.newId();
     const now = this.d.now();
-    const claimed = await this.d.store.claimPendingForExport(batchId, by, now);
-    if (claimed.length === 0) return null;
-    try {
-      const r = await buildEcountExport(claimed, batchId, by, now);
-      if (!r) {
-        await this.d.store.releaseExportClaim(batchId);
-        return null;
-      }
-      await this.d.store.finalizeExport(r.batch);
-      return r.batch;
-    } catch (err) {
-      await this.d.store.releaseExportClaim(batchId);
-      throw err;
-    }
+    return this.d.store.createExport(async (postings, id = batchId, actor = by, at = now) =>
+      (await buildEcountExport(postings, id, actor, at))?.batch ?? null
+    );
+  }
+
+  async downloadExport(batchId: string) {
+    const batch = await this.d.store.getExport(batchId);
+    if (!batch?.file.length) throw new PlanningError("NOT_FOUND", "다운로드할 차감 엑셀 파일이 없습니다");
+    return batch;
   }
 
   async confirmExport(batchId: string, by: string) {
     const b = await this.d.store.getExport(batchId);
     if (!b) throw new PlanningError("NOT_FOUND", "차감 엑셀 배치가 없습니다");
     if (b.confirmedAt) return;
+    if (b.fileSha256.startsWith("pending:")) throw new PlanningError("EXPORT_PENDING", "차감 엑셀을 먼저 생성하세요");
     await this.d.store.confirmExport(batchId, by, this.d.now());
   }
 
-  /** ECOUNT 재고 엑셀 업로드. 같은 파일은 해시로 한 번만(FF-16). */
-  async importStockSnapshot(file: Uint8Array, rows: StockRow[]) {
-    const sha = sha256(file);
-    const dup = await this.d.store.findStockBySha(sha);
-    if (dup) return { duplicate: true as const, snapshot: dup };
-    const s: StockSnapshot = { id: this.d.newId(), fileSha256: sha, takenAt: this.d.now(), rows };
-    await this.d.store.saveStock(s);
-    return { duplicate: false as const, snapshot: s };
+  /** ECOUNT 재고 엑셀 업로드. 같은 파일은 적용 창고별로 한 번만 반영합니다(FF-16). */
+  async importStockSnapshot(file: Uint8Array, rows: StockRow[], options: StockImportOptions = {}) {
+    const fileSha256 = sha256(file);
+    const warehouses = options.replaceWarehouses?.slice().sort();
+    const scopedHash = warehouses ? sha256(JSON.stringify([fileSha256, warehouses])) : fileSha256;
+    return this.d.store.importStock(
+      { id: this.d.newId(), fileSha256: scopedHash, takenAt: this.d.now(), rows },
+      { ...options, legacyFileSha256: warehouses ? fileSha256 : undefined },
+    );
   }
 
-  /** MRP 실행. 입력을 모아 순수 함수에 넘기고 결과를 저장합니다(FF-12). */
-  async runMrp(by: string) {
-    const now = this.d.now();
+  async calculateMrp(now = this.d.now()) {
     const mfrs = await this.d.manufacturers();
     const stock = await this.d.store.latestStock();
     const lines = (await this.d.store.listLines()).filter((l) => ["DRAFT", "CONFIRMED", "IN_PRODUCTION"].includes(l.status));
@@ -264,6 +277,13 @@ export class PlanningApp {
       },
       demands,
     });
+    return { ...result, asOfStockId: stock?.id ?? "NONE" };
+  }
+
+  /** MRP 실행 결과를 이력으로 저장합니다(FF-12). */
+  async runMrp(by: string) {
+    const now = this.d.now();
+    const result = await this.calculateMrp(now);
     const run = { ...result, id: this.d.newId(), ranAt: now, ranBy: by };
     await this.d.store.saveMrpRun(run);
     return run;

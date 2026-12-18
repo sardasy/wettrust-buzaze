@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type { OpenPurchasePort } from "../../mrp";
 import { dec } from "../../shared/decimal";
@@ -17,9 +18,11 @@ function normName(s: string): string {
  * M7 MRP 네팅 엔진(OpenPurchasePort)에 공급합니다.
  */
 export class PrismaOpenPurchasePort implements OpenPurchasePort {
+  constructor(private readonly db: Prisma.TransactionClient = prisma) {}
+
   async listOpen() {
     const [poLines, manufacturers, items] = await Promise.all([
-      prisma.purchaseOrderLine.findMany({
+      this.db.purchaseOrderLine.findMany({
         where: {
           isConsigned: true,
           order: { status: { not: "CANCELLED" } },
@@ -33,8 +36,8 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
         },
         orderBy: { order: { requestedDeliveryDate: "asc" } },
       }),
-      prisma.manufacturer.findMany({ where: { active: true } }),
-      prisma.item.findMany({
+      this.db.manufacturer.findMany({ where: { active: true } }),
+      this.db.item.findMany({
         select: { id: true, ecountCode: true, ecountItemCode: true },
       }),
     ]);
@@ -52,12 +55,13 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
       expectedDate: string;
     }[] = [];
 
+    const manufacturerById = new Map(manufacturers.map((m) => [m.id, m]));
     for (const line of poLines) {
       const materialItemCode = line.itemId ? itemCodeById.get(line.itemId) : undefined;
       if (!materialItemCode) continue;
 
       const locNorm = normName(line.deliveryLocation || line.order.deliveryLocation || "");
-      const mfr = manufacturers.find(
+      const mfr = line.manufacturerId ? manufacturerById.get(line.manufacturerId) : manufacturers.find(
         (m) =>
           m.code.toLowerCase() === locNorm ||
           normName(m.name) === locNorm ||
@@ -79,7 +83,7 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
       result.push({
         materialItemCode,
         manufacturerId: mfr.id,
-        openQty,
+        openQty: openQty.mul(line.stockUnitsPerOrderUnit?.toString() ?? 1),
         expectedDate: line.order.requestedDeliveryDate || line.order.orderDate,
       });
     }

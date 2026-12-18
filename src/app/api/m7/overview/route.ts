@@ -19,6 +19,8 @@ export async function GET() {
       openPurchases,
       postings,
       exportBatches,
+      pendingPostingCount,
+      interruptedExportCount,
       issues,
       latestStock,
       vendors,
@@ -84,7 +86,7 @@ export async function GET() {
         include: {
           lines: { orderBy: [{ urgent: "desc" }, { materialItemId: "asc" }] },
         },
-        orderBy: { runAt: "desc" },
+        orderBy: [{ runAt: "desc" }, { id: "desc" }],
       }),
       openPort.listOpen(),
       prisma.consumptionPosting.findMany({
@@ -92,9 +94,12 @@ export async function GET() {
         take: 100,
       }),
       prisma.ecountExportBatch.findMany({
+        omit: { fileBytes: true },
         orderBy: { createdAt: "desc" },
         take: 20,
       }),
+      prisma.consumptionPosting.count({ where: { status: "PENDING_EXPORT", exportBatchId: null } }),
+      prisma.ecountExportBatch.count({ where: { fileSha256: { startsWith: "pending:" }, uploadedConfirmedAt: null } }),
       prisma.reconciliationIssue.findMany({
         orderBy: [{ status: "asc" }, { openedAt: "desc" }],
         take: 50,
@@ -109,6 +114,12 @@ export async function GET() {
         orderBy: { name: "asc" },
       }),
     ]);
+
+    const storedExportFiles = exportBatches.length ? await prisma.ecountExportBatch.findMany({
+      where: { id: { in: exportBatches.map((batch) => batch.id) }, fileBytes: { not: null } },
+      select: { id: true },
+    }) : [];
+    const downloadableExports = new Set(storedExportFiles.map((batch) => batch.id));
 
     // MRP 행별 원인 완제품(확정 스냅숏 기준)과 발주 전환 여부
     const mrpLines = latestMrpRun?.lines ?? [];
@@ -326,9 +337,12 @@ export async function GET() {
           exportBatchId: p.exportBatchId,
         };
       }),
+      pendingPostingCount,
+      interruptedExportCount,
       exportBatches: exportBatches.map((b) => ({
         id: b.id,
         fileSha256: b.fileSha256,
+        downloadAvailable: downloadableExports.has(b.id),
         rowCount: b.rowCount,
         createdBy: b.createdBy,
         createdAt: b.createdAt.toISOString(),
