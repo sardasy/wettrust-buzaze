@@ -244,6 +244,33 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
     expect(j2.batch.id).toBe(j1.batch.id);
     expect(await db.shipmentLine.count()).toBe(1);
 
+    // Re-saved Excel copy (different fileSha256 + native Date cell + extra title row shifting row index!)
+    // -> Content-based sourceKey MUST still catch it as duplicate (409 ALL_DUPLICATE, 0 duplicate slips)!
+    const wbCopy = new ExcelJS.Workbook();
+    const wsCopy = wbCopy.addWorksheet("출하보고");
+    wsCopy.addRow(["뉴앤뉴 출하보고서 (재저장 사본)"]);
+    wsCopy.addRow(["출하일", "거래처", "주문번호", "품목코드", "품목명", "수량", "LOT"]);
+    wsCopy.addRow([
+      new Date("2026-12-18T00:00:00.000Z"),
+      "㈜노블스",
+      "novels-23-1212-01",
+      "MKRIA00601A0",
+      "INCLEAR VA 6P",
+      2880,
+      "LOT-2612A",
+    ]);
+    const copyBytes = new Uint8Array((await wbCopy.xlsx.writeBuffer()) as ArrayBuffer);
+    const copyFile = new File([copyBytes], "newnnew_shipment_resaved_copy.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const fCopy = new FormData();
+    fCopy.append("file", copyFile);
+    fCopy.append("manufacturerCode", "NEWNNEW");
+    const rCopy = await shipmentsRoute.POST(authed("http://localhost/api/m7/shipments", { method: "POST", body: fCopy }));
+    expect(rCopy.status).toBe(409);
+    expect((await rCopy.json()).code).toBe("ALL_DUPLICATE");
+    expect(await db.shipmentLine.count()).toBe(1);
+
     // Export ECOUNT sales shipment xlsx
     const expRes = await shipmentsExportRoute.GET(
       authed(`http://localhost/api/m7/shipments/${j1.batch.id}/export`),

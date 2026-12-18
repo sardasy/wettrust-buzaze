@@ -18,9 +18,22 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
+function unwrapCell(v: unknown): unknown {
+  if (v && typeof v === "object" && "result" in (v as Record<string, unknown>)) {
+    return unwrapCell((v as { result: unknown }).result);
+  }
+  return v;
+}
+
 function parseDateCell(v: unknown, fallback: string): string {
-  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
-  const s = cellText(v);
+  const raw = unwrapCell(v);
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
+  // Excel numeric serial date (days since 1899-12-30)
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 30000 && raw < 80000) {
+    const ms = Date.UTC(1899, 11, 30) + Math.round(raw) * 86_400_000;
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  const s = cellText(raw);
   const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
@@ -211,6 +224,8 @@ export async function POST(req: Request) {
     }> = [];
     let skippedDuplicateRows = 0;
 
+    const perFileContentOcc = new Map<string, number>();
+
     for (let i = headerIdx + 1; i < grid.length; i++) {
       const r = grid[i];
       const rawCode = codeCol >= 0 ? cellText(r[codeCol]) : "";
@@ -233,21 +248,23 @@ export async function POST(req: Request) {
         (rawCode ? itemByCode.get(rawCode.toUpperCase()) : undefined) ??
         itemByName.get(rawName.replace(/\s+/g, "").toLowerCase());
 
+      // Content-based idempotency key (independent of Excel file metadata / row shift!)
+      const contentBase = JSON.stringify([
+        mfr.code,
+        shipDateStr,
+        customerName,
+        orderNo ?? "",
+        (matchedItem?.ecountCode ?? (rawCode || rawName)).toUpperCase(),
+        lotNo ?? "",
+        qtyRaw,
+      ]);
+      const occ = perFileContentOcc.get(contentBase) ?? 0;
+      perFileContentOcc.set(contentBase, occ + 1);
+
       const sourceKey =
         slipKey ||
         createHash("sha256")
-          .update(
-            JSON.stringify([
-              mfr.code,
-              shipDateStr,
-              customerName,
-              orderNo ?? "",
-              rawCode || rawName,
-              lotNo ?? "",
-              qtyRaw,
-              i,
-            ])
-          )
+          .update(`${contentBase}#${occ}`)
           .digest("hex")
           .slice(0, 24);
 

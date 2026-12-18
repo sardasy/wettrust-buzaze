@@ -405,7 +405,7 @@ interface ShipmentBatchView {
 export function ShipmentReportPanel() {
   useEnsureM7Session();
   const [batches, setBatches] = useState<ShipmentBatchView[]>([]);
-  const [mfrs, setMfrs] = useState<{ code: string; name: string }[]>([]);
+  const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -487,7 +487,7 @@ export function ShipmentReportPanel() {
             >
               {mfrs.map((m) => (
                 <option key={m.code} value={m.code}>
-                  {m.name} ({m.code})
+                  {m.name} ({m.code} · {m.ecountWarehouseCode})
                 </option>
               ))}
             </select>
@@ -686,7 +686,7 @@ export function MonthlyStockReconPanel() {
             >
               {mfrs.map((m) => (
                 <option key={m.code} value={m.code}>
-                  {m.name} ({m.ecountWarehouseCode})
+                  {m.name} ({m.code} · {m.ecountWarehouseCode})
                 </option>
               ))}
             </select>
@@ -786,7 +786,7 @@ interface QaRecordView {
 export function QualityRecordsPanel() {
   useEnsureM7Session();
   const [records, setRecords] = useState<QaRecordView[]>([]);
-  const [mfrs, setMfrs] = useState<{ code: string; name: string }[]>([]);
+  const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
   const [recordType, setRecordType] = useState<"RECEIPT_CONFIRMATION" | "INSPECTION_RESULT">("RECEIPT_CONFIRMATION");
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [orderNo, setOrderNo] = useState("");

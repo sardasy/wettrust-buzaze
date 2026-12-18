@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     const manufacturers = await prisma.manufacturer.findMany({
       where: { active: true, code: { not: "SEJONG" } },
       orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true },
+      select: { id: true, code: true, name: true, ecountWarehouseCode: true },
     });
 
     return NextResponse.json({
