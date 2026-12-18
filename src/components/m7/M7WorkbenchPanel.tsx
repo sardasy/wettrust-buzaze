@@ -8,14 +8,43 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  FileText,
   Play,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
+
+interface ParsedPoDraftLine {
+  lineNo: number;
+  rawName: string;
+  spec: string;
+  pcs: number | null;
+  orderQty: number;
+  ct: number | null;
+  finishedItemCode: string;
+  finishedItemName: string;
+  finishedItemSpec: string;
+  matched: boolean;
+  matchReason: string;
+  hasBom: boolean;
+}
+
+interface ParsedPoDraft {
+  fileName: string;
+  orderNo: string;
+  customerName: string;
+  businessNo: string;
+  orderDate: string;
+  dueDate: string;
+  deliveryLocation: string;
+  note: string;
+  lines: ParsedPoDraftLine[];
+}
 
 interface M7Overview {
   manufacturers: {
@@ -291,11 +320,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [mfrId, setMfrId] = useState("");
   const [fgCode, setFgCode] = useState("");
   const [orderQty, setOrderQty] = useState("1000");
+  const [orderedOn, setOrderedOn] = useState(() => new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 21);
     return d.toISOString().slice(0, 10);
   });
+  const [pdfDraft, setPdfDraft] = useState<ParsedPoDraft | null>(null);
 
   // Inline completion inputs by lineId
   const [compQtyMap, setCompQtyMap] = useState<Record<string, string>>({});
@@ -427,25 +458,83 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
+  const handleParsePoPdf = async (file: File | undefined) => {
+    if (!file) return;
+    setLoading(true);
+    onNotify(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/m7/production-orders/parse-pdf", {
+        method: "POST",
+        headers: m7Headers(),
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.message || "발주요청서 PDF 파싱 실패");
+
+      const parsed = json as ParsedPoDraft;
+      setPdfDraft(parsed);
+      if (parsed.orderNo) setPoNo(parsed.orderNo);
+      if (parsed.orderDate) setOrderedOn(parsed.orderDate);
+      if (parsed.dueDate) setDueDate(parsed.dueDate);
+      if (parsed.lines.length > 0) {
+        if (parsed.lines[0].finishedItemCode) setFgCode(parsed.lines[0].finishedItemCode);
+        setOrderQty(String(parsed.lines[0].orderQty));
+      }
+
+      const matchedCount = parsed.lines.filter((l) => l.matched).length;
+      onNotify({
+        type: "ok",
+        text: `발주요청서 PDF 자동 추출 완료 (${parsed.orderNo || file.name}) — ${parsed.lines.length}개 품목 중 ${matchedCount}건 품번 자동 매칭됨. 확인 후 일괄 등록하세요.`,
+      });
+    } catch (err) {
+      onNotify({ type: "err", text: err instanceof Error ? err.message : "PDF 파싱 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCreateProdOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     onNotify(null);
     try {
+      const payload =
+        pdfDraft && pdfDraft.lines.length > 0
+          ? {
+              orderNo: poNo,
+              manufacturerId: mfrId,
+              orderedOn,
+              dueDate,
+              lines: pdfDraft.lines.map((l) => ({
+                finishedItemCode: l.finishedItemCode,
+                orderQty: Number(l.orderQty),
+                dueDate,
+              })),
+            }
+          : {
+              orderNo: poNo,
+              manufacturerId: mfrId,
+              orderedOn,
+              finishedItemCode: fgCode,
+              orderQty: Number(orderQty),
+              dueDate,
+            };
+
       const res = await fetch("/api/m7/production-orders", {
         method: "POST",
         headers: m7Headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          orderNo: poNo,
-          manufacturerId: mfrId,
-          finishedItemCode: fgCode,
-          orderQty: Number(orderQty),
-          dueDate,
-        }),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "생산발주 등록 실패");
-      onNotify({ type: "ok", text: `생산발주 ${poNo} 등록 완료 (DRAFT)` });
+      const lineCnt = Array.isArray(json.lines) ? json.lines.length : 1;
+      onNotify({
+        type: "ok",
+        text: `생산발주 ${poNo} 등록 완료 (DRAFT · ${lineCnt}개 라인)`,
+      });
+      setPdfDraft(null);
       setPoNo(`PROD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Math.floor(10 + Math.random() * 89)}`);
       await loadOverview();
     } catch (err) {
@@ -1089,87 +1178,316 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             onSubmit={handleCreateProdOrder}
             className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
           >
-            <h3 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-slate-900">
-              <Plus className="h-4 w-4 text-violet-600" />
-              신규 생산발주 등록 (DRAFT)
-            </h3>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600">생산발주번호</label>
-                <input
-                  type="text"
-                  value={poNo}
-                  onChange={(e) => setPoNo(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600">제조소</label>
-                <select
-                  value={mfrId}
-                  onChange={(e) => setMfrId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  required
-                >
-                  <option value="">선택...</option>
-                  {(data?.manufacturers ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-slate-600">완제품 품번</label>
-                <input
-                  type="text"
-                  list="m7-finished-items"
-                  value={fgCode}
-                  onChange={(e) => setFgCode(e.target.value)}
-                  placeholder="예: MJPI000301C1"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                  required
-                />
-                <datalist id="m7-finished-items">
-                  {(data?.finishedItems ?? []).map((it) => (
-                    <option key={it.id} value={it.ecountCode ?? ""}>
-                      {it.name}
-                    </option>
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600">발주수량 (EA)</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={orderQty}
-                  onChange={(e) => setOrderQty(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600">납기일</label>
-                <div className="mt-1 flex gap-1.5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <Plus className="h-4 w-4 text-violet-600" />
+                신규 생산발주 등록 (DRAFT)
+              </h3>
+              <div className="flex items-center gap-2">
+                {pdfDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setPdfDraft(null)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    PDF 초안 닫기
+                  </button>
+                )}
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
+                  <FileText className="h-3.5 w-3.5" />
+                  발주요청서 PDF 자동 입력 (.pdf)
                   <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                    required
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    disabled={loading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      handleParsePoPdf(f);
+                    }}
                   />
+                </label>
+              </div>
+            </div>
+
+            {pdfDraft ? (
+              <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/40 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                      PDF 자동 추출
+                    </span>
+                    <span className="font-semibold text-slate-900">{pdfDraft.fileName}</span>
+                    {pdfDraft.customerName && (
+                      <span className="rounded bg-white px-2 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200">
+                        발주처: {pdfDraft.customerName}
+                        {pdfDraft.businessNo ? ` (${pdfDraft.businessNo})` : ""}
+                      </span>
+                    )}
+                    {pdfDraft.deliveryLocation && (
+                      <span className="rounded bg-white px-2 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200">
+                        납품처: {pdfDraft.deliveryLocation}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {pdfDraft.note && (
+                  <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <div>
+                      <span className="font-bold">특이사항(비고): </span>
+                      {pdfDraft.note}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">생산발주번호</label>
+                    <input
+                      type="text"
+                      value={poNo}
+                      onChange={(e) => setPoNo(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">제조소</label>
+                    <select
+                      value={mfrId}
+                      onChange={(e) => setMfrId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      required
+                    >
+                      <option value="">선택...</option>
+                      {(data?.manufacturers ?? []).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">발주일(발행일)</label>
+                    <input
+                      type="date"
+                      value={orderedOn}
+                      onChange={(e) => setOrderedOn(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600">납기요청일</label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <tr>
+                        <th className="px-2.5 py-2">순번</th>
+                        <th className="px-2.5 py-2">PDF 원품명 / 규격</th>
+                        <th className="px-2.5 py-2">매칭 완제품 품번</th>
+                        <th className="px-2.5 py-2 text-right">발주수량 (EA)</th>
+                        <th className="px-2.5 py-2 text-right">PCS / CT</th>
+                        <th className="px-2.5 py-2">상태</th>
+                        <th className="px-2.5 py-2">삭제</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pdfDraft.lines.map((line, idx) => (
+                        <tr key={`${line.lineNo}-${idx}`}>
+                          <td className="px-2.5 py-2 font-mono text-slate-500">{idx + 1}</td>
+                          <td className="px-2.5 py-2">
+                            <div className="font-semibold text-slate-900">{line.rawName}</div>
+                            <div className="text-[11px] text-slate-500">{line.spec || "-"}</div>
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <input
+                              type="text"
+                              list="m7-finished-items"
+                              value={line.finishedItemCode}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPdfDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        lines: prev.lines.map((l, i) =>
+                                          i === idx ? { ...l, finishedItemCode: val, matched: Boolean(val.trim()) } : l
+                                        ),
+                                      }
+                                    : prev
+                                );
+                              }}
+                              placeholder="품번 입력/선택"
+                              className="w-40 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                              required
+                            />
+                            <div className="mt-0.5 text-[10px] text-slate-500">{line.matchReason}</div>
+                          </td>
+                          <td className="px-2.5 py-2 text-right">
+                            <input
+                              type="number"
+                              min={1}
+                              value={line.orderQty}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                setPdfDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        lines: prev.lines.map((l, i) =>
+                                          i === idx ? { ...l, orderQty: val } : l
+                                        ),
+                                      }
+                                    : prev
+                                );
+                              }}
+                              className="w-24 rounded border border-slate-300 px-2 py-1 text-right text-xs font-semibold"
+                              required
+                            />
+                          </td>
+                          <td className="px-2.5 py-2 text-right text-[11px] text-slate-600">
+                            {line.pcs ? `${line.pcs.toLocaleString("ko-KR")} pcs` : "-"}
+                            {line.ct ? ` / ${line.ct} CT` : ""}
+                          </td>
+                          <td className="px-2.5 py-2">
+                            {line.hasBom ? (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                BOM 연동
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                BOM 확인필요
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPdfDraft((prev) =>
+                                  prev
+                                    ? { ...prev, lines: prev.lines.filter((_, i) => i !== idx) }
+                                    : prev
+                                )
+                              }
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                              title="라인 삭제"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
                   <button
                     type="submit"
-                    disabled={loading}
-                    className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                    disabled={loading || pdfDraft.lines.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-violet-700 disabled:opacity-50"
                   >
-                    등록
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    PDF 초안 일괄 등록 ({pdfDraft.lines.length}개 라인 DRAFT)
                   </button>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-6">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">생산발주번호</label>
+                  <input
+                    type="text"
+                    value={poNo}
+                    onChange={(e) => setPoNo(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">제조소</label>
+                  <select
+                    value={mfrId}
+                    onChange={(e) => setMfrId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    required
+                  >
+                    <option value="">선택...</option>
+                    {(data?.manufacturers ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-600">완제품 품번</label>
+                  <input
+                    type="text"
+                    list="m7-finished-items"
+                    value={fgCode}
+                    onChange={(e) => setFgCode(e.target.value)}
+                    placeholder="예: MJPI000301C1"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">발주수량 (EA)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={orderQty}
+                    onChange={(e) => setOrderQty(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">납기일</label>
+                  <div className="mt-1 flex gap-1.5">
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
+                    >
+                      등록
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <datalist id="m7-finished-items">
+              {(data?.finishedItems ?? []).map((it) => (
+                <option key={it.id} value={it.ecountCode ?? ""}>
+                  {it.name}
+                </option>
+              ))}
+            </datalist>
           </form>
 
           {/* Production Order Lines Table */}

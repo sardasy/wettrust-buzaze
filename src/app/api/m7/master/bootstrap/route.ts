@@ -96,6 +96,7 @@ export async function POST(req: Request) {
       "ECOUNT_신규품목등록_일본BOM_1217.xlsx",
       "ECOUNT_신규품목등록_중국BOM.xlsx",
       "ECOUNT_신규품목등록_해외BOM.xlsx",
+      "ECOUNT_신규품목등록_국내BOM.xlsx",
     ]) {
       try {
         const xlsxBuf = await readFile(join(fixturesDir, newItemsFile));
