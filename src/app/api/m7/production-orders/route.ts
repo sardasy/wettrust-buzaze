@@ -8,6 +8,24 @@ interface LineInput {
   dueDate?: string;
 }
 
+function parseIsoDateStrict(value: string): Date | null {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
+
 export async function POST(req: Request) {
   const user = await requireM7User(req);
   if (user instanceof Response) return user;
@@ -25,7 +43,15 @@ export async function POST(req: Request) {
 
     const orderNo = (body.orderNo || "").trim();
     const manufacturerId = (body.manufacturerId || "").trim();
-    const orderedOn = (body.orderedOn || new Date().toISOString().slice(0, 10)).trim();
+    const orderedOnStr = (body.orderedOn || new Date().toISOString().slice(0, 10)).trim();
+    const orderedOnDate = parseIsoDateStrict(orderedOnStr);
+
+    if (!orderedOnDate) {
+      return NextResponse.json(
+        { code: "INVALID_DATE", message: `발주일 형식이 올바르지 않습니다(${orderedOnStr}). YYYY-MM-DD 형식으로 입력하세요.` },
+        { status: 400 }
+      );
+    }
 
     const rawLines: LineInput[] =
       Array.isArray(body.lines) && body.lines.length > 0
@@ -38,25 +64,54 @@ export async function POST(req: Request) {
             },
           ];
 
-    const normalizedLines = rawLines.map((l, idx) => ({
-      lineNo: idx + 1,
-      finishedItemId: (l.finishedItemCode || "").trim(),
-      orderQty: Number(l.orderQty),
-      dueDateStr: (l.dueDate || body.dueDate || "").trim(),
-    }));
+    const normalizedLines = rawLines.map((l, idx) => {
+      const dueDateStr = (l.dueDate || body.dueDate || "").trim();
+      return {
+        lineNo: idx + 1,
+        finishedItemId: (l.finishedItemCode || "").trim(),
+        orderQty: Number(l.orderQty),
+        dueDateStr,
+        dueDate: parseIsoDateStrict(dueDateStr),
+      };
+    });
 
     if (
       !orderNo ||
       !manufacturerId ||
       normalizedLines.length === 0 ||
       normalizedLines.some(
-        (l) => !l.finishedItemId || !Number.isInteger(l.orderQty) || l.orderQty <= 0 || !l.dueDateStr
+        (l) => !l.finishedItemId || !Number.isInteger(l.orderQty) || l.orderQty <= 0 || !l.dueDate
       )
     ) {
       return NextResponse.json(
         {
           code: "INVALID_INPUT",
-          message: "생산발주번호, 제조소, 각 라인의 완제품 품번·발주수량(양의 정수)·납기일을 모두 입력하세요.",
+          message: "생산발주번호, 제조소, 각 라인의 완제품 품번·발주수량(양의 정수)·유효한 납기일(YYYY-MM-DD)을 모두 입력하세요.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const mfr = await prisma.manufacturer.findUnique({ where: { id: manufacturerId } });
+    if (!mfr) {
+      return NextResponse.json(
+        { code: "INVALID_MANUFACTURER", message: "존재하지 않는 제조소입니다." },
+        { status: 400 }
+      );
+    }
+
+    const uniqueFgCodes = [...new Set(normalizedLines.map((l) => l.finishedItemId))];
+    const validItems = await prisma.item.findMany({
+      where: { ecountCode: { in: uniqueFgCodes }, isActive: true, kind: "FINISHED" },
+      select: { ecountCode: true },
+    });
+    const validCodeSet = new Set(validItems.map((i) => i.ecountCode!));
+    const missingCodes = uniqueFgCodes.filter((c) => !validCodeSet.has(c));
+    if (missingCodes.length > 0) {
+      return NextResponse.json(
+        {
+          code: "INVALID_FINISHED_ITEM",
+          message: `등록되지 않았거나 완제품(FINISHED)이 아닌 품번이 포함되어 있습니다: ${missingCodes.join(", ")}`,
         },
         { status: 400 }
       );
@@ -74,14 +129,14 @@ export async function POST(req: Request) {
       data: {
         orderNo,
         manufacturerId,
-        orderedOn: new Date(`${orderedOn}T00:00:00.000Z`),
+        orderedOn: orderedOnDate,
         createdBy: user,
         lines: {
           create: normalizedLines.map((l) => ({
             lineNo: l.lineNo,
             finishedItemId: l.finishedItemId,
             orderQty: l.orderQty,
-            dueDate: new Date(`${l.dueDateStr}T00:00:00.000Z`),
+            dueDate: l.dueDate!,
             status: "DRAFT",
           })),
         },

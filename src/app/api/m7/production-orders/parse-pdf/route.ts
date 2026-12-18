@@ -3,6 +3,20 @@ import { prisma } from "@/lib/prisma";
 import { parsePoPdfBuffer } from "@/lib/po-pdf-parser";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
+const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
+
+function hasPdfMagicHeader(bytes: Uint8Array): boolean {
+  // "%PDF-" = [0x25, 0x50, 0x44, 0x46, 0x2d]
+  return (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  );
+}
+
 export async function POST(req: Request) {
   const user = await requireM7User(req);
   if (user instanceof Response) return user;
@@ -24,7 +38,24 @@ export async function POST(req: Request) {
       );
     }
 
+    if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+      return NextResponse.json(
+        {
+          code: "INVALID_FILE_SIZE",
+          message: "PDF 파일 크기는 1바이트 이상 10MB 이하여야 합니다.",
+        },
+        { status: 413 }
+      );
+    }
+
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!hasPdfMagicHeader(bytes)) {
+      return NextResponse.json(
+        { code: "INVALID_PDF", message: "유효한 PDF 파일 형식이 아닙니다(%PDF- 헤더 누락)." },
+        { status: 400 }
+      );
+    }
+
     const items = await prisma.item.findMany({
       where: { ecountCode: { not: null }, isActive: true, kind: "FINISHED" },
       select: { ecountCode: true, name: true, spec: true, kind: true },
@@ -37,22 +68,41 @@ export async function POST(req: Request) {
       kind: i.kind,
     }));
 
-    const parsed = await parsePoPdfBuffer(bytes, catalog);
+    let parsed;
+    try {
+      parsed = await parsePoPdfBuffer(bytes, catalog);
+    } catch {
+      return NextResponse.json(
+        { code: "INVALID_PDF", message: "PDF 문서를 해석할 수 없습니다. 손상되었거나 암호화된 PDF인지 확인하세요." },
+        { status: 400 }
+      );
+    }
 
-    // Also return active FINISHED items that have BOMs (or all FINISHED items) for fallback manual dropdown
-    const bomVersions = await prisma.bomVersion.findMany({
-      select: { finishedItemId: true },
-      distinct: ["finishedItemId"],
+    // Distinguish EFFECTIVE BOM vs pending (DRAFT/APPROVED) BOM vs NONE (ignore REJECTED/DISCARDED/SUPERSEDED)
+    const activeBomVersions = await prisma.bomVersion.findMany({
+      where: { status: { in: ["EFFECTIVE", "APPROVED", "DRAFT"] } },
+      select: { finishedItemId: true, status: true },
     });
-    const bomCodeSet = new Set(bomVersions.map((b) => b.finishedItemId));
+    const bomStatusByCode = new Map<string, "EFFECTIVE" | "PENDING">();
+    for (const bv of activeBomVersions) {
+      if (bv.status === "EFFECTIVE") {
+        bomStatusByCode.set(bv.finishedItemId, "EFFECTIVE");
+      } else if (!bomStatusByCode.has(bv.finishedItemId)) {
+        bomStatusByCode.set(bv.finishedItemId, "PENDING");
+      }
+    }
 
     return NextResponse.json({
       fileName: file.name,
       ...parsed,
-      lines: parsed.lines.map((l) => ({
-        ...l,
-        hasBom: l.finishedItemCode ? bomCodeSet.has(l.finishedItemCode) : false,
-      })),
+      lines: parsed.lines.map((l) => {
+        const bomStatus = l.finishedItemCode ? (bomStatusByCode.get(l.finishedItemCode) ?? "NONE") : "NONE";
+        return {
+          ...l,
+          bomStatus,
+          hasBom: bomStatus === "EFFECTIVE",
+        };
+      }),
     });
   } catch (e) {
     return toM7Response(e);

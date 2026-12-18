@@ -24,13 +24,17 @@ interface ParsedPoDraftLine {
   rawName: string;
   spec: string;
   pcs: number | null;
+  ea: number | null;
   orderQty: number;
   ct: number | null;
+  needsQtyReview: boolean;
+  qtyWarning: string | null;
   finishedItemCode: string;
   finishedItemName: string;
   finishedItemSpec: string;
   matched: boolean;
   matchReason: string;
+  bomStatus: "EFFECTIVE" | "PENDING" | "NONE";
   hasBom: boolean;
 }
 
@@ -43,6 +47,7 @@ interface ParsedPoDraft {
   dueDate: string;
   deliveryLocation: string;
   note: string;
+  warnings: string[];
   lines: ParsedPoDraftLine[];
 }
 
@@ -474,19 +479,33 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       if (!res.ok) throw new Error(json.message || "발주요청서 PDF 파싱 실패");
 
       const parsed = json as ParsedPoDraft;
-      setPdfDraft(parsed);
       if (parsed.orderNo) setPoNo(parsed.orderNo);
       if (parsed.orderDate) setOrderedOn(parsed.orderDate);
       if (parsed.dueDate) setDueDate(parsed.dueDate);
-      if (parsed.lines.length > 0) {
-        if (parsed.lines[0].finishedItemCode) setFgCode(parsed.lines[0].finishedItemCode);
-        setOrderQty(String(parsed.lines[0].orderQty));
+
+      if (parsed.lines.length === 0) {
+        setPdfDraft(null);
+        onNotify({
+          type: "err",
+          text:
+            parsed.warnings?.[0] ||
+            `발주요청서 PDF(${file.name})에서 품목 행을 찾지 못했습니다. 스캔 이미지 PDF이거나 지원되지 않는 표 형식입니다.`,
+        });
+        return;
       }
 
+      setPdfDraft(parsed);
+      if (parsed.lines[0].finishedItemCode) setFgCode(parsed.lines[0].finishedItemCode);
+      if (parsed.lines[0].orderQty > 0) setOrderQty(String(parsed.lines[0].orderQty));
+
       const matchedCount = parsed.lines.filter((l) => l.matched).length;
+      const qtyReviewCount = parsed.lines.filter((l) => l.needsQtyReview || l.orderQty <= 0).length;
       onNotify({
-        type: "ok",
-        text: `발주요청서 PDF 자동 추출 완료 (${parsed.orderNo || file.name}) — ${parsed.lines.length}개 품목 중 ${matchedCount}건 품번 자동 매칭됨. 확인 후 일괄 등록하세요.`,
+        type: qtyReviewCount > 0 ? "err" : "ok",
+        text:
+          qtyReviewCount > 0
+            ? `발주요청서 PDF 추출 완료 (${parsed.orderNo || file.name}) — ${qtyReviewCount}건의 EA 수량 확인이 필요합니다(PCS 자동 대입 안 함). 확인 후 등록하세요.`
+            : `발주요청서 PDF 자동 추출 완료 (${parsed.orderNo || file.name}) — ${parsed.lines.length}개 품목 중 ${matchedCount}건 품번 자동 매칭됨. 확인 후 일괄 등록하세요.`,
       });
     } catch (err) {
       onNotify({ type: "err", text: err instanceof Error ? err.message : "PDF 파싱 오류" });
@@ -1234,6 +1253,17 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                   </div>
                 </div>
 
+                {pdfDraft.warnings && pdfDraft.warnings.length > 0 && (
+                  <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                    <div className="space-y-0.5">
+                      {pdfDraft.warnings.map((w, wi) => (
+                        <div key={wi}>{w}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {pdfDraft.note && (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -1307,92 +1337,143 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {pdfDraft.lines.map((line, idx) => (
-                        <tr key={`${line.lineNo}-${idx}`}>
-                          <td className="px-2.5 py-2 font-mono text-slate-500">{idx + 1}</td>
-                          <td className="px-2.5 py-2">
-                            <div className="font-semibold text-slate-900">{line.rawName}</div>
-                            <div className="text-[11px] text-slate-500">{line.spec || "-"}</div>
-                          </td>
-                          <td className="px-2.5 py-2">
-                            <input
-                              type="text"
-                              list="m7-finished-items"
-                              value={line.finishedItemCode}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPdfDraft((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        lines: prev.lines.map((l, i) =>
-                                          i === idx ? { ...l, finishedItemCode: val, matched: Boolean(val.trim()) } : l
-                                        ),
-                                      }
-                                    : prev
-                                );
-                              }}
-                              placeholder="품번 입력/선택"
-                              className="w-40 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
-                              required
-                            />
-                            <div className="mt-0.5 text-[10px] text-slate-500">{line.matchReason}</div>
-                          </td>
-                          <td className="px-2.5 py-2 text-right">
-                            <input
-                              type="number"
-                              min={1}
-                              value={line.orderQty}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                setPdfDraft((prev) =>
-                                  prev
-                                    ? {
-                                        ...prev,
-                                        lines: prev.lines.map((l, i) =>
-                                          i === idx ? { ...l, orderQty: val } : l
-                                        ),
-                                      }
-                                    : prev
-                                );
-                              }}
-                              className="w-24 rounded border border-slate-300 px-2 py-1 text-right text-xs font-semibold"
-                              required
-                            />
-                          </td>
-                          <td className="px-2.5 py-2 text-right text-[11px] text-slate-600">
-                            {line.pcs ? `${line.pcs.toLocaleString("ko-KR")} pcs` : "-"}
-                            {line.ct ? ` / ${line.ct} CT` : ""}
-                          </td>
-                          <td className="px-2.5 py-2">
-                            {line.hasBom ? (
-                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                                BOM 연동
-                              </span>
-                            ) : (
-                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                                BOM 확인필요
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-2.5 py-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPdfDraft((prev) =>
-                                  prev
-                                    ? { ...prev, lines: prev.lines.filter((_, i) => i !== idx) }
-                                    : prev
+                      {pdfDraft.lines.map((line, idx) => {
+                        const codeTrim = line.finishedItemCode.trim();
+                        const liveBomStatus: "EFFECTIVE" | "PENDING" | "NONE" = !codeTrim
+                          ? "NONE"
+                          : (data?.bomVersions ?? []).some(
+                                (v) => v.finishedItemCode === codeTrim && v.status === "EFFECTIVE"
+                              )
+                            ? "EFFECTIVE"
+                            : (data?.bomVersions ?? []).some(
+                                  (v) =>
+                                    v.finishedItemCode === codeTrim &&
+                                    (v.status === "DRAFT" || v.status === "APPROVED")
                                 )
-                              }
-                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                              title="라인 삭제"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                              ? "PENDING"
+                              : line.bomStatus ?? "NONE";
+                        const invalidQty = !Number.isInteger(line.orderQty) || line.orderQty <= 0;
+
+                        return (
+                          <tr
+                            key={`${line.lineNo}-${idx}`}
+                            className={invalidQty || line.needsQtyReview ? "bg-amber-50/50" : undefined}
+                          >
+                            <td className="px-2.5 py-2 font-mono text-slate-500">{idx + 1}</td>
+                            <td className="px-2.5 py-2">
+                              <div className="font-semibold text-slate-900">{line.rawName}</div>
+                              <div className="text-[11px] text-slate-500">{line.spec || "-"}</div>
+                            </td>
+                            <td className="px-2.5 py-2">
+                              <input
+                                type="text"
+                                list="m7-finished-items"
+                                value={line.finishedItemCode}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setPdfDraft((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          lines: prev.lines.map((l, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...l,
+                                                  finishedItemCode: val,
+                                                  matched: Boolean(val.trim()),
+                                                  matchReason: val.trim() ? "수동 입력" : "품번 미입력",
+                                                }
+                                              : l
+                                          ),
+                                        }
+                                      : prev
+                                  );
+                                }}
+                                placeholder="품번 입력/선택"
+                                className="w-40 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                                required
+                              />
+                              <div className="mt-0.5 text-[10px] text-slate-500">{line.matchReason}</div>
+                            </td>
+                            <td className="px-2.5 py-2 text-right">
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                value={line.orderQty > 0 ? line.orderQty : ""}
+                                placeholder="EA 입력"
+                                onChange={(e) => {
+                                  const parsedNum = Number(e.target.value);
+                                  const nextQty = Number.isInteger(parsedNum) && parsedNum > 0 ? parsedNum : 0;
+                                  setPdfDraft((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          lines: prev.lines.map((l, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...l,
+                                                  orderQty: nextQty,
+                                                  needsQtyReview: nextQty <= 0,
+                                                  qtyWarning: nextQty > 0 ? null : l.qtyWarning,
+                                                }
+                                              : l
+                                          ),
+                                        }
+                                      : prev
+                                  );
+                                }}
+                                className={`w-24 rounded border px-2 py-1 text-right text-xs font-semibold ${
+                                  invalidQty
+                                    ? "border-rose-400 bg-rose-50 text-rose-900"
+                                    : "border-slate-300 bg-white"
+                                }`}
+                                required
+                              />
+                              {line.qtyWarning && (
+                                <div className="mt-0.5 max-w-[200px] text-left text-[10px] font-medium text-amber-800">
+                                  {line.qtyWarning}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-2.5 py-2 text-right text-[11px] text-slate-600">
+                              {line.pcs ? `${line.pcs.toLocaleString("ko-KR")} pcs` : "-"}
+                              {line.ct ? ` / ${line.ct} CT` : ""}
+                            </td>
+                            <td className="px-2.5 py-2">
+                              {liveBomStatus === "EFFECTIVE" ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                  적용중 BOM
+                                </span>
+                              ) : liveBomStatus === "PENDING" ? (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  미승인 BOM
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">
+                                  BOM 미등록
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-2.5 py-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPdfDraft((prev) =>
+                                    prev
+                                      ? { ...prev, lines: prev.lines.filter((_, i) => i !== idx) }
+                                      : prev
+                                  )
+                                }
+                                className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                title="라인 삭제"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1400,7 +1481,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="submit"
-                    disabled={loading || pdfDraft.lines.length === 0}
+                    disabled={
+                      loading ||
+                      pdfDraft.lines.length === 0 ||
+                      pdfDraft.lines.some(
+                        (l) => !l.finishedItemCode.trim() || !Number.isInteger(l.orderQty) || l.orderQty <= 0
+                      )
+                    }
                     className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-violet-700 disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />

@@ -7,13 +7,30 @@ export interface PoCatalogItem {
   kind: string;
 }
 
+export interface PdfCell {
+  text: string;
+  x: number;
+  xEnd: number;
+  xCenter: number;
+  y: number;
+}
+
+export interface PdfRow {
+  y: number;
+  cells: PdfCell[];
+}
+
 export interface ParsedPoLine {
   lineNo: number;
   rawName: string;
   spec: string;
   pcs: number | null;
+  /** Unit-box EA quantity ONLY. Never silently substituted with PCS. Null/0 means manual review required. */
+  ea: number | null;
   orderQty: number;
   ct: number | null;
+  needsQtyReview: boolean;
+  qtyWarning: string | null;
   finishedItemCode: string;
   finishedItemName: string;
   finishedItemSpec: string;
@@ -29,18 +46,26 @@ export interface ParsedPoPdf {
   dueDate: string;
   deliveryLocation: string;
   note: string;
+  warnings: string[];
   lines: ParsedPoLine[];
   rawRows: string[][];
 }
 
-function parseKoreanDate(text: string): string {
+function isValidCalendarDate(y: number, mo: number, d: number): boolean {
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+export function parseKoreanDate(text: string): string {
   // Matches "2023년 12 월 12 일", "2024. 02. 06", "2024-02-06", "2024/02/06"
   const m = text.match(/(\d{4})\s*[년.\-/]\s*(\d{1,2})\s*[월.\-/]\s*(\d{1,2})/);
   if (!m) return "";
-  const y = m[1];
-  const mo = m[2].padStart(2, "0");
-  const d = m[3].padStart(2, "0");
-  return `${y}-${mo}-${d}`;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!isValidCalendarDate(y, mo, d)) return "";
+  return `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 function parseIntCell(text: string | undefined): number | null {
@@ -49,6 +74,14 @@ function parseIntCell(text: string | undefined): number | null {
   if (!/^\d+$/.test(cleaned)) return null;
   const n = Number(cleaned);
   return Number.isSafeInteger(n) ? n : null;
+}
+
+function extractPackCount(spec: string | null | undefined): number | null {
+  if (!spec) return null;
+  const m = spec.match(/(\d+)\s*(?:pcs|p\b|개입|입)/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 
 function normalizeName(s: string): string {
@@ -80,7 +113,7 @@ function matchCatalogItem(
   const normSpec = normalizeSpec(spec);
   const nameTokens = normName.split(" ").filter(Boolean);
 
-  let best: { item: PoCatalogItem; score: number; reason: string } | null = null;
+  const candidates: Array<{ item: PoCatalogItem; score: number; reason: string }> = [];
 
   for (const item of catalog) {
     if (item.kind !== "FINISHED") continue;
@@ -100,7 +133,11 @@ function matchCatalogItem(
       continue;
     }
 
-    if (normSpec && itemNormSpec) {
+    if (normSpec) {
+      if (!itemNormSpec) {
+        // PDF specifies a pack size (e.g. 6pcs) but catalog item has no spec -> cannot safely auto-match
+        continue;
+      }
       if (itemNormSpec === normSpec) {
         score += 40;
         reasons.push(`규격(${normSpec}) 일치`);
@@ -115,55 +152,154 @@ function matchCatalogItem(
       reasons.push("국내 품번 우선");
     }
 
-    if (!best || score > best.score) {
-      best = { item, score, reason: reasons.join(" · ") };
-    }
+    candidates.push({ item, score, reason: reasons.join(" · ") });
   }
 
-  return best ? { item: best.item, reason: best.reason } : { item: null, reason: "미매칭 (수동 선택 필요)" };
+  if (candidates.length === 0) {
+    return { item: null, reason: "미매칭 (수동 선택 필요)" };
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const top = candidates[0];
+  const tied = candidates.filter((c) => c.score === top.score);
+  if (tied.length > 1) {
+    const codes = tied.map((c) => c.item.ecountCode).join(", ");
+    return { item: null, reason: `복수 후보 동점(${codes}) — 수동 선택 필요` };
+  }
+
+  return { item: top.item, reason: top.reason };
 }
 
-export async function extractPdfRows(bytes: Uint8Array): Promise<string[][]> {
+export async function extractPdfLayout(bytes: Uint8Array): Promise<PdfRow[]> {
   const pdf = await getDocumentProxy(new Uint8Array(bytes));
-  const allRows: string[][] = [];
+  const allRows: PdfRow[] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const tc = await page.getTextContent();
-    const items: Array<{ s: string; x: number; y: number }> = [];
+    const items: PdfCell[] = [];
 
     for (const raw of tc.items) {
       if (raw && typeof raw === "object" && "str" in raw && "transform" in raw) {
         const str = String((raw as { str: string }).str).trim();
         const tf = (raw as { transform: number[] }).transform;
+        const width =
+          "width" in raw && typeof (raw as { width: unknown }).width === "number"
+            ? (raw as { width: number }).width
+            : 0;
         if (str && Array.isArray(tf) && tf.length >= 6) {
-          items.push({ s: str, x: Math.round(tf[4]), y: Math.round(tf[5]) });
+          const x = Math.round(tf[4]);
+          const w = Math.max(0, Math.round(width));
+          const xEnd = x + w;
+          const xCenter = x + w / 2;
+          const y = Math.round(tf[5]);
+          items.push({ text: str, x, xEnd, xCenter, y });
         }
       }
     }
 
     items.sort((a, b) => (Math.abs(b.y - a.y) > 5 ? b.y - a.y : a.x - b.x));
 
-    const pageRows: Array<{ y: number; cells: Array<{ s: string; x: number }> }> = [];
+    const pageRows: PdfRow[] = [];
     for (const it of items) {
       const last = pageRows[pageRows.length - 1];
       if (last && Math.abs(last.y - it.y) <= 5) {
-        last.cells.push({ s: it.s, x: it.x });
+        last.cells.push(it);
       } else {
-        pageRows.push({ y: it.y, cells: [{ s: it.s, x: it.x }] });
+        pageRows.push({ y: it.y, cells: [it] });
       }
     }
 
     for (const row of pageRows) {
       row.cells.sort((a, b) => a.x - b.x);
-      allRows.push(row.cells.map((c) => c.s));
+      allRows.push(row);
     }
   }
 
   return allRows;
 }
 
-export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): ParsedPoPdf {
+export async function extractPdfRows(bytes: Uint8Array): Promise<string[][]> {
+  const layout = await extractPdfLayout(bytes);
+  return layout.map((r) => r.cells.map((c) => c.text));
+}
+
+type ColumnRole = "lineNo" | "name" | "spec" | "pcs" | "ea" | "ct" | "other";
+
+interface ColumnBand {
+  index: number;
+  role: ColumnRole;
+  headerText: string;
+  center: number;
+  minX: number;
+  maxX: number;
+}
+
+function classifyHeaderCell(text: string): ColumnRole {
+  const t = text.trim();
+  if (/^(?:순번|NO\.?|번호)$/i.test(t)) return "lineNo";
+  if (/품명|제품명/.test(t)) return "name";
+  if (/규격/.test(t)) return "spec";
+  if (/^PCS$|낱개/i.test(t)) return "pcs";
+  if (/^EA$|수량|발주수량/i.test(t)) return "ea";
+  if (/^CT$|카톤|박스/i.test(t)) return "ct";
+  return "other";
+}
+
+function buildColumnBands(headerRow: PdfRow): ColumnBand[] {
+  const sorted = [...headerRow.cells].sort((a, b) => a.xCenter - b.xCenter);
+  return sorted.map((cell, idx) => {
+    const prev = sorted[idx - 1];
+    const next = sorted[idx + 1];
+    const minX = prev ? (prev.xCenter + cell.xCenter) / 2 : Number.NEGATIVE_INFINITY;
+    const maxX = next ? (cell.xCenter + next.xCenter) / 2 : Number.POSITIVE_INFINITY;
+    return {
+      index: idx,
+      role: classifyHeaderCell(cell.text),
+      headerText: cell.text,
+      center: cell.xCenter,
+      minX,
+      maxX,
+    };
+  });
+}
+
+function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, string> {
+  const buckets: Record<ColumnRole, string[]> = {
+    lineNo: [],
+    name: [],
+    spec: [],
+    pcs: [],
+    ea: [],
+    ct: [],
+    other: [],
+  };
+
+  for (const cell of row.cells) {
+    let matchedBand = bands.find((b) => cell.xCenter >= b.minX && cell.xCenter < b.maxX);
+    if (!matchedBand && bands.length > 0) {
+      matchedBand = bands.reduce((best, cur) =>
+        Math.abs(cur.center - cell.xCenter) < Math.abs(best.center - cell.xCenter) ? cur : best
+      );
+    }
+    if (matchedBand) {
+      buckets[matchedBand.role].push(cell.text);
+    }
+  }
+
+  return {
+    lineNo: buckets.lineNo.join(" ").trim(),
+    name: buckets.name.join(" ").trim(),
+    spec: buckets.spec.join(" ").trim(),
+    pcs: buckets.pcs.join(" ").trim(),
+    ea: buckets.ea.join(" ").trim(),
+    ct: buckets.ct.join(" ").trim(),
+    other: buckets.other.join(" ").trim(),
+  };
+}
+
+export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[]): ParsedPoPdf {
+  const rawRows = layoutRows.map((r) => r.cells.map((c) => c.text));
   let orderNo = "";
   let customerName = "";
   let businessNo = "";
@@ -171,15 +307,16 @@ export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): Pars
   let dueDate = "";
   let deliveryLocation = "";
   const noteLines: string[] = [];
+  const warnings: string[] = [];
 
-  const fullText = rows.map((r) => r.join(" ")).join("\n");
+  const fullText = rawRows.map((r) => r.join(" ")).join("\n");
   const preferDomestic = /웨트러스트|등록번호|납품처|국내|오송|세종/.test(fullText);
 
   let tableHeaderIdx = -1;
-  let colMap = { lineNo: 0, name: 1, spec: 2, pcs: 3, ea: 4, ct: 5 };
+  let columnBands: ColumnBand[] = [];
 
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i];
+  for (let i = 0; i < rawRows.length; i++) {
+    const row = rawRows[i];
     const joined = row.join(" ");
 
     // Order number: "NO. novels-23-1212-01" or "발주번호 : ..."
@@ -229,42 +366,52 @@ export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): Pars
     }
 
     // Table header detection
-    if (tableHeaderIdx < 0 && row.some((c) => /품명/.test(c)) && row.some((c) => /규격|EA|수량|PCS/i.test(c))) {
+    if (tableHeaderIdx < 0 && row.some((c) => /품명|제품명/.test(c)) && row.some((c) => /규격|EA|수량|PCS/i.test(c))) {
       tableHeaderIdx = i;
-      const findCol = (re: RegExp, fallback: number) => {
-        const idx = row.findIndex((c) => re.test(c));
-        return idx >= 0 ? idx : fallback;
-      };
-      colMap = {
-        lineNo: findCol(/순번|NO/i, 0),
-        name: findCol(/품명|제품명/i, 1),
-        spec: findCol(/규격/i, 2),
-        pcs: findCol(/PCS/i, 3),
-        ea: findCol(/^EA$|수량|발주수량/i, 4),
-        ct: findCol(/^CT$|카톤|박스/i, 5),
-      };
+      columnBands = buildColumnBands(layoutRows[i]);
     }
+  }
+
+  const hasEaHeader = columnBands.some((b) => b.role === "ea");
+  if (tableHeaderIdx >= 0 && !hasEaHeader) {
+    warnings.push("PDF 표에 EA(단상자 수량) 열이 없습니다. PCS(낱개)는 자동 대입하지 않으므로 EA 수량을 직접 입력하세요.");
   }
 
   const lines: ParsedPoLine[] = [];
   if (tableHeaderIdx >= 0) {
-    for (let i = tableHeaderIdx + 1; i < rows.length; i++) {
-      const row = rows[i];
-      const joined = row.join(" ");
+    for (let i = tableHeaderIdx + 1; i < layoutRows.length; i++) {
+      const joined = rawRows[i].join(" ");
       if (/합계|납기요청일자|납품처|비고|결제조건/.test(joined)) break;
 
-      const lineNo = parseIntCell(row[colMap.lineNo]);
+      const mapped = mapRowToColumns(layoutRows[i], columnBands);
+      const lineNo = parseIntCell(mapped.lineNo);
       if (lineNo === null || lineNo <= 0) continue;
 
-      const rawName = (row[colMap.name] || "").trim();
-      const spec = (row[colMap.spec] || "").trim();
-      const pcs = parseIntCell(row[colMap.pcs]);
-      const ea = parseIntCell(row[colMap.ea]);
-      const ct = parseIntCell(row[colMap.ct]);
+      const rawName = mapped.name;
+      const spec = mapped.spec;
+      const pcs = parseIntCell(mapped.pcs);
+      const ea = hasEaHeader ? parseIntCell(mapped.ea) : null;
+      const ct = parseIntCell(mapped.ct);
 
-      // In Wettrust BOM/ProductionOrder, orderQty is in unit-box EA (fall back to pcs if ea missing)
-      const orderQty = ea ?? pcs ?? 0;
-      if (!rawName || orderQty <= 0) continue;
+      if (!rawName) continue;
+
+      // CRITICAL: Never silently substitute PCS (individual pieces) for EA (unit boxes)!
+      const orderQty = ea !== null && ea > 0 ? ea : 0;
+      let needsQtyReview = ea === null || ea <= 0;
+      let qtyWarning: string | null = null;
+
+      if (needsQtyReview) {
+        qtyWarning =
+          pcs !== null
+            ? `EA 수량 없음 (PCS ${pcs.toLocaleString("ko-KR")}은 낱개이므로 자동 대입 제외 — 단상자 EA 수량 직접 입력 필요)`
+            : "EA 수량 미확인 — 발주수량(EA)을 직접 입력하세요.";
+      } else if (ea !== null && pcs !== null) {
+        const packCount = extractPackCount(spec);
+        if (packCount !== null && ea * packCount !== pcs) {
+          needsQtyReview = true;
+          qtyWarning = `EA(${ea.toLocaleString("ko-KR")}) × ${packCount}pcs = ${(ea * packCount).toLocaleString("ko-KR")} ≠ PCS(${pcs.toLocaleString("ko-KR")}) — 수량 확인 필요`;
+        }
+      }
 
       const matched = matchCatalogItem(rawName, spec, catalog, preferDomestic);
       lines.push({
@@ -272,8 +419,11 @@ export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): Pars
         rawName,
         spec,
         pcs,
+        ea,
         orderQty,
         ct,
+        needsQtyReview,
+        qtyWarning,
         finishedItemCode: matched.item?.ecountCode ?? "",
         finishedItemName: matched.item?.name ?? rawName,
         finishedItemSpec: matched.item?.spec ?? spec,
@@ -281,6 +431,8 @@ export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): Pars
         matchReason: matched.reason,
       });
     }
+  } else {
+    warnings.push("발주 품목 표(품명·규격·EA 등)를 찾지 못했습니다. 스캔 이미지 PDF이거나 지원되지 않는 양식일 수 있습니다.");
   }
 
   return {
@@ -291,8 +443,9 @@ export function parsePoPdfRows(rows: string[][], catalog: PoCatalogItem[]): Pars
     dueDate,
     deliveryLocation,
     note: noteLines.join(" / "),
+    warnings,
     lines,
-    rawRows: rows,
+    rawRows,
   };
 }
 
@@ -300,6 +453,6 @@ export async function parsePoPdfBuffer(
   bytes: Uint8Array,
   catalog: PoCatalogItem[]
 ): Promise<ParsedPoPdf> {
-  const rows = await extractPdfRows(bytes);
-  return parsePoPdfRows(rows, catalog);
+  const layout = await extractPdfLayout(bytes);
+  return parsePoPdfLayout(layout, catalog);
 }
