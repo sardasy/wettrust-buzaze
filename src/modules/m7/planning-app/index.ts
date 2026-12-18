@@ -35,6 +35,10 @@ export interface PlanningStore {
   saveCompletion(c: Completion, postings: ConsumptionPosting[], issues: ReconIssue[], line: ProdLine): Promise<void>;
   postings(): Promise<ConsumptionPosting[]>;
   saveExport(batch: ExportBatch, postingIds: string[]): Promise<void>;
+  /** 트랜잭션 안에서 PENDING_EXPORT 전기를 행 잠금으로 선점해 단일 배치에 원자적으로 배정합니다. */
+  claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]>;
+  finalizeExport(batch: ExportBatch): Promise<void>;
+  releaseExportClaim(batchId: string): Promise<void>;
   getExport(id: string): Promise<ExportBatch | null>;
   confirmExport(id: string, by: string, at: Date): Promise<void>;
   latestStock(): Promise<StockSnapshot | null>;
@@ -133,12 +137,24 @@ export class PlanningApp {
     return { duplicate: false as const, completion, postings, issues };
   }
 
-  /** 차감 엑셀 만들기. ECOUNT에는 사람이 올립니다(FF-19). */
+  /** 차감 엑셀 만들기. ECOUNT에는 사람이 올립니다(FF-19). 동시 요청 시 이중 차감을 막기 위해 선점 트랜잭션을 사용합니다. */
   async exportDeductions(by: string) {
-    const r = await buildEcountExport(await this.d.store.postings(), this.d.newId(), by, this.d.now());
-    if (!r) return null;
-    await this.d.store.saveExport(r.batch, r.batch.postingIds);
-    return r.batch;
+    const batchId = this.d.newId();
+    const now = this.d.now();
+    const claimed = await this.d.store.claimPendingForExport(batchId, by, now);
+    if (claimed.length === 0) return null;
+    try {
+      const r = await buildEcountExport(claimed, batchId, by, now);
+      if (!r) {
+        await this.d.store.releaseExportClaim(batchId);
+        return null;
+      }
+      await this.d.store.finalizeExport(r.batch);
+      return r.batch;
+    } catch (err) {
+      await this.d.store.releaseExportClaim(batchId);
+      throw err;
+    }
   }
 
   async confirmExport(batchId: string, by: string) {

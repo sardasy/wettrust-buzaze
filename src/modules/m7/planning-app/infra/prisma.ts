@@ -312,11 +312,95 @@ export class PrismaPlanningStore implements PlanningStore {
       });
 
       if (postingIds.length > 0) {
-        await tx.consumptionPosting.updateMany({
-          where: { id: { in: postingIds } },
+        const updated = await tx.consumptionPosting.updateMany({
+          where: {
+            id: { in: postingIds },
+            status: "PENDING_EXPORT",
+            exportBatchId: null,
+          },
           data: { status: "EXPORTED", exportBatchId: batch.id },
         });
+        if (updated.count !== postingIds.length) {
+          throw new Error("CONCURRENT_EXPORT_CONFLICT");
+        }
       }
+    });
+  }
+
+  async claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]> {
+    return prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "ConsumptionPosting"
+        WHERE "status" = 'PENDING_EXPORT' AND "exportBatchId" IS NULL
+        ORDER BY "postedOn" ASC, "id" ASC
+        FOR UPDATE SKIP LOCKED
+      `;
+      if (locked.length === 0) return [];
+
+      const ids = locked.map((r) => r.id);
+      const rows = await tx.consumptionPosting.findMany({
+        where: { id: { in: ids } },
+        orderBy: [{ postedOn: "asc" }, { id: "asc" }],
+      });
+
+      await tx.ecountExportBatch.create({
+        data: {
+          id: batchId,
+          fileSha256: `pending:${batchId}`,
+          blobKey: `exports/${batchId}.xlsx`,
+          rowCount: rows.length,
+          createdBy: by,
+          createdAt: at,
+        },
+      });
+
+      await tx.consumptionPosting.updateMany({
+        where: {
+          id: { in: ids },
+          status: "PENDING_EXPORT",
+          exportBatchId: null,
+        },
+        data: {
+          status: "EXPORTED",
+          exportBatchId: batchId,
+        },
+      });
+
+      return rows.map((p) => ({
+        id: p.id,
+        completionId: p.completionId,
+        requirementLineId: p.requirementLineId,
+        materialItemCode: p.materialItemId,
+        warehouseCode: p.warehouseCode,
+        qty: dec(String(p.qtyStockUnit)),
+        unit: p.unit,
+        postingDate: fromDateOnlyUtc(p.postedOn),
+        status: "PENDING_EXPORT" as const,
+        exportBatchId: null,
+      }));
+    });
+  }
+
+  async finalizeExport(batch: ExportBatch): Promise<void> {
+    await prisma.ecountExportBatch.update({
+      where: { id: batch.id },
+      data: {
+        fileSha256: batch.fileSha256,
+        rowCount: batch.rowCount,
+      },
+    });
+  }
+
+  async releaseExportClaim(batchId: string): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await tx.consumptionPosting.updateMany({
+        where: { exportBatchId: batchId, status: "EXPORTED" },
+        data: { status: "PENDING_EXPORT", exportBatchId: null },
+      });
+      await tx.ecountExportBatch.deleteMany({
+        where: { id: batchId },
+      });
     });
   }
 

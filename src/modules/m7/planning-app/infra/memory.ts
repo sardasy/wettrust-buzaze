@@ -37,6 +37,35 @@ export class MemoryPlanningStore implements PlanningStore {
     const set = new Set(ids);
     this.postingList = this.postingList.map((p) => (set.has(p.id) ? { ...p, status: "EXPORTED" as const, exportBatchId: b.id } : p));
   }
+  async claimPendingForExport(batchId: string, by: string, at: Date): Promise<ConsumptionPosting[]> {
+    const pending = this.postingList.filter((p) => p.status === "PENDING_EXPORT" && p.exportBatchId === null);
+    if (pending.length === 0) return [];
+    const claimedIds = new Set(pending.map((p) => p.id));
+    this.exportList.push({
+      id: batchId,
+      fileSha256: `pending:${batchId}`,
+      postingIds: [...claimedIds],
+      rowCount: pending.length,
+      createdBy: by,
+      createdAt: at,
+      confirmedAt: null,
+      confirmedBy: null,
+      file: new Uint8Array(),
+    });
+    this.postingList = this.postingList.map((p) =>
+      claimedIds.has(p.id) ? { ...p, status: "EXPORTED" as const, exportBatchId: batchId } : p
+    );
+    return pending.map((p) => ({ ...p }));
+  }
+  async finalizeExport(batch: ExportBatch): Promise<void> {
+    this.exportList = this.exportList.map((b) => (b.id === batch.id ? batch : b));
+  }
+  async releaseExportClaim(batchId: string): Promise<void> {
+    this.postingList = this.postingList.map((p) =>
+      p.exportBatchId === batchId ? { ...p, status: "PENDING_EXPORT" as const, exportBatchId: null } : p
+    );
+    this.exportList = this.exportList.filter((b) => b.id !== batchId);
+  }
   async getExport(id: string) { return this.exportList.find((b) => b.id === id) ?? null; }
   async confirmExport(id: string, by: string, at: Date) {
     this.exportList = this.exportList.map((b) => (b.id === id ? { ...b, confirmedAt: at, confirmedBy: by } : b));

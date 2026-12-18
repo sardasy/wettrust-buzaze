@@ -209,4 +209,137 @@ describe("발주요청서 PDF 자동 파싱 (po-pdf-parser)", () => {
     expect(parseKoreanDate("2024. 02. 31")).toBe("");
     expect(parseKoreanDate("2024년 13월 01일")).toBe("");
   });
+
+  it("[P1] '수량(PCS)' 헤더는 EA가 아니라 PCS로 판별하고 낱개 수량을 EA에 대입하지 않는다", () => {
+    const layout: PdfRow[] = [
+      { page: 1, y: 700, cells: [makeCell("NO. test-pcs-header-01", 40, 700)] },
+      {
+        page: 1,
+        y: 560,
+        cells: [
+          makeCell("순번", 40, 560),
+          makeCell("품명", 120, 560),
+          makeCell("규격", 240, 560),
+          makeCell("수량(PCS)", 340, 560),
+          makeCell("CT", 440, 560),
+        ],
+      },
+      {
+        page: 1,
+        y: 540,
+        cells: [
+          makeCell("1", 40, 540),
+          makeCell("인클리어 VA", 120, 540),
+          makeCell("6pcs", 240, 540),
+          makeCell("34,560", 340, 540),
+          makeCell("60", 440, 540),
+        ],
+      },
+    ];
+
+    const parsed = parsePoPdfLayout(layout, SAMPLE_CATALOG);
+    expect(parsed.lines).toHaveLength(1);
+    expect(parsed.lines[0].pcs).toBe(34560);
+    expect(parsed.lines[0].ea).toBeNull();
+    expect(parsed.lines[0].orderQty).toBe(0);
+    expect(parsed.lines[0].needsQtyReview).toBe(true);
+    expect(parsed.lines[0].qtyWarning).toContain("자동 대입 제외");
+  });
+
+  it("[P1] 단위가 명시되지 않은 '수량' 헤더만 있을 때는 자동 대입하지 않고 수동 확인을 요구한다", () => {
+    const layout: PdfRow[] = [
+      {
+        page: 1,
+        y: 560,
+        cells: [
+          makeCell("순번", 40, 560),
+          makeCell("품명", 120, 560),
+          makeCell("규격", 240, 560),
+          makeCell("수량", 340, 560),
+        ],
+      },
+      {
+        page: 1,
+        y: 540,
+        cells: [
+          makeCell("1", 40, 540),
+          makeCell("인클리어 VA", 120, 540),
+          makeCell("6pcs", 240, 540),
+          makeCell("5,760", 340, 540),
+        ],
+      },
+    ];
+
+    const parsed = parsePoPdfLayout(layout, SAMPLE_CATALOG);
+    expect(parsed.lines).toHaveLength(1);
+    expect(parsed.lines[0].ea).toBeNull();
+    expect(parsed.lines[0].orderQty).toBe(0);
+    expect(parsed.lines[0].needsQtyReview).toBe(true);
+    expect(parsed.lines[0].qtyWarning).toContain("단위(EA/PCS)가 없어");
+  });
+
+  it("[P1] 페이지별 합계가 있는 다중 페이지 PDF에서 2페이지 품목까지 누락 없이 이어 읽는다", () => {
+    const layout: PdfRow[] = [
+      { page: 1, y: 700, cells: [makeCell("NO. multi-page-01", 40, 700)] },
+      {
+        page: 1,
+        y: 560,
+        cells: [
+          makeCell("순번", 40, 560),
+          makeCell("품명", 120, 560),
+          makeCell("규격", 240, 560),
+          makeCell("PCS", 320, 560),
+          makeCell("EA", 400, 560),
+          makeCell("CT", 480, 560),
+        ],
+      },
+      {
+        page: 1,
+        y: 540,
+        cells: [
+          makeCell("1", 40, 540),
+          makeCell("인클리어 VA", 120, 540),
+          makeCell("6pcs", 240, 540),
+          makeCell("34,560", 320, 540),
+          makeCell("5,760", 400, 540),
+          makeCell("60", 480, 540),
+        ],
+      },
+      { page: 1, y: 200, cells: [makeCell("합계", 120, 200), makeCell("5,760", 400, 200)] },
+      // Page 2 header & item
+      {
+        page: 2,
+        y: 700,
+        cells: [
+          makeCell("순번", 40, 700),
+          makeCell("품명", 120, 700),
+          makeCell("규격", 240, 700),
+          makeCell("PCS", 320, 700),
+          makeCell("EA", 400, 700),
+          makeCell("CT", 480, 700),
+        ],
+      },
+      {
+        page: 2,
+        y: 680,
+        cells: [
+          makeCell("2", 40, 680),
+          makeCell("인클리어 VA", 120, 680),
+          makeCell("12pcs", 240, 680),
+          makeCell("55,296", 320, 680),
+          makeCell("4,608", 400, 680),
+          makeCell("96", 480, 680),
+        ],
+      },
+      { page: 2, y: 200, cells: [makeCell("합계", 120, 200), makeCell("10,368", 400, 200)] },
+    ];
+
+    const parsed = parsePoPdfLayout(layout, SAMPLE_CATALOG);
+    expect(parsed.partialParseBlocked).toBe(false);
+    expect(parsed.lines).toHaveLength(2);
+    expect(parsed.lines[0].finishedItemCode).toBe("MKRIA00601A0");
+    expect(parsed.lines[0].orderQty).toBe(5760);
+    expect(parsed.lines[1].finishedItemCode).toBe("MKRIA01201A0");
+    expect(parsed.lines[1].orderQty).toBe(4608);
+  });
 });

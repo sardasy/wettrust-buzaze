@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { verifyM7RequestSession } from "@/lib/m7-session";
 import { APPROVAL_SCOPE, type BomService } from "../../bom";
 import { createPrismaBomRuntime } from "../../bom/infra/prisma";
 import { PlanningApp } from "..";
@@ -47,12 +48,12 @@ export function getM7(opts: { now?: () => Date; newId?: () => string } = {}): M7
 }
 
 /**
- * Resolves the acting user ID from `x-m7-user-id` header (for role-based approval separation FF-02).
- * Replace with SSO/session lookup when authentication is connected.
+ * Resolves the acting user ID strictly from a server-verified HMAC-signed HttpOnly session cookie
+ * (or server-configured SSO proxy secret). Client-supplied headers like `x-m7-user-id` are NEVER trusted.
  */
 export async function currentUserId(req: Request): Promise<string | null> {
-  const fromHeader = req.headers.get("x-m7-user-id")?.trim();
-  return fromHeader ? fromHeader : null;
+  const session = verifyM7RequestSession(req);
+  return session ? session.userId : null;
 }
 
 export async function requireM7User(req: Request): Promise<string | Response> {
@@ -60,7 +61,7 @@ export async function requireM7User(req: Request): Promise<string | Response> {
   return (
     id ??
     Response.json(
-      { code: "UNAUTHENTICATED", message: "로그인이 필요합니다 (x-m7-user-id 헤더 누락)" },
+      { code: "UNAUTHENTICATED", message: "로그인이 필요합니다 (유효한 M7 서버 세션 없음)" },
       { status: 401 }
     )
   );

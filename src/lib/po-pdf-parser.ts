@@ -16,6 +16,7 @@ export interface PdfCell {
 }
 
 export interface PdfRow {
+  page?: number;
   y: number;
   cells: PdfCell[];
 }
@@ -47,6 +48,7 @@ export interface ParsedPoPdf {
   deliveryLocation: string;
   note: string;
   warnings: string[];
+  partialParseBlocked: boolean;
   lines: ParsedPoLine[];
   rawRows: string[][];
 }
@@ -212,7 +214,7 @@ export async function extractPdfLayout(bytes: Uint8Array): Promise<PdfRow[]> {
 
     for (const row of pageRows) {
       row.cells.sort((a, b) => a.x - b.x);
-      allRows.push(row);
+      allRows.push({ page: p, y: row.y, cells: row.cells });
     }
   }
 
@@ -224,7 +226,7 @@ export async function extractPdfRows(bytes: Uint8Array): Promise<string[][]> {
   return layout.map((r) => r.cells.map((c) => c.text));
 }
 
-type ColumnRole = "lineNo" | "name" | "spec" | "pcs" | "ea" | "ct" | "other";
+type ColumnRole = "lineNo" | "name" | "spec" | "pcs" | "ea" | "ct" | "qtyAmbiguous" | "other";
 
 interface ColumnBand {
   index: number;
@@ -240,9 +242,15 @@ function classifyHeaderCell(text: string): ColumnRole {
   if (/^(?:순번|NO\.?|번호)$/i.test(t)) return "lineNo";
   if (/품명|제품명/.test(t)) return "name";
   if (/규격/.test(t)) return "spec";
-  if (/^PCS$|낱개/i.test(t)) return "pcs";
-  if (/^EA$|수량|발주수량/i.test(t)) return "ea";
-  if (/^CT$|카톤|박스/i.test(t)) return "ct";
+
+  // Unit-priority check FIRST: e.g. "수량(PCS)", "발주수량 (PCS)" MUST be classified as PCS, NEVER EA!
+  if (/(?:^|[^a-z])pcs(?:$|[^a-z])|낱개|개입수/i.test(t)) return "pcs";
+  if (/(?:^|[^a-z])(?:ct|ctn)(?:$|[^a-z])|카톤|박스/i.test(t)) return "ct";
+  if (/(?:^|[^a-z])ea(?:$|[^a-z])|단상자/i.test(t)) return "ea";
+
+  // Quantity header with NO explicit unit (e.g. "수량", "발주수량") -> ambiguous, requires manual confirmation!
+  if (/수량|발주수량|qty/i.test(t)) return "qtyAmbiguous";
+
   return "other";
 }
 
@@ -272,6 +280,7 @@ function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, s
     pcs: [],
     ea: [],
     ct: [],
+    qtyAmbiguous: [],
     other: [],
   };
 
@@ -294,8 +303,20 @@ function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, s
     pcs: buckets.pcs.join(" ").trim(),
     ea: buckets.ea.join(" ").trim(),
     ct: buckets.ct.join(" ").trim(),
+    qtyAmbiguous: buckets.qtyAmbiguous.join(" ").trim(),
     other: buckets.other.join(" ").trim(),
   };
+}
+
+function isTableHeaderRow(row: string[]): boolean {
+  return (
+    row.some((c) => /품명|제품명/.test(c)) &&
+    row.some((c) => /규격|EA|수량|PCS|QTY/i.test(c))
+  );
+}
+
+function isTableBoundaryRow(joined: string): boolean {
+  return /합계|소계|납기(?:요청)?일자|납품처|비고|결제조건/.test(joined);
 }
 
 export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[]): ParsedPoPdf {
@@ -308,36 +329,31 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
   let deliveryLocation = "";
   const noteLines: string[] = [];
   const warnings: string[] = [];
+  let partialParseBlocked = false;
 
   const fullText = rawRows.map((r) => r.join(" ")).join("\n");
   const preferDomestic = /웨트러스트|등록번호|납품처|국내|오송|세종/.test(fullText);
 
-  let tableHeaderIdx = -1;
-  let columnBands: ColumnBand[] = [];
-
+  // Pass 1: Extract document-level metadata across all pages
   for (let i = 0; i < rawRows.length; i++) {
     const row = rawRows[i];
     const joined = row.join(" ");
 
-    // Order number: "NO. novels-23-1212-01" or "발주번호 : ..."
     if (!orderNo) {
       const m = joined.match(/(?:NO\.?|발주번호)\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9\-_/.]+)/i);
       if (m) orderNo = m[1].trim();
     }
 
-    // Order date: "발행일자 : 2023년 12 월 12 일" or "발주일자 ..."
     if (!orderDate && /발행일자|발주일자/.test(joined)) {
       const d = parseKoreanDate(joined);
       if (d) orderDate = d;
     }
 
-    // Business registration number
     if (!businessNo && /등록번호/.test(joined)) {
       const m = joined.match(/(\d{3}\s*-\s*\d{2}\s*-\s*\d{5})/);
       if (m) businessNo = m[1].replace(/\s+/g, "");
     }
 
-    // Customer name: "상호 ㈜노블스"
     if (!customerName) {
       const sanghoIdx = row.findIndex((c) => /^상호$/.test(c));
       if (sanghoIdx >= 0 && row[sanghoIdx + 1]) {
@@ -345,13 +361,11 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       }
     }
 
-    // Due date: "납기요청일자 2024. 02. 06"
     if (!dueDate && /납기(?:요청)?일자|납기일/.test(joined)) {
       const d = parseKoreanDate(joined);
       if (d) dueDate = d;
     }
 
-    // Delivery location: "납품처 오송 파이온텍 창고"
     if (!deliveryLocation) {
       const locIdx = row.findIndex((c) => /^납품처$/.test(c));
       if (locIdx >= 0 && row[locIdx + 1]) {
@@ -359,79 +373,146 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       }
     }
 
-    // Note: "비고 ※ ..."
     const noteIdx = row.findIndex((c) => /^비고$/.test(c));
     if (noteIdx >= 0 && row.length > noteIdx + 1) {
       noteLines.push(row.slice(noteIdx + 1).join(" ").trim());
     }
-
-    // Table header detection
-    if (tableHeaderIdx < 0 && row.some((c) => /품명|제품명/.test(c)) && row.some((c) => /규격|EA|수량|PCS/i.test(c))) {
-      tableHeaderIdx = i;
-      columnBands = buildColumnBands(layoutRows[i]);
-    }
   }
 
-  const hasEaHeader = columnBands.some((b) => b.role === "ea");
-  if (tableHeaderIdx >= 0 && !hasEaHeader) {
-    warnings.push("PDF 표에 EA(단상자 수량) 열이 없습니다. PCS(낱개)는 자동 대입하지 않으므로 EA 수량을 직접 입력하세요.");
-  }
-
+  // Pass 2: Extract table lines across ALL pages (never stop at page subtotals!)
   const lines: ParsedPoLine[] = [];
-  if (tableHeaderIdx >= 0) {
-    for (let i = tableHeaderIdx + 1; i < layoutRows.length; i++) {
-      const joined = rawRows[i].join(" ");
-      if (/합계|납기요청일자|납품처|비고|결제조건/.test(joined)) break;
+  let inTable = false;
+  let seenAnyHeader = false;
+  let columnBands: ColumnBand[] = [];
+  let hasEaHeader = false;
+  let hasAmbiguousQtyHeader = false;
+  let ambiguousHeaderLabel = "";
+  let missingEaWarningAdded = false;
+  let ambiguousQtyWarningAdded = false;
 
-      const mapped = mapRowToColumns(layoutRows[i], columnBands);
-      const lineNo = parseIntCell(mapped.lineNo);
-      if (lineNo === null || lineNo <= 0) continue;
+  for (let i = 0; i < layoutRows.length; i++) {
+    const row = rawRows[i];
+    const joined = row.join(" ");
 
-      const rawName = mapped.name;
-      const spec = mapped.spec;
-      const pcs = parseIntCell(mapped.pcs);
-      const ea = hasEaHeader ? parseIntCell(mapped.ea) : null;
-      const ct = parseIntCell(mapped.ct);
+    if (isTableHeaderRow(row)) {
+      seenAnyHeader = true;
+      inTable = true;
+      columnBands = buildColumnBands(layoutRows[i]);
+      hasEaHeader = columnBands.some((b) => b.role === "ea");
+      const ambigBand = columnBands.find((b) => b.role === "qtyAmbiguous");
+      hasAmbiguousQtyHeader = Boolean(ambigBand);
+      ambiguousHeaderLabel = ambigBand?.headerText ?? "수량";
 
-      if (!rawName) continue;
-
-      // CRITICAL: Never silently substitute PCS (individual pieces) for EA (unit boxes)!
-      const orderQty = ea !== null && ea > 0 ? ea : 0;
-      let needsQtyReview = ea === null || ea <= 0;
-      let qtyWarning: string | null = null;
-
-      if (needsQtyReview) {
-        qtyWarning =
-          pcs !== null
-            ? `EA 수량 없음 (PCS ${pcs.toLocaleString("ko-KR")}은 낱개이므로 자동 대입 제외 — 단상자 EA 수량 직접 입력 필요)`
-            : "EA 수량 미확인 — 발주수량(EA)을 직접 입력하세요.";
-      } else if (ea !== null && pcs !== null) {
-        const packCount = extractPackCount(spec);
-        if (packCount !== null && ea * packCount !== pcs) {
-          needsQtyReview = true;
-          qtyWarning = `EA(${ea.toLocaleString("ko-KR")}) × ${packCount}pcs = ${(ea * packCount).toLocaleString("ko-KR")} ≠ PCS(${pcs.toLocaleString("ko-KR")}) — 수량 확인 필요`;
-        }
+      if (!hasEaHeader && !missingEaWarningAdded) {
+        missingEaWarningAdded = true;
+        warnings.push(
+          hasAmbiguousQtyHeader
+            ? `PDF 표에 단위가 명시된 EA 열이 없고 '${ambiguousHeaderLabel}' 열만 존재합니다. 낱개(PCS) 혼동을 막기 위해 EA 수량을 직접 확인·입력하세요.`
+            : "PDF 표에 EA(단상자 수량) 열이 없습니다. PCS(낱개)는 자동 대입하지 않으므로 EA 수량을 직접 입력하세요."
+        );
       }
-
-      const matched = matchCatalogItem(rawName, spec, catalog, preferDomestic);
-      lines.push({
-        lineNo,
-        rawName,
-        spec,
-        pcs,
-        ea,
-        orderQty,
-        ct,
-        needsQtyReview,
-        qtyWarning,
-        finishedItemCode: matched.item?.ecountCode ?? "",
-        finishedItemName: matched.item?.name ?? rawName,
-        finishedItemSpec: matched.item?.spec ?? spec,
-        matched: Boolean(matched.item),
-        matchReason: matched.reason,
-      });
+      if (hasAmbiguousQtyHeader && !hasEaHeader && !ambiguousQtyWarningAdded) {
+        ambiguousQtyWarningAdded = true;
+      }
+      continue;
     }
-  } else {
+
+    if (inTable && isTableBoundaryRow(joined)) {
+      // End current table section (e.g. page subtotal) but keep scanning subsequent pages!
+      inTable = false;
+      continue;
+    }
+
+    if (!inTable) {
+      // Detect orphaned numbered item rows that appear after a subtotal without a repeated header
+      if (seenAnyHeader && columnBands.length > 0 && !isTableBoundaryRow(joined)) {
+        const probe = mapRowToColumns(layoutRows[i], columnBands);
+        const probeLineNo = parseIntCell(probe.lineNo);
+        const prevPage = i > 0 ? layoutRows[i - 1]?.page : undefined;
+        const curPage = layoutRows[i].page;
+        const looksLikeItemRow =
+          probeLineNo !== null &&
+          probeLineNo > 0 &&
+          Boolean(probe.name) &&
+          (parseIntCell(probe.ea) !== null ||
+            parseIntCell(probe.pcs) !== null ||
+            parseIntCell(probe.qtyAmbiguous) !== null);
+
+        if (looksLikeItemRow) {
+          if (curPage !== undefined && prevPage !== undefined && curPage > prevPage) {
+            // Continuation on a new page without repeated header -> resume table with prior columnBands
+            inTable = true;
+          } else {
+            partialParseBlocked = true;
+            if (!warnings.some((w) => w.includes("합계 행 이후"))) {
+              warnings.push(
+                "합계 행 이후에 추가 품목으로 보이는 행이 감지되어 일부만 읽혔을 수 있습니다. PDF 원본을 확인하세요."
+              );
+            }
+            continue;
+          }
+        } else {
+          continue;
+        }
+      } else {
+        continue;
+      }
+    }
+
+    const mapped = mapRowToColumns(layoutRows[i], columnBands);
+    const lineNo = parseIntCell(mapped.lineNo);
+    if (lineNo === null || lineNo <= 0) continue;
+
+    const rawName = mapped.name;
+    const spec = mapped.spec;
+    const pcs = parseIntCell(mapped.pcs);
+    const ea = hasEaHeader ? parseIntCell(mapped.ea) : null;
+    const ambigQty = !hasEaHeader && hasAmbiguousQtyHeader ? parseIntCell(mapped.qtyAmbiguous) : null;
+    const ct = parseIntCell(mapped.ct);
+
+    if (!rawName) continue;
+
+    // CRITICAL: Never silently substitute PCS (individual pieces) or unit-less quantity for EA!
+    const orderQty = ea !== null && ea > 0 ? ea : 0;
+    let needsQtyReview = ea === null || ea <= 0;
+    let qtyWarning: string | null = null;
+
+    if (needsQtyReview) {
+      if (ambigQty !== null) {
+        qtyWarning = `헤더('${ambiguousHeaderLabel}')에 단위(EA/PCS)가 없어 자동 대입 제외 (추출값 ${ambigQty.toLocaleString("ko-KR")} — 단상자 EA 수량 직접 입력 필요)`;
+      } else if (pcs !== null) {
+        qtyWarning = `EA 수량 없음 (PCS ${pcs.toLocaleString("ko-KR")}은 낱개이므로 자동 대입 제외 — 단상자 EA 수량 직접 입력 필요)`;
+      } else {
+        qtyWarning = "EA 수량 미확인 — 발주수량(EA)을 직접 입력하세요.";
+      }
+    } else if (ea !== null && pcs !== null) {
+      const packCount = extractPackCount(spec);
+      if (packCount !== null && ea * packCount !== pcs) {
+        needsQtyReview = true;
+        qtyWarning = `EA(${ea.toLocaleString("ko-KR")}) × ${packCount}pcs = ${(ea * packCount).toLocaleString("ko-KR")} ≠ PCS(${pcs.toLocaleString("ko-KR")}) — 수량 확인 필요`;
+      }
+    }
+
+    const matched = matchCatalogItem(rawName, spec, catalog, preferDomestic);
+    lines.push({
+      lineNo,
+      rawName,
+      spec,
+      pcs,
+      ea,
+      orderQty,
+      ct,
+      needsQtyReview,
+      qtyWarning,
+      finishedItemCode: matched.item?.ecountCode ?? "",
+      finishedItemName: matched.item?.name ?? rawName,
+      finishedItemSpec: matched.item?.spec ?? spec,
+      matched: Boolean(matched.item),
+      matchReason: matched.reason,
+    });
+  }
+
+  if (!seenAnyHeader) {
     warnings.push("발주 품목 표(품명·규격·EA 등)를 찾지 못했습니다. 스캔 이미지 PDF이거나 지원되지 않는 양식일 수 있습니다.");
   }
 
@@ -444,6 +525,7 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
     deliveryLocation,
     note: noteLines.join(" / "),
     warnings,
+    partialParseBlocked,
     lines,
     rawRows,
   };
