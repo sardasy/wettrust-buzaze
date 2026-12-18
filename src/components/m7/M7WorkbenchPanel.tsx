@@ -212,6 +212,8 @@ interface M7Overview {
       projectedStock: string;
       openPurchase: string;
       netRequirement: string;
+      sejongUsableQty?: string;
+      transferSuggestedQty?: string;
       suggestedQty: string;
       needDate: string | null;
       orderByDate: string | null;
@@ -2353,12 +2355,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                     </th>
                     <th className="px-3 py-2">자재 품번</th>
                     <th className="px-3 py-2">원인 완제품</th>
-                    <th className="px-3 py-2">제조소</th>
+                    <th className="px-3 py-2">납품 제조소</th>
                     <th className="px-3 py-2 text-right">잔여 소요</th>
-                    <th className="px-3 py-2 text-right">예상 재고</th>
-                    <th className="px-3 py-2 text-right">미입고 사급(입고기준)</th>
-                    <th className="px-3 py-2 text-right">순소요</th>
-                    <th className="px-3 py-2 text-right">발주 권고</th>
+                    <th className="px-3 py-2 text-right">제조소 예상재고</th>
+                    <th className="px-3 py-2 text-right">미입고 사급</th>
+                    <th className="px-3 py-2 text-right">세종 가용재고</th>
+                    <th className="px-3 py-2 text-right">이동 권고</th>
+                    <th className="px-3 py-2 text-right">신규 발주 권고</th>
                     <th className="px-3 py-2">필요일 / 발주마감</th>
                     <th className="px-3 py-2">발주 업체 / 전환</th>
                   </tr>
@@ -2366,7 +2369,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 <tbody className="divide-y divide-slate-100">
                   {!data?.latestMrpRun || filteredMrpLines.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="px-4 py-8 text-center text-slate-400">
+                      <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
                         {q
                           ? "검색 조건에 맞는 MRP 자재가 없습니다."
                           : '실행된 MRP 결과가 없습니다. 생산발주 라인을 확정한 뒤 "MRP 소요량 네팅 실행"을 누르세요.'}
@@ -2423,8 +2426,11 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                         <td className="px-3 py-2 text-right font-semibold text-indigo-700">
                           {Number(l.openPurchase).toLocaleString("ko-KR")}
                         </td>
-                        <td className="px-3 py-2 text-right font-bold text-rose-700">
-                          {Number(l.netRequirement).toLocaleString("ko-KR")}
+                        <td className="px-3 py-2 text-right font-mono text-slate-700">
+                          {Number(l.sejongUsableQty ?? 0).toLocaleString("ko-KR")}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-sky-700">
+                          {Number(l.transferSuggestedQty ?? 0).toLocaleString("ko-KR")}
                         </td>
                         <td className="px-3 py-2 text-right font-bold text-violet-700">
                           {Number(l.suggestedQty).toLocaleString("ko-KR")}

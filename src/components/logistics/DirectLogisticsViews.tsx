@@ -1,0 +1,981 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRightLeft,
+  CheckCircle2,
+  ClipboardCheck,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  RefreshCw,
+  Truck,
+  Upload,
+} from "lucide-react";
+
+function useEnsureM7Session() {
+  useEffect(() => {
+    fetch("/api/m7/auth/session", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (s && !s.authenticated && s.demoLoginEnabled) {
+          void fetch("/api/m7/auth/session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: "scm-staff" }),
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
+}
+
+/* ============================================================================
+ * 1. 물류관리 > 창고이동 (세종 → 제조소) + ECOUNT 창고이동 엑셀
+ * ==========================================================================*/
+interface TransferRec {
+  mrpRunLineId: string;
+  materialItemCode: string;
+  materialItemName: string;
+  unit: string;
+  manufacturerId: string;
+  manufacturerName: string;
+  toWarehouseCode: string;
+  sejongUsableQty: string;
+  transferSuggestedQty: string;
+  needDate: string | null;
+  alreadyCreated: boolean;
+}
+
+interface TransferItem {
+  id: string;
+  transferNo: string;
+  fromWarehouseCode: string;
+  toWarehouseCode: string;
+  manufacturerName: string;
+  materialItemCode: string;
+  materialItemName: string | null;
+  qty: string;
+  unit: string;
+  transferDate: string;
+  status: string;
+  note: string | null;
+}
+
+export function WarehouseTransferPanel() {
+  useEnsureM7Session();
+  const [transfers, setTransfers] = useState<TransferItem[]>([]);
+  const [recs, setRecs] = useState<TransferRec[]>([]);
+  const [mfrs, setMfrs] = useState<{ id: string; code: string; name: string; ecountWarehouseCode: string }[]>([]);
+  const [selectedRecs, setSelectedRecs] = useState<Set<string>>(new Set());
+  const [manualMfrId, setManualMfrId] = useState("");
+  const [manualCode, setManualCode] = useState("");
+  const [manualQty, setManualQty] = useState("");
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/m7/transfers", { cache: "no-store" });
+    if (!res.ok) return;
+    const j = await res.json();
+    setTransfers(j.transfers ?? []);
+    setRecs(j.recommendations ?? []);
+    setMfrs(j.manufacturers ?? []);
+    setManualMfrId((prev) => prev || j.manufacturers?.[0]?.id || "");
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleCreateFromMrp = async () => {
+    if (selectedRecs.size === 0) return;
+    setLoading(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/m7/transfers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mrpRunLineIds: [...selectedRecs] }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.message || "창고이동 지시 생성 실패");
+      setNotice({ type: "ok", text: `세종→제조소 창고이동 지시 ${j.created?.length ?? 0}건 생성 완료 (중복 제외 ${j.skipped ?? 0}건).` });
+      setSelectedRecs(new Set());
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "생성 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleManualCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/m7/transfers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          manual: { manufacturerId: manualMfrId, materialItemCode: manualCode, qty: Number(manualQty) },
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.message || "수동 창고이동 등록 실패");
+      setManualCode("");
+      setManualQty("");
+      setNotice({ type: "ok", text: "세종→제조소 창고이동 지시가 등록되었습니다." });
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "등록 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleExportEcount = async () => {
+    setLoading(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/m7/transfers/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.message || "ECOUNT 창고이동 엑셀 생성 실패");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `ECOUNT_창고이동_세종_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice({ type: "ok", text: "ECOUNT 창고이동 엑셀(.xlsx) 다운로드 완료." });
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "내보내기 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <ArrowRightLeft className="h-4 w-4 text-indigo-600" />
+              세종(W-SJ) → 제조소(뉴앤뉴·다이아제약) 창고이동
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              파이온텍 3PL 계약 해지 후 세종 보관창고의 사용가능 재고를 제조소로 이동하고 ECOUNT 창고이동 엑셀을 생성합니다.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || selectedRecs.size === 0}
+              onClick={handleCreateFromMrp}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              MRP 이동 권고 {selectedRecs.size}건 지시 생성
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={handleExportEcount}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              ECOUNT 창고이동 엑셀 (.xlsx)
+            </button>
+          </div>
+        </div>
+
+        {notice && (
+          <div
+            className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
+              notice.type === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+
+        {/* MRP Transfer Recommendations */}
+        <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+              <tr>
+                <th className="w-8 px-3 py-2">선택</th>
+                <th className="px-3 py-2">자재</th>
+                <th className="px-3 py-2">입고 제조소(창고)</th>
+                <th className="px-3 py-2 text-right">세종 가용재고</th>
+                <th className="px-3 py-2 text-right">이동 권고</th>
+                <th className="px-3 py-2">필요일</th>
+                <th className="px-3 py-2">상태</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {recs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-400">
+                    현재 MRP 기준 세종→제조소 이동 권고가 없습니다. (세종 창고 현재고 반영 후 MRP 실행 시 자동 표시)
+                  </td>
+                </tr>
+              ) : (
+                recs.map((r) => (
+                  <tr key={r.mrpRunLineId}>
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        disabled={r.alreadyCreated}
+                        checked={selectedRecs.has(r.mrpRunLineId)}
+                        onChange={(e) =>
+                          setSelectedRecs((prev) => {
+                            const next = new Set(prev);
+                            if (e.target.checked) next.add(r.mrpRunLineId);
+                            else next.delete(r.mrpRunLineId);
+                            return next;
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-slate-900">{r.materialItemName}</div>
+                      <div className="font-mono text-[10px] text-slate-500">{r.materialItemCode}</div>
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.manufacturerName} ({r.toWarehouseCode})
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">{Number(r.sejongUsableQty).toLocaleString("ko-KR")}</td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-indigo-700">
+                      {Number(r.transferSuggestedQty).toLocaleString("ko-KR")} {r.unit}
+                    </td>
+                    <td className="px-3 py-2 font-mono">{r.needDate ?? "-"}</td>
+                    <td className="px-3 py-2">
+                      {r.alreadyCreated ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">지시 생성됨</span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">대기</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Manual transfer form */}
+        <form onSubmit={handleManualCreate} className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 sm:grid-cols-4">
+          <select
+            value={manualMfrId}
+            onChange={(e) => setManualMfrId(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            required
+          >
+            {mfrs.map((m) => (
+              <option key={m.id} value={m.id}>
+                입고처: {m.name} ({m.ecountWarehouseCode})
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            value={manualCode}
+            onChange={(e) => setManualCode(e.target.value)}
+            placeholder="품목코드 (예: WT0001)"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+            required
+          />
+          <input
+            type="number"
+            min={1}
+            value={manualQty}
+            onChange={(e) => setManualQty(e.target.value)}
+            placeholder="이동 수량"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            required
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-50"
+          >
+            수동 창고이동 추가
+          </button>
+        </form>
+      </div>
+
+      {/* Transfer history */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="border-b border-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700">
+          창고이동 지시 이력 ({transfers.length}건)
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+              <tr>
+                <th className="px-3 py-2">이동번호</th>
+                <th className="px-3 py-2">일자</th>
+                <th className="px-3 py-2">출하 → 입고 창고</th>
+                <th className="px-3 py-2">품목</th>
+                <th className="px-3 py-2 text-right">수량</th>
+                <th className="px-3 py-2">상태</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {transfers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
+                    등록된 창고이동 이력이 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                transfers.map((t) => (
+                  <tr key={t.id}>
+                    <td className="px-3 py-2 font-mono font-semibold">{t.transferNo}</td>
+                    <td className="px-3 py-2 font-mono">{t.transferDate}</td>
+                    <td className="px-3 py-2 font-mono">
+                      {t.fromWarehouseCode} → {t.toWarehouseCode} ({t.manufacturerName})
+                    </td>
+                    <td className="px-3 py-2">
+                      {t.materialItemName ?? t.materialItemCode} <span className="font-mono text-[10px] text-slate-400">({t.materialItemCode})</span>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold">
+                      {Number(t.qty).toLocaleString("ko-KR")} {t.unit}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${t.status === "EXPORTED" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800"}`}>
+                        {t.status === "EXPORTED" ? "엑셀 내보냄" : "지시됨"}
+                      </span>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 2. 물류관리 > 출하보고 변환 (제조소 출하보고 → ECOUNT 판매출고 엑셀)
+ * ==========================================================================*/
+interface ShipmentBatchView {
+  id: string;
+  fileName: string;
+  manufacturerCode: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  totalLines: number;
+  unmappedCount: number;
+  totalQty: number;
+  lines: {
+    id: string;
+    lineNo: number;
+    shipDate: string;
+    customerName: string;
+    linkedOrderNo: string | null;
+    rawItemCode: string | null;
+    rawItemName: string;
+    ecountItemCode: string | null;
+    matched: boolean;
+    qty: string;
+    unit: string;
+    lotNo: string | null;
+    orderedQty: number | null;
+    cumulativeShippedQty: number | null;
+  }[];
+}
+
+export function ShipmentReportPanel() {
+  useEnsureM7Session();
+  const [batches, setBatches] = useState<ShipmentBatchView[]>([]);
+  const [mfrs, setMfrs] = useState<{ code: string; name: string }[]>([]);
+  const [mfrCode, setMfrCode] = useState("NEWNNEW");
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/m7/shipments", { cache: "no-store" });
+    if (!res.ok) return;
+    const j = await res.json();
+    setBatches(j.batches ?? []);
+    setMfrs(j.manufacturers ?? []);
+    if (j.manufacturers?.length) setMfrCode((p) => p || j.manufacturers[0].code);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setLoading(true);
+    setNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("manufacturerCode", mfrCode);
+      const res = await fetch("/api/m7/shipments", { method: "POST", body: fd });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.message || "출하보고 업로드 실패");
+      setNotice({
+        type: j.batch?.unmappedCount > 0 ? "err" : "ok",
+        text: j.duplicate
+          ? `동일한 출하보고 파일이 이미 등록되어 있습니다 (${file.name}) — 중복 전표 0건.`
+          : `출하보고 ${j.batch.lines.length}행 등록 완료${j.batch.unmappedCount > 0 ? ` (미매핑 품목 ${j.batch.unmappedCount}건 — 매핑 전 엑셀 변환 차단)` : ""}.`,
+      });
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "업로드 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleExport = async (batchId: string) => {
+    setNotice(null);
+    const res = await fetch(`/api/m7/shipments/${batchId}/export`);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      setNotice({ type: "err", text: j.message || "판매출고 엑셀 변환 실패" });
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ECOUNT_판매출고_${batchId.slice(0, 8)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice({ type: "ok", text: "ECOUNT 판매출고 엑셀(.xlsx) 다운로드 완료." });
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Truck className="h-4 w-4 text-violet-600" />
+              제조소 출하보고 → ECOUNT 판매출고 엑셀 변환
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              뉴앤뉴·다이아제약 직출하 보고서(.xlsx)를 업로드하면 중복 전표 차단·미매핑 예외·분할 출하 누적을 검증하고 ECOUNT 판매출고 엑셀을 생성합니다.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={mfrCode}
+              onChange={(e) => setMfrCode(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              {mfrs.map((m) => (
+                <option key={m.code} value={m.code}>
+                  {m.name} ({m.code})
+                </option>
+              ))}
+            </select>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-violet-700">
+              <Upload className="h-3.5 w-3.5" />
+              출하보고 엑셀 업로드 (.xlsx)
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                disabled={loading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  void handleUpload(f);
+                }}
+              />
+            </label>
+          </div>
+        </div>
+
+        {notice && (
+          <div
+            className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
+              notice.type === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+      </div>
+
+      {batches.map((b) => (
+        <div key={b.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+            <div className="text-xs">
+              <span className="font-bold text-slate-900">{b.fileName}</span>
+              <span className="ml-2 text-slate-500">
+                {b.manufacturerCode} · {b.totalLines}행 · 합계 {b.totalQty.toLocaleString("ko-KR")}
+              </span>
+              {b.unmappedCount > 0 && (
+                <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                  미매핑 {b.unmappedCount}건
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleExport(b.id)}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              ECOUNT 판매출고 (.xlsx)
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">출하일</th>
+                  <th className="px-3 py-2">거래처</th>
+                  <th className="px-3 py-2">발주 연결</th>
+                  <th className="px-3 py-2">품목 (ECOUNT 매핑)</th>
+                  <th className="px-3 py-2 text-right">출하수량 (누적/발주)</th>
+                  <th className="px-3 py-2">LOT</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {b.lines.map((l) => (
+                  <tr key={l.id} className={!l.matched ? "bg-rose-50/50" : undefined}>
+                    <td className="px-3 py-2 font-mono">{l.shipDate}</td>
+                    <td className="px-3 py-2">{l.customerName}</td>
+                    <td className="px-3 py-2 font-mono text-indigo-700">{l.linkedOrderNo ?? "-"}</td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold">{l.rawItemName}</div>
+                      <div className={`font-mono text-[10px] ${l.matched ? "text-emerald-700" : "text-rose-600"}`}>
+                        {l.matched ? l.ecountItemCode : `미매핑 (${l.rawItemCode ?? "코드 없음"})`}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono">
+                      <strong>{Number(l.qty).toLocaleString("ko-KR")}</strong> {l.unit}
+                      {l.orderedQty !== null && (
+                        <div className="text-[10px] text-slate-500">
+                          누적 {(l.cumulativeShippedQty ?? 0).toLocaleString("ko-KR")} / {l.orderedQty.toLocaleString("ko-KR")}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-slate-600">{l.lotNo ?? "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 3. 물류관리 > 월말 재고대조 (ECOUNT vs 제조소 월말 재고표)
+ * ==========================================================================*/
+interface ReconBatchView {
+  id: string;
+  yearMonth: string;
+  manufacturerCode: string;
+  warehouseCode: string;
+  fileName: string;
+  uploadedAt: string;
+  matchCount: number;
+  diffCount: number;
+  lines: {
+    id: string;
+    itemCode: string;
+    itemName: string;
+    ecountQty: string;
+    mfrQty: string;
+    diffQty: string;
+    status: string;
+  }[];
+}
+
+export function MonthlyStockReconPanel() {
+  useEnsureM7Session();
+  const [batches, setBatches] = useState<ReconBatchView[]>([]);
+  const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
+  const [mfrCode, setMfrCode] = useState("NEWNNEW");
+  const [yearMonth, setYearMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/m7/stock/monthly-recon", { cache: "no-store" });
+    if (!res.ok) return;
+    const j = await res.json();
+    setBatches(j.batches ?? []);
+    setMfrs(j.manufacturers ?? []);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file) return;
+    setLoading(true);
+    setNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("manufacturerCode", mfrCode);
+      fd.append("yearMonth", yearMonth);
+      const res = await fetch("/api/m7/stock/monthly-recon", { method: "POST", body: fd });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.message || "월말 재고표 대조 실패");
+      setNotice({
+        type: j.batch.diffCount > 0 ? "err" : "ok",
+        text: j.duplicate
+          ? `동일한 월말 재고표 파일이 이미 대조되어 있습니다 (${file.name}).`
+          : `ECOUNT vs ${mfrCode} 월말 재고 대조 완료 — 일치 ${j.batch.matchCount}건 · 차이/미매핑 ${j.batch.diffCount}건`,
+      });
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "대조 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
+              ECOUNT vs 제조소 월말 재고표 대조
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              3PL 일일대조 대신 뉴앤뉴·다이아제약 월말 재고표(.xlsx)를 최신 ECOUNT 창고 재고 스냅숏과 자동 대조합니다.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="month"
+              value={yearMonth}
+              onChange={(e) => setYearMonth(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+            />
+            <select
+              value={mfrCode}
+              onChange={(e) => setMfrCode(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+            >
+              {mfrs.map((m) => (
+                <option key={m.code} value={m.code}>
+                  {m.name} ({m.ecountWarehouseCode})
+                </option>
+              ))}
+            </select>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+              <Upload className="h-3.5 w-3.5" />
+              제조소 월말 재고표 업로드 (.xlsx)
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                disabled={loading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  void handleUpload(f);
+                }}
+              />
+            </label>
+          </div>
+        </div>
+        {notice && (
+          <div
+            className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
+              notice.type === "ok"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-900"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+      </div>
+
+      {batches.map((b) => (
+        <div key={b.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+          <div className="border-b border-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800">
+            {b.yearMonth} · {b.manufacturerCode} ({b.warehouseCode}) · {b.fileName} — 일치 {b.matchCount}건 / 차이 {b.diffCount}건
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                <tr>
+                  <th className="px-3 py-2">품목코드</th>
+                  <th className="px-3 py-2">품명</th>
+                  <th className="px-3 py-2 text-right">ECOUNT 재고</th>
+                  <th className="px-3 py-2 text-right">제조소 월말재고</th>
+                  <th className="px-3 py-2 text-right">차이 (제조소−ECOUNT)</th>
+                  <th className="px-3 py-2">판정</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {b.lines.map((l) => (
+                  <tr key={l.id} className={l.status !== "MATCH" ? "bg-amber-50/40" : undefined}>
+                    <td className="px-3 py-2 font-mono font-semibold">{l.itemCode}</td>
+                    <td className="px-3 py-2">{l.itemName}</td>
+                    <td className="px-3 py-2 text-right font-mono">{Number(l.ecountQty).toLocaleString("ko-KR")}</td>
+                    <td className="px-3 py-2 text-right font-mono">{Number(l.mfrQty).toLocaleString("ko-KR")}</td>
+                    <td className={`px-3 py-2 text-right font-mono font-bold ${Number(l.diffQty) === 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                      {Number(l.diffQty) > 0 ? `+${Number(l.diffQty).toLocaleString("ko-KR")}` : Number(l.diffQty).toLocaleString("ko-KR")}
+                    </td>
+                    <td className="px-3 py-2">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${l.status === "MATCH" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
+                        {l.status === "MATCH" ? "일치" : l.status === "SHORTAGE" ? "부족" : l.status === "SURPLUS" ? "과다" : "미매핑"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 4. 품질관리 > 입고·검사 수신기록 (제조소 입고확인서·검사결과 수신)
+ * ==========================================================================*/
+interface QaRecordView {
+  id: string;
+  recordType: "RECEIPT_CONFIRMATION" | "INSPECTION_RESULT";
+  manufacturerCode: string;
+  productionOrderNo: string | null;
+  itemCode: string;
+  itemName: string;
+  lotNo: string | null;
+  qty: string | null;
+  unit: string | null;
+  inspectedOn: string;
+  result: "PENDING" | "PASS" | "HOLD" | "FAIL";
+  documentName: string | null;
+  note: string | null;
+  recordedBy: string;
+}
+
+export function QualityRecordsPanel() {
+  useEnsureM7Session();
+  const [records, setRecords] = useState<QaRecordView[]>([]);
+  const [mfrs, setMfrs] = useState<{ code: string; name: string }[]>([]);
+  const [recordType, setRecordType] = useState<"RECEIPT_CONFIRMATION" | "INSPECTION_RESULT">("RECEIPT_CONFIRMATION");
+  const [mfrCode, setMfrCode] = useState("NEWNNEW");
+  const [orderNo, setOrderNo] = useState("");
+  const [itemCode, setItemCode] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [lotNo, setLotNo] = useState("");
+  const [qty, setQty] = useState("");
+  const [docName, setDocName] = useState("");
+  const [result, setResult] = useState<"PENDING" | "PASS" | "HOLD" | "FAIL">("PASS");
+  const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await fetch("/api/m7/quality-records", { cache: "no-store" });
+    if (!res.ok) return;
+    const j = await res.json();
+    setRecords(j.records ?? []);
+    setMfrs(j.manufacturers ?? []);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    const res = await fetch("/api/m7/quality-records", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        recordType,
+        manufacturerCode: mfrCode,
+        productionOrderNo: orderNo || null,
+        itemCode,
+        itemName: itemName || itemCode,
+        lotNo: lotNo || null,
+        qty: qty ? Number(qty) : null,
+        result,
+        documentName: docName || null,
+      }),
+    });
+    const j = await res.json();
+    if (!res.ok) {
+      setNotice({ type: "err", text: j.message || "기록 등록 실패" });
+      return;
+    }
+    setItemCode("");
+    setItemName("");
+    setLotNo("");
+    setQty("");
+    setDocName("");
+    setNotice({ type: "ok", text: "제조소 입고확인서·검사결과 수신 기록이 저장되었습니다." });
+    await load();
+  };
+
+  const handleUpdateResult = async (id: string, nextResult: QaRecordView["result"]) => {
+    const res = await fetch("/api/m7/quality-records", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, result: nextResult }),
+    });
+    if (res.ok) await load();
+  };
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <ClipboardCheck className="h-4 w-4 text-emerald-600" />
+              제조소 입고확인서 · 검사결과 수신 기록
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              뉴앤뉴·다이아제약으로부터 수신한 부자재 입고확인서 및 완제품 성적서·검사결과를 기록합니다.
+            </p>
+          </div>
+          <button type="button" onClick={() => void load()} className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50">
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {notice && (
+          <div className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${notice.type === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-rose-200 bg-rose-50 text-rose-900"}`}>
+            {notice.text}
+          </div>
+        )}
+
+        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-4">
+          <select value={recordType} onChange={(e) => setRecordType(e.target.value as QaRecordView["recordType"])} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+            <option value="RECEIPT_CONFIRMATION">제조소 입고확인서</option>
+            <option value="INSPECTION_RESULT">검사결과 / 성적서</option>
+          </select>
+          <select value={mfrCode} onChange={(e) => setMfrCode(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+            {mfrs.map((m) => (
+              <option key={m.code} value={m.code}>{m.name} ({m.code})</option>
+            ))}
+          </select>
+          <input type="text" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder="생산발주번호 (선택)" className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+          <input type="text" value={itemCode} onChange={(e) => setItemCode(e.target.value)} placeholder="품목코드 *" className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" required />
+          <input type="text" value={itemName} onChange={(e) => setItemName(e.target.value)} placeholder="품명" className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+          <input type="text" value={lotNo} onChange={(e) => setLotNo(e.target.value)} placeholder="LOT 번호" className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
+          <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} placeholder="수량 (EA)" className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+          <div className="flex gap-1.5">
+            <select value={result} onChange={(e) => setResult(e.target.value as QaRecordView["result"])} className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+              <option value="PASS">합격 (PASS)</option>
+              <option value="PENDING">대기 (PENDING)</option>
+              <option value="HOLD">보류 (HOLD)</option>
+              <option value="FAIL">불합격 (FAIL)</option>
+            </select>
+            <button type="submit" className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+              기록
+            </button>
+          </div>
+          <input type="text" value={docName} onChange={(e) => setDocName(e.target.value)} placeholder="수신 문서명 / 근거 파일명 (예: 뉴앤뉴_성적서_261218.pdf)" className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-4" />
+        </div>
+      </form>
+
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="border-b border-slate-100 px-4 py-2.5 text-xs font-bold text-slate-700">
+          수신 기록 목록 ({records.length}건)
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+              <tr>
+                <th className="px-3 py-2">일자</th>
+                <th className="px-3 py-2">구분</th>
+                <th className="px-3 py-2">제조소</th>
+                <th className="px-3 py-2">품목 / 발주번호</th>
+                <th className="px-3 py-2">LOT / 수량</th>
+                <th className="px-3 py-2">수신 문서</th>
+                <th className="px-3 py-2">판정</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {records.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-4 py-6 text-center text-slate-400">
+                    등록된 입고확인서·검사결과 수신 기록이 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                records.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-3 py-2 font-mono">{r.inspectedOn}</td>
+                    <td className="px-3 py-2">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {r.recordType === "RECEIPT_CONFIRMATION" ? "입고확인서" : "검사결과"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 font-semibold">{r.manufacturerCode}</td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold">{r.itemName}</div>
+                      <div className="font-mono text-[10px] text-slate-500">
+                        {r.itemCode} {r.productionOrderNo ? `· ${r.productionOrderNo}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 font-mono">
+                      {r.lotNo ?? "-"} {r.qty ? `/ ${Number(r.qty).toLocaleString("ko-KR")} ${r.unit ?? "EA"}` : ""}
+                    </td>
+                    <td className="px-3 py-2 text-[11px] text-slate-600">{r.documentName ?? "-"}</td>
+                    <td className="px-3 py-2">
+                      <select
+                        value={r.result}
+                        onChange={(e) => void handleUpdateResult(r.id, e.target.value as QaRecordView["result"])}
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          r.result === "PASS"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : r.result === "FAIL"
+                              ? "bg-rose-100 text-rose-800"
+                              : r.result === "HOLD"
+                                ? "bg-amber-100 text-amber-800"
+                                : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        <option value="PENDING">대기</option>
+                        <option value="PASS">합격</option>
+                        <option value="HOLD">보류</option>
+                        <option value="FAIL">불합격</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

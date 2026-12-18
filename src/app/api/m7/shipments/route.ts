@@ -1,0 +1,323 @@
+import { createHash } from "node:crypto";
+import ExcelJS from "exceljs";
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { kstDate } from "@/modules/m7/shared/time";
+
+function normHeader(v: unknown): string {
+  return String(v ?? "").replace(/\s+/g, "").trim().toLowerCase();
+}
+
+function cellText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object" && "result" in (v as Record<string, unknown>)) {
+    return cellText((v as { result: unknown }).result);
+  }
+  return String(v).trim();
+}
+
+function parseDateCell(v: unknown, fallback: string): string {
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
+  const s = cellText(v);
+  const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  return fallback;
+}
+
+export async function GET() {
+  try {
+    const [batches, manufacturers, prodOrders] = await Promise.all([
+      prisma.shipmentReportBatch.findMany({
+        orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
+        take: 30,
+        include: { lines: { orderBy: { lineNo: "asc" } } },
+      }),
+      prisma.manufacturer.findMany({
+        where: { active: true, code: { not: "SEJONG" } },
+        orderBy: { code: "asc" },
+        select: { id: true, code: true, name: true, ecountWarehouseCode: true },
+      }),
+      prisma.productionOrder.findMany({
+        include: { lines: true },
+      }),
+    ]);
+
+    const poById = new Map(prodOrders.map((p) => [p.id, p]));
+    // Aggregate split shipments by (productionOrderId, ecountItemCode)
+    const shippedByOrderItem = new Map<string, number>();
+    for (const b of batches) {
+      for (const l of b.lines) {
+        if (l.productionOrderId && l.ecountItemCode) {
+          const k = `${l.productionOrderId}\u0001${l.ecountItemCode}`;
+          shippedByOrderItem.set(k, (shippedByOrderItem.get(k) ?? 0) + Number(l.qty));
+        }
+      }
+    }
+
+    return NextResponse.json({
+      batches: batches.map((b) => ({
+        id: b.id,
+        fileName: b.fileName,
+        fileSha256: b.fileSha256,
+        manufacturerCode: b.manufacturerCode,
+        uploadedBy: b.uploadedBy,
+        uploadedAt: b.uploadedAt.toISOString(),
+        totalLines: b.lines.length,
+        unmappedCount: b.lines.filter((l) => !l.matched).length,
+        totalQty: b.lines.reduce((s, l) => s + Number(l.qty), 0),
+        lines: b.lines.map((l) => {
+          const po = l.productionOrderId ? poById.get(l.productionOrderId) : undefined;
+          const poLine = po?.lines.find((pl) => pl.finishedItemId === l.ecountItemCode);
+          const cumulativeShipped =
+            l.productionOrderId && l.ecountItemCode
+              ? shippedByOrderItem.get(`${l.productionOrderId}\u0001${l.ecountItemCode}`) ?? Number(l.qty)
+              : null;
+          return {
+            ...l,
+            qty: String(l.qty),
+            shipDate: l.shipDate.toISOString().slice(0, 10),
+            linkedOrderNo: po?.orderNo ?? l.orderNo ?? null,
+            orderedQty: poLine?.orderQty ?? null,
+            cumulativeShippedQty: cumulativeShipped,
+          };
+        }),
+      })),
+      manufacturers,
+    });
+  } catch (e) {
+    return toM7Response(e);
+  }
+}
+
+export async function POST(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
+  try {
+    const form = await req.formData();
+    const file = form.get("file");
+    const manufacturerCode = String(form.get("manufacturerCode") || "").trim();
+    if (!(file instanceof File)) {
+      return NextResponse.json({ code: "INVALID_INPUT", message: "제조소 출하보고 엑셀 파일(.xlsx)을 업로드하세요." }, { status: 400 });
+    }
+    if (!manufacturerCode || manufacturerCode === "SEJONG") {
+      return NextResponse.json({ code: "INVALID_MANUFACTURER", message: "출하 제조소(뉴앤뉴/다이아제약)를 선택하세요." }, { status: 400 });
+    }
+
+    const mfr = await prisma.manufacturer.findFirst({ where: { code: manufacturerCode, active: true } });
+    if (!mfr) {
+      return NextResponse.json({ code: "INVALID_MANUFACTURER", message: `등록되지 않은 제조소입니다: ${manufacturerCode}` }, { status: 400 });
+    }
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const fileSha256 = createHash("sha256").update(bytes).digest("hex");
+
+    // Idempotent file check: same file re-upload returns existing batch with 0 duplicate slips!
+    const existingBatch = await prisma.shipmentReportBatch.findUnique({
+      where: { fileSha256 },
+      include: { lines: { orderBy: { lineNo: "asc" } } },
+    });
+    if (existingBatch) {
+      return NextResponse.json({
+        duplicate: true,
+        batch: {
+          ...existingBatch,
+          uploadedAt: existingBatch.uploadedAt.toISOString(),
+          unmappedCount: existingBatch.lines.filter((l) => !l.matched).length,
+          lines: existingBatch.lines.map((l) => ({
+            ...l,
+            qty: String(l.qty),
+            shipDate: l.shipDate.toISOString().slice(0, 10),
+          })),
+        },
+      });
+    }
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(bytes) as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const ws = wb.worksheets[0];
+    if (!ws) {
+      return NextResponse.json({ code: "EMPTY_WORKBOOK", message: "엑셀 시트가 비어 있습니다." }, { status: 400 });
+    }
+
+    const grid: unknown[][] = [];
+    ws.eachRow({ includeEmpty: false }, (row) => {
+      const vals = Array.isArray(row.values) ? row.values.slice(1) : [];
+      grid.push(vals);
+    });
+
+    const headerIdx = grid.findIndex((r) =>
+      r.some((c) => /품목코드|품번|품명|제품명/.test(normHeader(c))) &&
+      r.some((c) => /수량|출하수량|출고수량/.test(normHeader(c)))
+    );
+    if (headerIdx < 0) {
+      return NextResponse.json(
+        { code: "NO_HEADER", message: "출하보고 헤더(품목코드/품명, 수량)를 찾을 수 없습니다." },
+        { status: 400 }
+      );
+    }
+
+    const header = grid[headerIdx].map(normHeader);
+    const findCol = (patterns: RegExp[]) => {
+      for (const re of patterns) {
+        const idx = header.findIndex((h) => re.test(h));
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    };
+
+    const dateCol = findCol([/출하일|출고일|일자|날짜/]);
+    const custCol = findCol([/거래처|고객사|납품처|수신처/]);
+    const orderCol = findCol([/발주번호|주문번호|po/i]);
+    const codeCol = findCol([/품목코드|품번/]);
+    const nameCol = findCol([/품목명|품명|제품명/]);
+    const qtyCol = findCol([/출하수량|출고수량|수량/]);
+    const unitCol = findCol([/단위/]);
+    const lotCol = findCol([/lot|로트/i]);
+    const memoCol = findCol([/비고|적요|메모/]);
+    const slipCol = findCol([/전표번호|출하번호|송장번호|키/]);
+
+    const [items, prodOrders, existingSourceKeys] = await Promise.all([
+      prisma.item.findMany({ where: { ecountCode: { not: null }, isActive: true } }),
+      prisma.productionOrder.findMany({ select: { id: true, orderNo: true } }),
+      prisma.shipmentLine.findMany({ select: { sourceKey: true } }),
+    ]);
+
+    const itemByCode = new Map(items.map((i) => [i.ecountCode!.toUpperCase(), i]));
+    const itemByName = new Map(items.map((i) => [i.name.replace(/\s+/g, "").toLowerCase(), i]));
+    const poByNo = new Map(prodOrders.map((p) => [p.orderNo.toLowerCase(), p.id]));
+    const seenKeys = new Set(existingSourceKeys.map((s) => s.sourceKey));
+    const today = kstDate(new Date());
+
+    const parsedLines: Array<{
+      lineNo: number;
+      sourceKey: string;
+      shipDate: Date;
+      customerName: string;
+      orderNo: string | null;
+      rawItemCode: string | null;
+      rawItemName: string;
+      ecountItemCode: string | null;
+      matched: boolean;
+      qty: string;
+      unit: string;
+      lotNo: string | null;
+      warehouseCode: string;
+      productionOrderId: string | null;
+      note: string | null;
+    }> = [];
+    let skippedDuplicateRows = 0;
+
+    for (let i = headerIdx + 1; i < grid.length; i++) {
+      const r = grid[i];
+      const rawCode = codeCol >= 0 ? cellText(r[codeCol]) : "";
+      const rawName = nameCol >= 0 ? cellText(r[nameCol]) : rawCode;
+      if (!rawCode && !rawName) continue;
+      if (/합계|소계|총계/.test(rawName) || /합계|소계|총계/.test(rawCode)) continue;
+
+      const qtyRaw = Number(cellText(r[qtyCol]).replace(/,/g, ""));
+      if (!Number.isFinite(qtyRaw) || qtyRaw <= 0) continue;
+
+      const shipDateStr = dateCol >= 0 ? parseDateCell(r[dateCol], today) : today;
+      const customerName = (custCol >= 0 ? cellText(r[custCol]) : "") || "직출하 고객";
+      const orderNo = (orderCol >= 0 ? cellText(r[orderCol]) : "") || null;
+      const lotNo = (lotCol >= 0 ? cellText(r[lotCol]) : "") || null;
+      const unit = (unitCol >= 0 ? cellText(r[unitCol]) : "") || "EA";
+      const note = (memoCol >= 0 ? cellText(r[memoCol]) : "") || null;
+      const slipKey = slipCol >= 0 ? cellText(r[slipCol]) : "";
+
+      const matchedItem =
+        (rawCode ? itemByCode.get(rawCode.toUpperCase()) : undefined) ??
+        itemByName.get(rawName.replace(/\s+/g, "").toLowerCase());
+
+      const sourceKey =
+        slipKey ||
+        createHash("sha256")
+          .update(
+            JSON.stringify([
+              mfr.code,
+              shipDateStr,
+              customerName,
+              orderNo ?? "",
+              rawCode || rawName,
+              lotNo ?? "",
+              qtyRaw,
+              i,
+            ])
+          )
+          .digest("hex")
+          .slice(0, 24);
+
+      if (seenKeys.has(sourceKey)) {
+        skippedDuplicateRows++;
+        continue;
+      }
+      seenKeys.add(sourceKey);
+
+      parsedLines.push({
+        lineNo: parsedLines.length + 1,
+        sourceKey,
+        shipDate: new Date(`${shipDateStr}T00:00:00.000Z`),
+        customerName,
+        orderNo,
+        rawItemCode: rawCode || null,
+        rawItemName: rawName || rawCode,
+        ecountItemCode: matchedItem?.ecountCode ?? null,
+        matched: Boolean(matchedItem),
+        qty: String(qtyRaw),
+        unit: matchedItem?.stockUnit ?? unit,
+        lotNo,
+        warehouseCode: mfr.ecountWarehouseCode,
+        productionOrderId: orderNo ? poByNo.get(orderNo.toLowerCase()) ?? null : null,
+        note,
+      });
+    }
+
+    if (parsedLines.length === 0) {
+      return NextResponse.json(
+        {
+          code: skippedDuplicateRows > 0 ? "ALL_DUPLICATE" : "EMPTY_LINES",
+          message:
+            skippedDuplicateRows > 0
+              ? `모든 출하 행(${skippedDuplicateRows}건)이 이미 등록된 중복 전표입니다.`
+              : "유효한 출하 행이 없습니다.",
+        },
+        { status: skippedDuplicateRows > 0 ? 409 : 400 }
+      );
+    }
+
+    const created = await prisma.shipmentReportBatch.create({
+      data: {
+        fileName: file.name,
+        fileSha256,
+        manufacturerCode: mfr.code,
+        uploadedBy: user,
+        lines: { create: parsedLines },
+      },
+      include: { lines: { orderBy: { lineNo: "asc" } } },
+    });
+
+    return NextResponse.json(
+      {
+        duplicate: false,
+        skippedDuplicateRows,
+        batch: {
+          ...created,
+          uploadedAt: created.uploadedAt.toISOString(),
+          unmappedCount: created.lines.filter((l) => !l.matched).length,
+          lines: created.lines.map((l) => ({
+            ...l,
+            qty: String(l.qty),
+            shipDate: l.shipDate.toISOString().slice(0, 10),
+          })),
+        },
+      },
+      { status: 201 }
+    );
+  } catch (e) {
+    return toM7Response(e);
+  }
+}

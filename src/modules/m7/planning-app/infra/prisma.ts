@@ -57,7 +57,13 @@ function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: tru
     id: s.id,
     fileSha256: s.fileSha256,
     takenAt: s.asOf,
-    rows: s.rows.map((row) => ({ warehouseCode: row.warehouseCode, itemCode: row.itemCode, qty: dec(String(row.qty)) })),
+    rows: s.rows.map((row) => ({
+      warehouseCode: row.warehouseCode,
+      itemCode: row.itemCode,
+      qty: dec(String(row.qty)),
+      usable: row.usable,
+      holdReason: row.holdReason,
+    })),
   };
 }
 
@@ -420,7 +426,15 @@ export class PrismaPlanningStore implements PlanningStore {
       await tx.stockSnapshotImport.create({
         data: {
           id: snapshot.id, fileSha256: snapshot.fileSha256, asOf, importedBy: options.importedBy ?? "SYSTEM",
-          rows: { create: snapshot.rows.map((row) => ({ ...row, qty: row.qty.toString() })) },
+          rows: {
+            create: snapshot.rows.map((row) => ({
+              warehouseCode: row.warehouseCode,
+              itemCode: row.itemCode,
+              qty: row.qty.toString(),
+              usable: row.usable ?? true,
+              holdReason: row.holdReason ?? null,
+            })),
+          },
         },
       });
       return { duplicate: false, snapshot, carriedRows: carried.length };
@@ -470,6 +484,8 @@ export class PrismaPlanningStore implements PlanningStore {
             projectedStock: l.projectedStock.toString(),
             openPurchase: l.openPurchase.toString(),
             netRequirement: l.netRequirement.toString(),
+            sejongUsableQty: l.sejongUsableQty.toString(),
+            transferSuggestedQty: l.transferSuggestedQty.toString(),
             suggestedQty: l.suggestedQty.toString(),
             needDate: l.needDate ? toDateOnlyUtc(l.needDate) : null,
             orderByDate: l.orderByDate ? toDateOnlyUtc(l.orderByDate) : null,

@@ -1035,8 +1035,10 @@ model MrpRunLine {
   grossOpen      Decimal   @db.Decimal(18, 3)
   projectedStock Decimal   @db.Decimal(18, 3)
   openPurchase   Decimal   @db.Decimal(18, 3)
-  netRequirement Decimal   @db.Decimal(18, 3)
-  suggestedQty   Decimal   @db.Decimal(18, 3)
+  netRequirement       Decimal   @db.Decimal(18, 3)
+  sejongUsableQty      Decimal   @default(0) @db.Decimal(18, 3)
+  transferSuggestedQty Decimal   @default(0) @db.Decimal(18, 3)
+  suggestedQty         Decimal   @db.Decimal(18, 3)
   needDate       DateTime? @db.Date
   orderByDate    DateTime? @db.Date
   urgent         Boolean   @default(false)
@@ -1105,6 +1107,8 @@ model StockSnapshotRow {
   warehouseCode String
   itemCode      String
   qty           Decimal             @db.Decimal(18, 3)
+  usable        Boolean             @default(true)
+  holdReason    String?
   import        StockSnapshotImport @relation(fields: [importId], references: [id])
 
   @@unique([importId, warehouseCode, itemCode])
@@ -1150,4 +1154,119 @@ model MonthlyStockReturn {
   rows           Json
 
   @@unique([manufacturerId, period])
+}
+
+// -----------------------------------------------------------------------------
+// Direct Logistics (파이온텍 3PL 해지 후 직납·직출하 · 세종 창고이동 · 월말 대조 · 품질 수신)
+// -----------------------------------------------------------------------------
+
+enum WarehouseTransferStatus {
+  PLANNED
+  EXPORTED
+  COMPLETED
+}
+
+model WarehouseTransfer {
+  id                String                  @id @default(cuid())
+  transferNo        String                  @unique
+  fromWarehouseCode String                  @default("W-SJ")
+  toWarehouseCode   String
+  manufacturerId    String
+  materialItemCode  String
+  materialItemName  String?
+  qty               Decimal                 @db.Decimal(18, 3)
+  unit              String                  @default("EA")
+  transferDate      DateTime                @db.Date
+  status            WarehouseTransferStatus @default(PLANNED)
+  mrpRunLineId      String?                 @unique
+  note              String?
+  createdBy         String
+  createdAt         DateTime                @default(now())
+  exportedAt        DateTime?
+}
+
+model ShipmentReportBatch {
+  id               String         @id @default(cuid())
+  fileName         String
+  fileSha256       String         @unique
+  manufacturerCode String
+  uploadedBy       String
+  uploadedAt       DateTime       @default(now())
+  lines            ShipmentLine[]
+}
+
+model ShipmentLine {
+  id                String              @id @default(cuid())
+  batchId           String
+  lineNo            Int
+  sourceKey         String              @unique
+  shipDate          DateTime            @db.Date
+  customerName      String
+  orderNo           String?
+  rawItemCode       String?
+  rawItemName       String
+  ecountItemCode    String?
+  matched           Boolean             @default(false)
+  qty               Decimal             @db.Decimal(18, 3)
+  unit              String              @default("EA")
+  lotNo             String?
+  warehouseCode     String
+  productionOrderId String?
+  note              String?
+  batch             ShipmentReportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+}
+
+model MonthlyStockReconBatch {
+  id               String                  @id @default(cuid())
+  yearMonth        String
+  manufacturerCode String
+  warehouseCode    String
+  fileName         String
+  fileSha256       String                  @unique
+  ecountSnapshotId String?
+  uploadedBy       String
+  uploadedAt       DateTime                @default(now())
+  lines            MonthlyStockReconLine[]
+}
+
+model MonthlyStockReconLine {
+  id        String                 @id @default(cuid())
+  batchId   String
+  itemCode  String
+  itemName  String
+  ecountQty Decimal                @db.Decimal(18, 3)
+  mfrQty    Decimal                @db.Decimal(18, 3)
+  diffQty   Decimal                @db.Decimal(18, 3)
+  status    String
+  batch     MonthlyStockReconBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+}
+
+enum QaRecordType {
+  RECEIPT_CONFIRMATION
+  INSPECTION_RESULT
+}
+
+enum QaResultStatus {
+  PENDING
+  PASS
+  HOLD
+  FAIL
+}
+
+model QualityInspectionRecord {
+  id                String         @id @default(cuid())
+  recordType        QaRecordType
+  manufacturerCode  String
+  productionOrderNo String?
+  itemCode          String
+  itemName          String
+  lotNo             String?
+  qty               Decimal?       @db.Decimal(18, 3)
+  unit              String?
+  inspectedOn       DateTime       @db.Date
+  result            QaResultStatus @default(PENDING)
+  documentName      String?
+  note              String?
+  recordedBy        String
+  recordedAt        DateTime       @default(now())
 }

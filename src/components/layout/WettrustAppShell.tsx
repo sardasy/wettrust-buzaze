@@ -28,7 +28,8 @@ export type NavKey =
   | "purch-unreceived"
   | "purch-consigned"
   | "purch-closing"
-  | "logi-3pl"
+  | "logi-transfer"
+  | "logi-shipments"
   | "logi-stock-diff"
   | "export-invoice"
   | "export-packing"
@@ -74,7 +75,7 @@ export const NAV_TREE: NavGroup[] = [
     label: "영업관리",
     icon: BarChart3,
     children: [
-      { key: "sales-orders", label: "주문현황", planned: true },
+      { key: "sales-orders", label: "주문현황" },
       { key: "sales-report", label: "매출보고", planned: true },
     ],
   },
@@ -132,10 +133,11 @@ export const NAV_TREE: NavGroup[] = [
     label: "물류관리",
     icon: Truck,
     children: [
-      { key: "logi-3pl", label: "3PL 입고변환", planned: true },
+      { key: "logi-transfer", label: "창고이동 (세종→제조소)" },
+      { key: "logi-shipments", label: "출하보고 변환" },
       {
         key: "logi-stock-diff",
-        label: "재고차이 확인",
+        label: "월말 재고대조",
         badge: (c) => (c.openIssues ? c.openIssues : null),
       },
     ],
@@ -154,7 +156,7 @@ export const NAV_TREE: NavGroup[] = [
     label: "품질관리",
     icon: ShieldCheck,
     children: [
-      { key: "qa-pending", label: "검사대기현황", planned: true },
+      { key: "qa-pending", label: "입고·검사 수신기록" },
       { key: "qa-lot", label: "LOT 추적" },
     ],
   },

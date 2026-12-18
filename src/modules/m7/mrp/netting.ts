@@ -19,7 +19,9 @@ export interface MrpInput {
   today: string;
   stockSnapshotId: string;
   warehouseOf: Record<string, string>; // manufacturerId → ECOUNT 창고
-  stock: { warehouseCode: string; itemCode: string; qty: Decimal }[];
+  /** 세종 보관창고 코드 (예: W-SJ). 지정 시 사용가능 재고에서 제조소로 이동 권고를 먼저 차감하고 잔여분만 신규 발주 권고. */
+  storageWarehouseCode?: string;
+  stock: { warehouseCode: string; itemCode: string; qty: Decimal; usable?: boolean }[];
   unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal }[]; // 스냅숏 이후 미반영 차감
   openPurchases: { materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[];
   params?: (materialItemCode: string, manufacturerId: string) => { leadTimeDays: number; minOrderQty: Decimal | null; orderMultiple: Decimal } | undefined;
@@ -33,6 +35,11 @@ export interface MrpLine {
   projectedStock: Decimal; // 시작 가용량(음수 그대로 표시)
   openPurchase: Decimal;
   netRequirement: Decimal;
+  /** 세종 보관창고 사용가능 재고 (구버전·보류 제외) */
+  sejongUsableQty: Decimal;
+  /** 세종 → 해당 제조소 창고이동 권고 수량 */
+  transferSuggestedQty: Decimal;
+  /** 세종 이동 후 남는 신규 발주 권고 수량 (납품처 = 해당 제조소) */
   suggestedQty: Decimal;
   needDate: string | null;
   orderByDate: string | null;
@@ -94,18 +101,33 @@ export function runMrp(input: MrpInput): MrpResult {
   }
 
   const stockBy = new Map<string, Decimal>();
+  const sejongUsablePool = new Map<string, Decimal>();
+  const storageWh = input.storageWarehouseCode?.trim() || null;
   const whToMfr = new Map(Object.entries(input.warehouseOf).map(([m, w]) => [w, m]));
   for (const s of input.stock) {
+    if (storageWh && s.warehouseCode === storageWh) {
+      // 구버전·보류 재고(usable === false)는 세종 이동 권고에서 제외
+      if (s.usable !== false) {
+        sejongUsablePool.set(s.itemCode, (sejongUsablePool.get(s.itemCode) ?? dec(0)).plus(s.qty));
+      }
+    }
     const mfr = whToMfr.get(s.warehouseCode);
     if (!mfr) continue;
+    if (s.usable === false) continue;
     const k = pairKey(s.itemCode, mfr);
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).plus(s.qty));
   }
   for (const s of input.unpostedPostings) {
+    if (storageWh && s.warehouseCode === storageWh) {
+      sejongUsablePool.set(s.itemCode, (sejongUsablePool.get(s.itemCode) ?? dec(0)).minus(s.qty));
+    }
     const mfr = whToMfr.get(s.warehouseCode);
     if (!mfr) continue;
     const k = pairKey(s.itemCode, mfr);
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).minus(s.qty));
+  }
+  for (const [code, q] of sejongUsablePool.entries()) {
+    sejongUsablePool.set(code, Decimal.max(q, 0));
   }
 
   const lines: MrpLine[] = [];
@@ -119,27 +141,57 @@ export function runMrp(input: MrpInput): MrpResult {
     let poIdx = 0;
     let gross = dec(0);
     let net = dec(0);
-    let suggested = dec(0);
     let needDate: string | null = null;
+    const isStorageTarget = Boolean(storageWh && input.warehouseOf[p.w] === storageWh);
+    const sejongUsableBefore = !isStorageTarget && storageWh ? (sejongUsablePool.get(p.m) ?? dec(0)) : dec(0);
+
+    // Step 1: Compute manufacturer-local shortage across demand dates
+    let totalTransfer = dec(0);
+    let suggested = dec(0);
+    let sejongAvail = sejongUsableBefore;
+
     for (const e of p.entries) {
       gross = gross.plus(e.rem);
       while (poIdx < pos.length && pos[poIdx].expectedDate <= e.need) avail = avail.plus(pos[poIdx++].openQty);
-      const shortage = Decimal.max(e.rem.minus(avail), 0);
+      const localShortage = Decimal.max(e.rem.minus(avail), 0);
       avail = Decimal.max(avail.minus(e.rem), 0);
-      if (shortage.gt(0)) {
-        const moq = prm.minOrderQty ?? dec(0);
-        const sug = roundUpToMultiple(Decimal.max(shortage, moq), prm.orderMultiple);
-        avail = avail.plus(sug.minus(shortage)); // 올림으로 남는 양은 다음 라인으로
-        net = net.plus(shortage);
-        suggested = suggested.plus(sug);
+      if (localShortage.gt(0)) {
         needDate ??= e.need;
+        // Step 2: Fulfill shortage from Sejong usable stock FIRST (transfer recommendation)
+        const transfer = !isStorageTarget && storageWh ? Decimal.min(localShortage, sejongAvail) : dec(0);
+        sejongAvail = sejongAvail.minus(transfer);
+        totalTransfer = totalTransfer.plus(transfer);
+
+        // Step 3: Remaining shortage after Sejong transfer becomes net new purchase order recommendation
+        const remainingShortage = Decimal.max(localShortage.minus(transfer), 0);
+        net = net.plus(remainingShortage);
+        if (remainingShortage.gt(0)) {
+          const moq = prm.minOrderQty ?? dec(0);
+          const sug = roundUpToMultiple(Decimal.max(remainingShortage, moq), prm.orderMultiple);
+          avail = avail.plus(sug.minus(remainingShortage)); // 올림으로 남는 양은 다음 라인으로
+          suggested = suggested.plus(sug);
+        }
       }
     }
+
+    if (!isStorageTarget && storageWh) {
+      sejongUsablePool.set(p.m, sejongAvail);
+    }
+
     const orderByDate = needDate ? addDays(needDate, -prm.leadTimeDays) : null;
     lines.push({
-      materialItemCode: p.m, manufacturerId: p.w, grossOpen: gross, projectedStock: projected,
-      openPurchase: pos.reduce((s, x) => s.plus(x.openQty), dec(0)), netRequirement: net, suggestedQty: suggested,
-      needDate, orderByDate, urgent: orderByDate !== null && orderByDate < input.today,
+      materialItemCode: p.m,
+      manufacturerId: p.w,
+      grossOpen: gross,
+      projectedStock: projected,
+      openPurchase: pos.reduce((s, x) => s.plus(x.openQty), dec(0)),
+      netRequirement: net,
+      sejongUsableQty: sejongUsableBefore,
+      transferSuggestedQty: totalTransfer,
+      suggestedQty: suggested,
+      needDate,
+      orderByDate,
+      urgent: orderByDate !== null && orderByDate < input.today && (suggested.gt(0) || totalTransfer.gt(0)),
     });
   }
 

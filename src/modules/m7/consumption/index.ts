@@ -64,6 +64,9 @@ export interface StockRow {
   warehouseCode: string;
   itemCode: string;
   qty: Decimal;
+  /** false = 구버전·보류 재고 (세종 이동 권고에서 제외) */
+  usable?: boolean;
+  holdReason?: string | null;
 }
 
 const sk = (w: string, i: string) => `${w}\u0001${i}`;

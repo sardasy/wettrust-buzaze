@@ -263,10 +263,12 @@ export class PlanningApp {
       if (!snap) continue; // 초안 라인은 확정 전이라 스냅숏이 없음 → 미확정 참고에서 제외(가정 I-8)
       demands.push({ poLineId: l.id, manufacturerId: l.manufacturerId, dueDate: l.dueDate, status: l.status as "DRAFT" | "CONFIRMED" | "IN_PRODUCTION", orderQty: l.orderQty, completedQty: l.completedQty, lines: snap.lines });
     }
+    const sejongMfr = mfrs.find((m) => m.code === "SEJONG");
     const result = runMrp({
       today: kstDate(now),
       stockSnapshotId: stock?.id ?? "NONE",
       warehouseOf: Object.fromEntries(mfrs.map((m) => [m.id, m.ecountWarehouseCode])),
+      storageWarehouseCode: sejongMfr?.ecountWarehouseCode,
       stock: stock?.rows ?? [],
       unpostedPostings: (await this.d.store.postings()).filter((p) => p.status !== "CONFIRMED_IN_ECOUNT").map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty })),
       openPurchases: await this.d.openPurchases.listOpen(),

@@ -29,3 +29,15 @@ export {
   type EcountUploadConfig,
   type EcountUploadWriteResult,
 } from "./types";
+
+export {
+  buildEcountWarehouseTransferWorkbook,
+  ECOUNT_TRANSFER_HEADERS,
+  type EcountTransferUploadRow,
+} from "./writers/warehouse-transfer-writer";
+
+export {
+  buildEcountSalesShipmentWorkbook,
+  ECOUNT_SALES_SHIPMENT_HEADERS,
+  type EcountSalesShipmentRow,
+} from "./writers/sales-shipment-writer";

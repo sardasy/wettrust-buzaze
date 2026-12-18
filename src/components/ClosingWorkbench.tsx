@@ -17,6 +17,12 @@ import { ErpDraftModal } from "./closing/ErpDraftModal";
 import { WettrustAppShell, type NavKey } from "./layout/WettrustAppShell";
 import { M7WorkbenchPanel } from "./m7/M7WorkbenchPanel";
 import { CustomerOrderIntakePanel } from "./sales/CustomerOrderIntakePanel";
+import {
+  MonthlyStockReconPanel,
+  QualityRecordsPanel,
+  ShipmentReportPanel,
+  WarehouseTransferPanel,
+} from "./logistics/DirectLogisticsViews";
 import { ExecutiveDashboardView } from "./views/ExecutiveDashboardView";
 import {
   DocumentSearchView,
@@ -622,17 +628,15 @@ export function ClosingWorkbench() {
         />
       )}
 
-      {/* 5. 물류관리 */}
-      {activeNav === "logi-3pl" && (
-        <ModulePlaceholderView
-          title="물류관리 · 3PL 입고변환 (파이온텍 → ECOUNT)"
-          priority="우선순위 3단계 (최우선)"
-          sourceSystem="파이온텍 3PL / ECOUNT ERP"
-          description="파이온텍 3PL 입출고 및 세종 창고 이관 파일을 ECOUNT 표준 업로드 형식으로 자동 변환하고 오류를 사전 검증합니다."
-          nextStep="파이온텍 원본 파일 샘플과 ECOUNT 목표 업로드 양식을 첨부해 주시면 ecount-adapter에 바로 추가합니다."
-        />
+      {/* 5. 물류관리 (직납·직출하 · 세종 창고이동 · 월말 대조) */}
+      {activeNav === "logi-transfer" && <WarehouseTransferPanel />}
+      {activeNav === "logi-shipments" && <ShipmentReportPanel />}
+      {activeNav === "logi-stock-diff" && (
+        <div className="space-y-6">
+          <MonthlyStockReconPanel />
+          <StockDiffView />
+        </div>
       )}
-      {activeNav === "logi-stock-diff" && <StockDiffView />}
 
       {/* 6. 수출관리 */}
       {activeNav === "export-invoice" && (
@@ -655,15 +659,7 @@ export function ClosingWorkbench() {
       )}
 
       {/* 7. 품질관리 */}
-      {activeNav === "qa-pending" && (
-        <ModulePlaceholderView
-          title="품질관리 · 검사대기현황"
-          priority="목표 구조 연계"
-          sourceSystem="제조소 (뉴앤뉴·다이아제약) · NAS 품질문서"
-          description="제조소 생산완료 건에 대한 품질검사(QC) 대기 목록과 출하 승인 상태를 추적합니다."
-          nextStep="검사 항목 및 출하 승인 기준서를 연결해 생산완료 → QC 승인 → 직출하 흐름을 완성합니다."
-        />
-      )}
+      {activeNav === "qa-pending" && <QualityRecordsPanel />}
       {activeNav === "qa-lot" && <LotTrackingView />}
 
       {/* 8. 문서검색 */}

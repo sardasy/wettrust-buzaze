@@ -313,6 +313,8 @@ export async function GET() {
                 projectedStock: String(l.projectedStock),
                 openPurchase: String(l.openPurchase),
                 netRequirement: String(l.netRequirement),
+                sejongUsableQty: String(l.sejongUsableQty),
+                transferSuggestedQty: String(l.transferSuggestedQty),
                 suggestedQty: String(l.suggestedQty),
                 needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
                 orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,

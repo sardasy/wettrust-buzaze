@@ -60,6 +60,7 @@ export function parseEcountStockGrid(
   }
   const whCodeCol = col(["창고코드"]);
   const whNameCol = col(["창고명", "창고"]);
+  const statusCol = col(["상태", "재고상태", "구분", "비고"]);
 
   const defaultWh = (opts.defaultWarehouseCode || "").trim();
   const knownCodes = new Set(opts.warehouses.map((w) => w.ecountWarehouseCode));
@@ -106,9 +107,20 @@ export function parseEcountStockGrid(
       skipped.push({ rowNumber, reason: `${code}: 창고를 제조소와 연결할 수 없습니다` });
       continue;
     }
+    const statusText = statusCol >= 0 ? String(r[statusCol] ?? "").trim() : "";
+    const isHoldOrOld = /구버전|보류|불량|폐기|단종|HOLD|OLD|OBSOLETE/i.test(statusText);
     const k = `${wh}\u0001${code}`;
     const cur = sums.get(k);
-    sums.set(k, { warehouseCode: wh, itemCode: code, qty: (cur?.qty ?? dec(0)).plus(dec(qty)) });
+    // Keep usable=false if any non-usable flag is present on that item/warehouse row
+    const usable = cur ? (cur.usable !== false && !isHoldOrOld) : !isHoldOrOld;
+    const holdReason = isHoldOrOld ? statusText : (cur?.holdReason ?? null);
+    sums.set(k, {
+      warehouseCode: wh,
+      itemCode: code,
+      qty: (cur?.qty ?? dec(0)).plus(dec(qty)),
+      usable,
+      holdReason,
+    });
   }
 
   if (sums.size === 0) {

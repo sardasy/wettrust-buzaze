@@ -30,8 +30,8 @@ interface Props {
 const ROADMAP = [
   { rank: 1, name: "매입 마감 프로그램", desc: "발주서·거래명세서·3자 대사·ERP 기안", status: "완료", nav: "purch-closing" as NavKey },
   { rank: 2, name: "사급 부자재 관리", desc: "96종 BOM · MRP · 제조소 차감 대조", status: "운영중", nav: "purch-consigned" as NavKey },
-  { rank: 3, name: "3PL 입고 변환", desc: "파이온텍 파일 → ECOUNT 업로드 변환", status: "다음 우선", nav: "logi-3pl" as NavKey },
-  { rank: 4, name: "재고 대조", desc: "ECOUNT·3PL·제조소 일일 재고 비교", status: "부분 연동", nav: "logi-stock-diff" as NavKey },
+  { rank: 3, name: "세종→제조소 창고이동", desc: "세종 보관재고 이동 + ECOUNT 창고이동 엑셀", status: "운영 검증 전", nav: "logi-transfer" as NavKey },
+  { rank: 4, name: "월말 재고 대조", desc: "ECOUNT vs 제조소(뉴앤뉴·다이아제약) 월말 재고표 대조", status: "운영 검증 전", nav: "logi-stock-diff" as NavKey },
   { rank: 5, name: "생산 납기 관리", desc: "생산 일정·지연·자재 미입고 알림", status: "부분 연동", nav: "prod-delays" as NavKey },
   { rank: 6, name: "매출보고", desc: "국가별·거래처별·제품별 자동 집계", status: "예정", nav: "sales-report" as NavKey },
   { rank: 7, name: "수출서류 생성", desc: "Invoice · Packing List 자동 작성", status: "예정", nav: "export-invoice" as NavKey },
