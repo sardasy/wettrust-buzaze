@@ -68,6 +68,7 @@ export async function GET() {
       prisma.productionOrder.findMany({
         include: {
           manufacturer: { select: { id: true, code: true, name: true, ecountWarehouseCode: true } },
+          customerOrder: { select: { id: true, orderNo: true, customerName: true } },
           lines: {
             include: {
               snapshots: {
@@ -262,6 +263,7 @@ export async function GET() {
         orderedOn: po.orderedOn.toISOString().slice(0, 10),
         createdBy: po.createdBy,
         manufacturer: po.manufacturer,
+        customerOrder: po.customerOrder ?? null,
         lines: po.lines.map((l) => {
           const fgInfo = itemByCode.get(l.finishedItemId);
           return {

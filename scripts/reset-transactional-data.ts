@@ -21,6 +21,36 @@ async function main() {
   await prisma.internalPurchaseLine.deleteMany();
   await prisma.closingPeriod.deleteMany();
 
+  // Clear M7 transactional / test data
+  await prisma.$executeRawUnsafe(`
+    TRUNCATE TABLE
+      "CustomerOrderLine",
+      "CustomerOrder",
+      "SuggestionAdoption",
+      "MrpRunLine",
+      "MrpRun",
+      "ReconciliationIssue",
+      "ConsumptionPosting",
+      "EcountExportBatch",
+      "ProductionCompletion",
+      "RequirementLine",
+      "RequirementSnapshot",
+      "ProductionOrderLine",
+      "ProductionOrder"
+    RESTART IDENTITY CASCADE
+  `);
+
+  const stockCount = await prisma.stockSnapshotImport.count();
+  if (stockCount === 0) {
+    await prisma.stockSnapshotImport.create({
+      data: {
+        fileSha256: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT",
+        asOf: new Date(),
+        importedBy: "scm-staff",
+      },
+    });
+  }
+
   // Remove any placeholder auto-created test vendors (999-xx-xxxxx)
   await prisma.vendor.deleteMany({
     where: { businessRegNoDigits: { startsWith: "999" } },

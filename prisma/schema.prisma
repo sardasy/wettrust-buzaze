@@ -869,6 +869,55 @@ model ProductionOrder {
   orderedOn      DateTime              @db.Date
   createdBy      String
   lines          ProductionOrderLine[]
+  customerOrder  CustomerOrder?
+}
+
+enum CustomerOrderStatus {
+  RECEIVED
+  CONVERTED
+  CANCELLED
+}
+
+model CustomerOrder {
+  id                String              @id @default(cuid())
+  orderNo           String
+  customerName      String
+  businessNo        String?
+  orderDate         DateTime?           @db.Date
+  dueDate           DateTime            @db.Date
+  deliveryLocation  String?
+  note              String?
+  fileName          String?
+  fileSha256        String              @unique
+  status            CustomerOrderStatus @default(RECEIVED)
+  receivedBy        String
+  receivedAt        DateTime            @default(now())
+  convertedBy       String?
+  convertedAt       DateTime?
+  productionOrderId String?             @unique
+  productionOrder   ProductionOrder?    @relation(fields: [productionOrderId], references: [id])
+  lines             CustomerOrderLine[]
+
+  @@unique([customerName, orderNo])
+}
+
+model CustomerOrderLine {
+  id               String        @id @default(cuid())
+  customerOrderId  String
+  lineNo           Int
+  rawName          String
+  spec             String?
+  pcsQty           Int?
+  eaQty            Int?
+  ctQty            Int?
+  needsQtyReview   Boolean       @default(false)
+  qtyWarning       String?
+  finishedItemCode String?
+  matched          Boolean       @default(false)
+  matchReason      String?
+  customerOrder    CustomerOrder @relation(fields: [customerOrderId], references: [id], onDelete: Cascade)
+
+  @@unique([customerOrderId, lineNo])
 }
 
 enum ProdLineStatus {

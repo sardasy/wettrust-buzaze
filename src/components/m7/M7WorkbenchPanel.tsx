@@ -169,6 +169,7 @@ interface M7Overview {
     orderedOn: string;
     createdBy: string;
     manufacturer: { id: string; code: string; name: string; ecountWarehouseCode: string };
+    customerOrder?: { id: string; orderNo: string; customerName: string } | null;
     lines: {
       id: string;
       lineNo: number;
@@ -2190,7 +2191,14 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                       po.lines.map((l) => (
                         <tr key={l.id} className="hover:bg-slate-50/60">
                           <td className="px-3 py-2 font-mono font-semibold text-slate-900">
-                            {po.orderNo}-{l.lineNo}
+                            <div>
+                              {po.orderNo}-{l.lineNo}
+                            </div>
+                            {po.customerOrder && (
+                              <div className="mt-0.5 font-sans text-[10px] font-medium text-indigo-700">
+                                원본 주문: {po.customerOrder.orderNo} ({po.customerOrder.customerName})
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2">{po.manufacturer.name}</td>
                           <td className="px-3 py-2">

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parsePoPdfBuffer } from "@/lib/po-pdf-parser";
@@ -56,6 +57,12 @@ export async function POST(req: Request) {
       );
     }
 
+    const fileSha256 = createHash("sha256").update(bytes).digest("hex");
+    const existingBySha = await prisma.customerOrder.findUnique({
+      where: { fileSha256 },
+      select: { id: true, orderNo: true, customerName: true, status: true },
+    });
+
     const items = await prisma.item.findMany({
       where: { ecountCode: { not: null }, isActive: true, kind: "FINISHED" },
       select: { ecountCode: true, name: true, spec: true, kind: true },
@@ -94,6 +101,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       fileName: file.name,
+      fileSha256,
+      duplicateOrder: existingBySha,
       ...parsed,
       lines: parsed.lines.map((l) => {
         const bomStatus = l.finishedItemCode ? (bomStatusByCode.get(l.finishedItemCode) ?? "NONE") : "NONE";

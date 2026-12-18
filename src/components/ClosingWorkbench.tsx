@@ -16,6 +16,7 @@ import {
 import { ErpDraftModal } from "./closing/ErpDraftModal";
 import { WettrustAppShell, type NavKey } from "./layout/WettrustAppShell";
 import { M7WorkbenchPanel } from "./m7/M7WorkbenchPanel";
+import { CustomerOrderIntakePanel } from "./sales/CustomerOrderIntakePanel";
 import { ExecutiveDashboardView } from "./views/ExecutiveDashboardView";
 import {
   DocumentSearchView,
@@ -523,15 +524,9 @@ export function ClosingWorkbench() {
         />
       )}
 
-      {/* 2. 영업관리 (예정 모듈) */}
+      {/* 2. 영업관리 */}
       {activeNav === "sales-orders" && (
-        <ModulePlaceholderView
-          title="영업관리 · 주문현황"
-          priority="우선순위 6단계 연계"
-          sourceSystem="ECOUNT ERP (수주·매출 원본)"
-          description="국내·해외 영업 및 바이어 주문을 국가별·거래처별로 조회하고 생산계획·발주와 연계하는 화면입니다."
-          nextStep="ECOUNT 수주/주문 엑셀 양식을 연결하면 바로 통합됩니다."
-        />
+        <CustomerOrderIntakePanel onGoToProductionOrders={() => setActiveNav("prod-orders")} />
       )}
       {activeNav === "sales-report" && (
         <ModulePlaceholderView
