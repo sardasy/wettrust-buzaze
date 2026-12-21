@@ -31,6 +31,39 @@ async function loadUploadConfig(): Promise<EcountUploadConfig> {
   };
 }
 
+export function resolveWarehouseCodeFromDeliveryLocation(
+  deliveryLocation: string | null | undefined,
+  manufacturers: Array<{ code: string; name: string; ecountWarehouseCode: string }>
+): string | undefined {
+  const loc = deliveryLocation?.trim();
+  if (!loc) return undefined;
+
+  const direct = manufacturers.find(
+    (m) =>
+      m.name === loc ||
+      m.code.toLowerCase() === loc.toLowerCase() ||
+      m.ecountWarehouseCode.toLowerCase() === loc.toLowerCase()
+  );
+  if (direct?.ecountWarehouseCode.trim()) {
+    return direct.ecountWarehouseCode.trim();
+  }
+
+  if (/다이아|dia/i.test(loc)) {
+    const m = manufacturers.find((x) => x.code === "DIA" || x.ecountWarehouseCode === "W-DIA");
+    return m?.ecountWarehouseCode.trim() || "W-DIA";
+  }
+  if (/뉴앤뉴|newnnew/i.test(loc)) {
+    const m = manufacturers.find((x) => x.code === "NEWNNEW" || x.ecountWarehouseCode === "W-NN");
+    return m?.ecountWarehouseCode.trim() || "W-NN";
+  }
+  if (/세종|sejong/i.test(loc)) {
+    const m = manufacturers.find((x) => x.code === "SEJONG" || x.ecountWarehouseCode === "W-SJ");
+    return m?.ecountWarehouseCode.trim() || "W-SJ";
+  }
+
+  return undefined;
+}
+
 export async function exportPurchaseOrdersToEcount(params: {
   poIds?: string[];
   yearMonth?: string;
@@ -81,12 +114,16 @@ export async function exportPurchaseOrdersToEcount(params: {
     throw new Error("ECOUNT 발주서 업로드 대상 발주 건이 없습니다.");
   }
 
-  const hasMrpOrders = orders.some((order) =>
-    order.poNumber.startsWith("MRP-") || order.lines.some((line) => line.manufacturerId)
+  const needsManufacturers = orders.some(
+    (order) =>
+      order.poNumber.startsWith("MRP-") ||
+      order.lines.some((line) => Boolean(line.manufacturerId || line.deliveryLocation))
   );
-  const manufacturers = hasMrpOrders ? await prisma.manufacturer.findMany({
-    select: { id: true, name: true, ecountWarehouseCode: true },
-  }) : [];
+  const manufacturers = needsManufacturers
+    ? await prisma.manufacturer.findMany({
+        select: { id: true, code: true, name: true, ecountWarehouseCode: true },
+      })
+    : [];
   const manufacturersById = new Map(manufacturers.map((manufacturer) => [manufacturer.id, manufacturer]));
 
   // Check duplicate export warning per poNumber (Fitness ⑥)
@@ -143,6 +180,11 @@ export async function exportPurchaseOrdersToEcount(params: {
           : matches.length === 1 ? matches[0] : undefined;
         warehouseCode = manufacturer?.ecountWarehouseCode.trim();
         if (!warehouseCode) throw new Error(`${line.lineCode}: 제조소의 ECOUNT 입고창고를 확인하세요.`);
+      } else if (line.deliveryLocation) {
+        warehouseCode = resolveWarehouseCodeFromDeliveryLocation(
+          line.deliveryLocation,
+          manufacturers
+        );
       }
       const warehouseKey = warehouseCode ?? config.warehouseCode;
       let seqNo = sequenceByWarehouse.get(warehouseKey);

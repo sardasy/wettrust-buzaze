@@ -5,6 +5,7 @@ import { runMrp } from "../src/modules/m7/mrp/netting";
 import { parseEcountStockGrid } from "../src/modules/m7/consumption/stock-import";
 import { reconcileThreeWay } from "../src/modules/closing/reconcile";
 import { parsePurchaseOrderExcel } from "../src/modules/procurement/excel-import";
+import { resolveWarehouseCodeFromDeliveryLocation } from "../src/modules/procurement/ecount-export";
 
 describe("UAT 높음(High) 7건 회귀 테스트", () => {
   it("[UAT-08] 세종→제조소 당일 창고이동 지시 후 과거/긴급 납기 MRP 재실행 시 이동 권고·신규 발주 모두 중복 0건", () => {
@@ -182,5 +183,19 @@ describe("UAT 높음(High) 7건 회귀 테스트", () => {
     });
     expect(parsed.rows[0].itemId).toBe("item-wt0002");
     expect(parsed.rows[1].itemId).toBe("item-sbx12");
+  });
+
+  it("ECOUNT 23열 발주서 입고창고는 납품처(다이아제약·뉴앤뉴·세종)를 제조소 창고코드로 매핑하고 외주처는 기본창고로 폴백한다", () => {
+    const manufacturers = [
+      { code: "DIA", name: "다이아", ecountWarehouseCode: "W-DIA" },
+      { code: "NEWNNEW", name: "뉴앤뉴", ecountWarehouseCode: "W-NN" },
+      { code: "SEJONG", name: "세종", ecountWarehouseCode: "W-SJ" },
+    ];
+    expect(resolveWarehouseCodeFromDeliveryLocation("다이아제약", manufacturers)).toBe("W-DIA");
+    expect(resolveWarehouseCodeFromDeliveryLocation("다이아", manufacturers)).toBe("W-DIA");
+    expect(resolveWarehouseCodeFromDeliveryLocation("뉴앤뉴", manufacturers)).toBe("W-NN");
+    expect(resolveWarehouseCodeFromDeliveryLocation("세종 창고", manufacturers)).toBe("W-SJ");
+    expect(resolveWarehouseCodeFromDeliveryLocation("코스메카코리아(주)", manufacturers)).toBeUndefined();
+    expect(resolveWarehouseCodeFromDeliveryLocation("", manufacturers)).toBeUndefined();
   });
 });
