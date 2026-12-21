@@ -7,6 +7,10 @@ import { reconcileThreeWay } from "../src/modules/closing/reconcile";
 import { parsePurchaseOrderExcel } from "../src/modules/procurement/excel-import";
 import { resolveWarehouseCodeFromDeliveryLocation } from "../src/modules/procurement/ecount-export";
 import { writeEcountPurchaseOrderExcel } from "../src/modules/ecount-adapter/writers/purchase-order-writer";
+import {
+  buildEcountSalesShipmentWorkbook,
+  computeSalesPackMetrics,
+} from "../src/modules/ecount-adapter/writers/sales-shipment-writer";
 
 describe("UAT 높음(High) 7건 회귀 테스트", () => {
   it("[UAT-08] 세종→제조소 당일 창고이동 지시 후 과거/긴급 납기 MRP 재실행 시 이동 권고·신규 발주 모두 중복 0건", () => {
@@ -288,5 +292,85 @@ describe("UAT 높음(High) 7건 회귀 테스트", () => {
 
     expect(summary.vendors[0].status).toBe("EXCEPTION");
     expect(summary.exceptions.some((e) => e.severity === "ERROR" && e.message.includes("사업자등록번호 불일치"))).toBe(true);
+  });
+
+  it("ECOUNT 27열 판매출고는 단가/공급가액/부가세/금액합계 계산·미입력 공란·비고 주문번호·6P/12P CT·PCS 입수를 정확히 반영한다", async () => {
+    const m6 = computeSalesPackMetrics({
+      itemCode: "MKRIA00601A0",
+      itemName: "INCLEAR VA 6P",
+      spec: "6PCS",
+      qty: 2880,
+    });
+    const m12 = computeSalesPackMetrics({
+      itemCode: "MKRIA01201A0",
+      itemName: "INCLEAR VA 12P",
+      spec: "12PCS",
+      qty: 2304,
+    });
+    expect(m6).toEqual({ ct: 30, pcs: 17280 });
+    expect(m12).toEqual({ ct: 48, pcs: 27648 });
+
+    const bytes = await buildEcountSalesShipmentWorkbook([
+      {
+        shipDate: "2026-11-25",
+        seq: "1",
+        customerCode: "4248801732",
+        customerName: "㈜노블스",
+        warehouseCode: "W-DIA",
+        tradeType: "11",
+        itemCode: "MKRIA00601A0",
+        itemName: "INCLEAR VA 6P",
+        qty: 2880,
+        unitPrice: 1000,
+        ct: m6.ct,
+        pcs: m6.pcs,
+        lotNo: "LOT-261125-6P",
+        memo2: "1차 출하 | novels-23-1212-01 / abc123",
+      },
+      {
+        shipDate: "2026-11-25",
+        seq: "2",
+        customerCode: "4248801732",
+        customerName: "㈜노블스",
+        warehouseCode: "W-DIA",
+        tradeType: "11",
+        itemCode: "MKRIA01201A0",
+        itemName: "INCLEAR VA 12P",
+        qty: 2304,
+        unitPrice: null,
+        ct: m12.ct,
+        pcs: m12.pcs,
+        lotNo: "LOT-261125-12P",
+        memo2: "novels-23-1212-01 / def456",
+      },
+    ]);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(bytes) as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const ws = wb.worksheets[0];
+
+    // Row 2 (6P with unitPrice = 1,000)
+    const r2 = ws.getRow(2);
+    expect(r2.getCell(17).value).toBe(2880); // PACK
+    expect(r2.getCell(18).value).toBe(1000); // 단가
+    expect(r2.getCell(20).value).toBe(2880000); // 공급가액
+    expect(r2.getCell(21).value).toBe(288000); // 부가세 10%
+    expect(r2.getCell(22).value).toBe(3168000); // 금액합계 = 공급가액 + 부가세
+    expect(r2.getCell(23).value).toBe("1차 출하 | novels-23-1212-01 / abc123"); // 비고
+    expect(r2.getCell(24).value).toBe(30); // CT
+    expect(r2.getCell(25).value).toBe(17280); // PCS
+    expect(r2.getCell(26).value).toBe("LOT-261125-6P"); // UDI코드
+
+    // Row 3 (12P with missing unitPrice -> blanks, NOT 0)
+    const r3 = ws.getRow(3);
+    expect(r3.getCell(17).value).toBe(2304); // PACK
+    expect(r3.getCell(18).value).toBe(""); // 단가 blank
+    expect(r3.getCell(20).value).toBe(""); // 공급가액 blank
+    expect(r3.getCell(21).value).toBe(""); // 부가세 blank
+    expect(r3.getCell(22).value).toBe(""); // 금액합계 blank
+    expect(r3.getCell(23).value).toBe("novels-23-1212-01 / def456"); // 비고
+    expect(r3.getCell(24).value).toBe(48); // CT
+    expect(r3.getCell(25).value).toBe(27648); // PCS
+    expect(r3.getCell(26).value).toBe("LOT-261125-12P"); // UDI코드
   });
 });

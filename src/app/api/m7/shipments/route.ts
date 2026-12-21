@@ -42,7 +42,7 @@ function parseDateCell(v: unknown, fallback: string): string {
 
 export async function GET() {
   try {
-    const [batches, manufacturers, prodOrders] = await Promise.all([
+    const [batches, manufacturers, prodOrders, items] = await Promise.all([
       prisma.shipmentReportBatch.findMany({
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         take: 30,
@@ -56,7 +56,24 @@ export async function GET() {
       prisma.productionOrder.findMany({
         include: { lines: true },
       }),
+      prisma.item.findMany({
+        where: {
+          OR: [{ ecountCode: { not: null } }, { ecountItemCode: { not: null } }],
+        },
+        select: { ecountCode: true, ecountItemCode: true, defaultUnitPrice: true },
+      }),
     ]);
+
+    const defaultPriceByCode = new Map<string, number>();
+    for (const item of items) {
+      if (item.defaultUnitPrice != null) {
+        const price = Number(item.defaultUnitPrice);
+        if (Number.isFinite(price)) {
+          if (item.ecountCode) defaultPriceByCode.set(item.ecountCode, price);
+          if (item.ecountItemCode) defaultPriceByCode.set(item.ecountItemCode, price);
+        }
+      }
+    }
 
     const poById = new Map(prodOrders.map((p) => [p.id, p]));
     // Aggregate split shipments by (productionOrderId, ecountItemCode)
@@ -95,6 +112,10 @@ export async function GET() {
             linkedOrderNo: po?.orderNo ?? l.orderNo ?? null,
             orderedQty: poLine?.orderQty ?? null,
             cumulativeShippedQty: cumulativeShipped,
+            defaultUnitPrice:
+              l.ecountItemCode && defaultPriceByCode.has(l.ecountItemCode)
+                ? defaultPriceByCode.get(l.ecountItemCode)!
+                : null,
           };
         }),
       })),

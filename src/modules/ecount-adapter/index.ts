@@ -38,6 +38,7 @@ export {
 
 export {
   buildEcountSalesShipmentWorkbook,
+  computeSalesPackMetrics,
   ECOUNT_SALES_SHIPMENT_HEADERS,
   type EcountSalesShipmentRow,
 } from "./writers/sales-shipment-writer";

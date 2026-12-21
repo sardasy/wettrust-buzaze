@@ -19,12 +19,13 @@ export interface EcountSalesShipmentRow {
   spec?: string; // 규격 (최대 100자)
   qty: number; // PACK (수량: 정수)
   unit?: string;
-  unitPrice?: number; // 단가 (정수)
+  unitPrice?: number | null; // 단가 (정수, 미입력 시 공란)
   foreignSupplyAmount?: number | null; // 외화공급가액
-  supplyAmount?: number; // 공급가액 (정수)
-  vatAmount?: number; // 부가세 (정수)
-  memo: string; // 금액합계(원본 적요, 최대 200자)
-  memo2?: string; // 비고(원본 적요1, 최대 100자)
+  supplyAmount?: number | null; // 공급가액 (정수, 단가 미입력 시 공란)
+  vatAmount?: number | null; // 부가세 (정수, 단가 미입력 시 공란)
+  totalAmount?: number | null; // 금액합계 (공급가액+부가세, 단가 미입력 시 공란)
+  memo?: string; // (레거시 호환)
+  memo2?: string; // 비고 (기존 비고 + 주문번호/해시, 최대 100자)
   ct?: number | null; // CT(금액1, 정수)
   pcs?: number | null; // PCS(금액2, 정수)
   lotNo: string; // UDI코드(원본 시리얼/로트, 최대 100자)
@@ -64,6 +65,37 @@ export const ECOUNT_SALES_SHIPMENT_HEADERS = [
   "생산전표생성",
 ] as const;
 
+export function computeSalesPackMetrics(params: {
+  itemCode: string;
+  itemName: string;
+  spec?: string | null;
+  qty: number;
+  bomBaseQty?: number | null;
+}): { ct: number | null; pcs: number | null } {
+  const haystack = `${params.spec ?? ""} ${params.itemName}`;
+  const pcsMatch = haystack.match(/(\d+)\s*(?:pcs|p)\b/i);
+  let pcsPerEa: number | null = pcsMatch ? Number(pcsMatch[1]) : null;
+  if (!pcsPerEa) {
+    if (/006\d{2}/i.test(params.itemCode)) pcsPerEa = 6;
+    else if (/012\d{2}/i.test(params.itemCode)) pcsPerEa = 12;
+    else if (/003\d{2}/i.test(params.itemCode)) pcsPerEa = 3;
+  }
+
+  let eaPerCt: number | null = null;
+  if (pcsPerEa === 6) eaPerCt = 96;
+  else if (pcsPerEa === 12) eaPerCt = 48;
+  else if (params.bomBaseQty && params.bomBaseQty > 0) eaPerCt = params.bomBaseQty;
+
+  const ct =
+    eaPerCt && eaPerCt > 0
+      ? Math.round((params.qty / eaPerCt) * 1000) / 1000
+      : null;
+  const pcs =
+    pcsPerEa && pcsPerEa > 0 ? Math.round(params.qty * pcsPerEa) : null;
+
+  return { ct, pcs };
+}
+
 export async function buildEcountSalesShipmentWorkbook(
   rows: EcountSalesShipmentRow[]
 ): Promise<Uint8Array> {
@@ -74,9 +106,26 @@ export async function buildEcountSalesShipmentWorkbook(
 
   for (const r of rows) {
     const intQty = Math.round(r.qty);
-    const unitPrice = Math.round(r.unitPrice ?? 0);
-    const supplyAmount = Math.round(r.supplyAmount ?? intQty * unitPrice);
-    const vatAmount = Math.round(r.vatAmount ?? (r.tradeType === "12" ? 0 : Math.round(supplyAmount * 0.1)));
+    const hasUnitPrice =
+      r.unitPrice !== null &&
+      r.unitPrice !== undefined &&
+      Number.isFinite(r.unitPrice);
+    const unitPrice = hasUnitPrice ? Math.round(r.unitPrice!) : "";
+    const supplyAmount = hasUnitPrice
+      ? Math.round(r.supplyAmount ?? intQty * (unitPrice as number))
+      : "";
+    const vatAmount = hasUnitPrice
+      ? Math.round(
+          r.vatAmount ??
+            (r.tradeType === "12"
+              ? 0
+              : Math.round((supplyAmount as number) * 0.1))
+        )
+      : "";
+    const totalAmount = hasUnitPrice
+      ? Math.round(r.totalAmount ?? (supplyAmount as number) + (vatAmount as number))
+      : "";
+    const remark = (r.memo2 ?? r.memo ?? "").slice(0, 100);
 
     ws.addRow([
       r.shipDate.replace(/-/g, ""),
@@ -100,8 +149,8 @@ export async function buildEcountSalesShipmentWorkbook(
       r.foreignSupplyAmount ?? "",
       supplyAmount,
       vatAmount,
-      r.memo.slice(0, 200),
-      (r.memo2 ?? "").slice(0, 100),
+      totalAmount,
+      remark,
       r.ct ?? "",
       r.pcs ?? "",
       (r.lotNo ?? "").slice(0, 100),

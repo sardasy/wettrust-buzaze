@@ -399,6 +399,7 @@ interface ShipmentBatchView {
     lotNo: string | null;
     orderedQty: number | null;
     cumulativeShippedQty: number | null;
+    defaultUnitPrice?: number | null;
   }[];
 }
 
@@ -409,14 +410,32 @@ export function ShipmentReportPanel() {
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     const res = await fetch("/api/m7/shipments", { cache: "no-store" });
     if (!res.ok) return;
     const j = await res.json();
-    setBatches(j.batches ?? []);
+    const nextBatches: ShipmentBatchView[] = j.batches ?? [];
+    setBatches(nextBatches);
     setMfrs(j.manufacturers ?? []);
     if (j.manufacturers?.length) setMfrCode((p) => p || j.manufacturers[0].code);
+    setPriceInputs((prev) => {
+      const next = { ...prev };
+      for (const b of nextBatches) {
+        for (const l of b.lines) {
+          if (!l.ecountItemCode) continue;
+          const key = `${b.id}:${l.ecountItemCode}`;
+          if (!(key in next)) {
+            next[key] =
+              l.defaultUnitPrice != null && l.defaultUnitPrice > 0
+                ? String(Math.round(l.defaultUnitPrice))
+                : "";
+          }
+        }
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -448,9 +467,32 @@ export function ShipmentReportPanel() {
     }
   };
 
-  const handleExport = async (batchId: string) => {
+  const resolveUnitPrice = (batchId: string, itemCode: string | null, defaultPrice?: number | null): number | null => {
+    if (!itemCode) return null;
+    const key = `${batchId}:${itemCode}`;
+    const raw = key in priceInputs
+      ? priceInputs[key]
+      : defaultPrice != null && defaultPrice > 0
+        ? String(Math.round(defaultPrice))
+        : "";
+    const trimmed = raw.trim().replace(/,/g, "");
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+  };
+
+  const handleExport = async (batch: ShipmentBatchView) => {
     setNotice(null);
-    const res = await fetch(`/api/m7/shipments/${batchId}/export`);
+    const unitPrices: Record<string, number | null> = {};
+    for (const l of batch.lines) {
+      if (!l.ecountItemCode) continue;
+      unitPrices[l.ecountItemCode] = resolveUnitPrice(batch.id, l.ecountItemCode, l.defaultUnitPrice);
+    }
+    const res = await fetch(`/api/m7/shipments/${batch.id}/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unitPrices }),
+    });
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       setNotice({ type: "err", text: j.message || "판매출고 엑셀 변환 실패" });
@@ -460,10 +502,19 @@ export function ShipmentReportPanel() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `ECOUNT_판매출고_${batchId.slice(0, 8)}.xlsx`;
+    a.download = `ECOUNT_판매출고_${batch.id.slice(0, 8)}.xlsx`;
     a.click();
     URL.revokeObjectURL(url);
-    setNotice({ type: "ok", text: "ECOUNT 판매출고 엑셀(.xlsx) 다운로드 완료." });
+    const missingCount = batch.lines.filter(
+      (l) => l.matched && resolveUnitPrice(batch.id, l.ecountItemCode, l.defaultUnitPrice) === null
+    ).length;
+    setNotice({
+      type: missingCount > 0 ? "err" : "ok",
+      text:
+        missingCount > 0
+          ? `ECOUNT 판매출고 엑셀(.xlsx) 다운로드 완료 — 단가 미입력 ${missingCount}건은 단가·금액 칸이 빈칸으로 출력되었습니다.`
+          : "ECOUNT 판매출고 엑셀(.xlsx) 다운로드 완료.",
+    });
   };
 
   return (
@@ -522,7 +573,11 @@ export function ShipmentReportPanel() {
         )}
       </div>
 
-      {batches.map((b) => (
+      {batches.map((b) => {
+        const missingPriceCount = b.lines.filter(
+          (l) => l.matched && resolveUnitPrice(b.id, l.ecountItemCode, l.defaultUnitPrice) === null
+        ).length;
+        return (
         <div key={b.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
             <div className="text-xs">
@@ -535,16 +590,26 @@ export function ShipmentReportPanel() {
                   미매핑 {b.unmappedCount}건
                 </span>
               )}
+              {missingPriceCount > 0 && (
+                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                  단가 미입력 {missingPriceCount}건
+                </span>
+              )}
             </div>
             <button
               type="button"
-              onClick={() => void handleExport(b.id)}
+              onClick={() => void handleExport(b)}
               className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
             >
               <Download className="h-3.5 w-3.5" />
               ECOUNT 판매출고 (.xlsx)
             </button>
           </div>
+          {missingPriceCount > 0 && (
+            <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] font-medium text-amber-900">
+              단가 미입력 {missingPriceCount}건 — 아래 품목별 판매단가를 입력하면 공급가액·부가세·금액합계가 자동 계산됩니다. 비워두면 0 대신 빈칸으로 출력됩니다.
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
@@ -554,11 +619,16 @@ export function ShipmentReportPanel() {
                   <th className="px-3 py-2">발주 연결</th>
                   <th className="px-3 py-2">품목 (ECOUNT 매핑)</th>
                   <th className="px-3 py-2 text-right">출하수량 (누적/발주)</th>
+                  <th className="px-3 py-2 text-right">판매단가 (원)</th>
                   <th className="px-3 py-2">LOT</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {b.lines.map((l) => (
+                {b.lines.map((l) => {
+                  const unitPrice = resolveUnitPrice(b.id, l.ecountItemCode, l.defaultUnitPrice);
+                  const supplyPreview = unitPrice !== null ? Math.round(Number(l.qty) * unitPrice) : null;
+                  const priceKey = l.ecountItemCode ? `${b.id}:${l.ecountItemCode}` : "";
+                  return (
                   <tr key={l.id} className={!l.matched ? "bg-rose-50/50" : undefined}>
                     <td className="px-3 py-2 font-mono">{l.shipDate}</td>
                     <td className="px-3 py-2">{l.customerName}</td>
@@ -577,14 +647,48 @@ export function ShipmentReportPanel() {
                         </div>
                       )}
                     </td>
+                    <td className="px-3 py-2 text-right">
+                      {l.ecountItemCode ? (
+                        <div className="inline-flex flex-col items-end">
+                          <input
+                            type="number"
+                            min={0}
+                            step={1}
+                            placeholder="미입력"
+                            aria-label={`${l.ecountItemCode} 판매단가`}
+                            value={priceInputs[priceKey] ?? ""}
+                            onChange={(e) =>
+                              setPriceInputs((prev) => ({
+                                ...prev,
+                                [priceKey]: e.target.value,
+                              }))
+                            }
+                            className={`w-24 rounded border px-2 py-1 text-right font-mono text-xs ${
+                              unitPrice === null
+                                ? "border-amber-300 bg-amber-50/60 text-amber-900"
+                                : "border-slate-300 bg-white text-slate-900"
+                            }`}
+                          />
+                          <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                            {supplyPreview !== null
+                              ? `공급가 ${supplyPreview.toLocaleString("ko-KR")}원`
+                              : "빈칸 출력"}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">-</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2 font-mono text-slate-600">{l.lotNo ?? "-"}</td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
