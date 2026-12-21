@@ -32,7 +32,7 @@ export async function previewPurchaseOrderExcelImport(params: {
       vendorId: i.vendorId,
       vendorName: i.vendor?.name ?? null,
       vendorItemCode: i.vendorItemCode,
-      ecountItemCode: i.ecountItemCode,
+      ecountItemCode: i.ecountItemCode ?? i.ecountCode,
       rawNameAliases: i.rawNameAliases,
       unit: i.unit,
       spec: i.spec,

@@ -23,7 +23,9 @@ export function ExceptionReceiptPanel({
 }) {
   const [lineQuery, setLineQuery] = useState("");
   const [poLineId, setPoLineId] = useState("");
-  const [exceptionType, setExceptionType] = useState<"SHORTAGE" | "DEFECT" | "RETURN">("SHORTAGE");
+  const [exceptionType, setExceptionType] = useState<
+    "PARTIAL_RECEIPT" | "SHORTAGE" | "DEFECT" | "RETURN"
+  >("PARTIAL_RECEIPT");
   const [receiptDate, setReceiptDate] = useState(new Date().toISOString().slice(0, 10));
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
@@ -56,7 +58,7 @@ export function ExceptionReceiptPanel({
       onNotify({ type: "err", text: "대상 발주 품목을 선택해 주세요." });
       return;
     }
-    if (!reason.trim() || !evidenceRef.trim()) {
+    if (exceptionType !== "PARTIAL_RECEIPT" && (!reason.trim() || !evidenceRef.trim())) {
       onNotify({
         type: "err",
         text: "예외 사유와 제조소 연락 근거(통화·메일·파일명 등)는 필수입니다.",
@@ -66,18 +68,30 @@ export function ExceptionReceiptPanel({
 
     setSubmitting(true);
     try {
+      const payload =
+        exceptionType === "PARTIAL_RECEIPT"
+          ? {
+              mode: "manual",
+              receiptCode: `RCV-${receiptDate.replace(/-/g, "")}-${Math.floor(100 + Math.random() * 900)}`,
+              poLineId,
+              receiptDate,
+              type: "RECEIPT",
+              quantity: Number(quantity),
+              note: [reason.trim(), evidenceRef.trim()].filter(Boolean).join(" / ") || "부분입고",
+            }
+          : {
+              mode: "exception",
+              poLineId,
+              exceptionType,
+              receiptDate,
+              quantity: Number(quantity),
+              reason: reason.trim(),
+              evidenceRef: evidenceRef.trim(),
+            };
       const res = await fetch("/api/procurement/receipts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "exception",
-          poLineId,
-          exceptionType,
-          receiptDate,
-          quantity: Number(quantity),
-          reason: reason.trim(),
-          evidenceRef: evidenceRef.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -151,10 +165,13 @@ export function ExceptionReceiptPanel({
             <select
               value={exceptionType}
               onChange={(e) =>
-                setExceptionType(e.target.value as "SHORTAGE" | "DEFECT" | "RETURN")
+                setExceptionType(
+                  e.target.value as "PARTIAL_RECEIPT" | "SHORTAGE" | "DEFECT" | "RETURN"
+                )
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold"
             >
+              <option value="PARTIAL_RECEIPT">부분입고 (발주 잔량 차감)</option>
               <option value="SHORTAGE">부족 (SHORTAGE)</option>
               <option value="DEFECT">불량 (DEFECT)</option>
               <option value="RETURN">반품 (RETURN)</option>

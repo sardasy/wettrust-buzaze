@@ -58,7 +58,7 @@ export function ExcelPoImportPanel({
   onCommitted: () => Promise<void>;
   onNotify: (msg: { type: "ok" | "err"; text: string }) => void;
 }) {
-  const [defaultLocation, setDefaultLocation] = useState("코스메카코리아(주)");
+  const [defaultLocation, setDefaultLocation] = useState("다이아제약");
   const [meta, setMeta] = useState<PreviewPayload | null>(null);
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [monthFilter, setMonthFilter] = useState<string>("ALL");

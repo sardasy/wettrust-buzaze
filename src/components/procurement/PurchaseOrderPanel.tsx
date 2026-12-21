@@ -72,7 +72,7 @@ export function PurchaseOrderPanel({
       orderQty: "",
       unitPrice: "",
       taxType: "TAXABLE",
-      deliveryLocation: "코스메카코리아(주)",
+      deliveryLocation: "다이아제약",
       isConsigned: true,
     },
   ]);
@@ -137,7 +137,7 @@ export function PurchaseOrderPanel({
   }
 
   function addLine() {
-    const lastLoc = lines[lines.length - 1]?.deliveryLocation || "코스메카코리아(주)";
+    const lastLoc = lines[lines.length - 1]?.deliveryLocation || "다이아제약";
     const lastConsigned = lines[lines.length - 1]?.isConsigned ?? true;
     setLines((prev) => [
       ...prev,

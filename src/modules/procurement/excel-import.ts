@@ -155,6 +155,8 @@ interface ColumnMap {
   noteCol?: number;
   qtyCol: number;
   unitPriceCol?: number;
+  deliveryLocationCol?: number;
+  isConsignedCol?: number;
   extraNoteCol?: number;
 }
 
@@ -187,6 +189,8 @@ const CODE_ALIASES = ["품목코드", "자재코드", "상품코드", "코드"];
 const SPEC_ALIASES = ["규격", "사이즈", "스펙"];
 const NOTE_ALIASES = ["내용", "비고", "적요", "메모", "특이사항"];
 const PRICE_ALIASES = ["단가", "매입단가", "발주단가"];
+const DELIVERY_ALIASES = ["납품처", "배송지", "입고처", "제조소", "창고"];
+const CONSIGNED_ALIASES = ["사급", "사급여부", "조달유형"];
 const TOTAL_ALIASES = ["합계", "합계금액", "총액", "금액"];
 
 function findHeaderInSheet(ws: ExcelJS.Worksheet): {
@@ -215,6 +219,8 @@ function findHeaderInSheet(ws: ExcelJS.Worksheet): {
       const specCol = pickHeaderCol(headers, SPEC_ALIASES);
       const noteCol = pickHeaderCol(headers, NOTE_ALIASES);
       const unitPriceCol = pickHeaderCol(headers, PRICE_ALIASES);
+      const deliveryLocationCol = pickHeaderCol(headers, DELIVERY_ALIASES);
+      const isConsignedCol = pickHeaderCol(headers, CONSIGNED_ALIASES);
       const closingTagCol = orderDateCol > 1 ? orderDateCol - 1 : undefined;
       const totalCol = pickHeaderCol(headers, TOTAL_ALIASES);
       const extraNoteCol = totalCol ? totalCol + 1 : undefined;
@@ -232,6 +238,8 @@ function findHeaderInSheet(ws: ExcelJS.Worksheet): {
           noteCol,
           qtyCol,
           unitPriceCol,
+          deliveryLocationCol,
+          isConsignedCol,
           extraNoteCol,
         },
       };
@@ -500,15 +508,28 @@ export async function parsePurchaseOrderExcel(params: {
       );
     }
 
-    // 5. Delivery location & Consigned (사급) auto-detection
+    // 5. Delivery location & Consigned (사급) — explicit file column takes priority over default/inference
+    const explicitDelivery = cols.deliveryLocationCol
+      ? cleanText(cellToString(row.getCell(cols.deliveryLocationCol).value)) || null
+      : null;
+    const explicitConsignedRaw = cols.isConsignedCol
+      ? cleanText(cellToString(row.getCell(cols.isConsignedCol).value)).toUpperCase()
+      : "";
     const combinedText = [itemNameRaw, specRaw ?? "", noteRaw ?? "", extraNote ?? "", itemCodeRaw ?? ""];
-    const { location: deliveryLocation, inferred: deliveryLocationInferred } =
-      inferDeliveryLocation(combinedText, defaultLoc);
+    const inferredLoc = inferDeliveryLocation(combinedText, defaultLoc);
+    const deliveryLocation = explicitDelivery || inferredLoc.location;
+    const deliveryLocationInferred = explicitDelivery ? false : inferredLoc.inferred;
     const isConsigned =
-      combinedText.some((t) => t.includes("사급")) ||
-      deliveryLocation === "코스메카코리아(주)" ||
-      deliveryLocation === "한국콜마(주)" ||
-      deliveryLocation === "동구밭";
+      explicitConsignedRaw === "Y" || explicitConsignedRaw === "YES" || explicitConsignedRaw === "TRUE" || explicitConsignedRaw.includes("사급")
+        ? true
+        : explicitConsignedRaw === "N" || explicitConsignedRaw === "NO" || explicitConsignedRaw === "FALSE" || explicitConsignedRaw.includes("자급")
+          ? false
+          : combinedText.some((t) => t.includes("사급")) ||
+            deliveryLocation.includes("다이아") ||
+            deliveryLocation.includes("뉴앤뉴") ||
+            deliveryLocation === "코스메카코리아(주)" ||
+            deliveryLocation === "한국콜마(주)" ||
+            deliveryLocation === "동구밭";
 
     // 6. Compose note
     const noteParts: string[] = [];

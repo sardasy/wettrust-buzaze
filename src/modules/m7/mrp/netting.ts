@@ -193,7 +193,11 @@ export function runMrp(input: MrpInput): MrpResult {
     for (const e of p.entries) {
       gross = gross.plus(e.rem);
       while (poIdx < pos.length && pos[poIdx].expectedDate <= e.need) avail = avail.plus(pos[poIdx++].openQty);
-      while (trIdx < incomingTransfers.length && incomingTransfers[trIdx].expectedDate <= e.need) {
+      while (
+        trIdx < incomingTransfers.length &&
+        (incomingTransfers[trIdx].expectedDate <= e.need ||
+          incomingTransfers[trIdx].expectedDate <= input.today)
+      ) {
         avail = avail.plus(incomingTransfers[trIdx++].qty);
       }
       const localShortage = Decimal.max(e.rem.minus(avail), 0);

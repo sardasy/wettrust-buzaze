@@ -15,6 +15,7 @@ export interface StockImportResult {
   skipped: { rowNumber: number; reason: string }[];
   headerRowNumber: number;
   usedDefaultWarehouse: boolean;
+  detectedAsOfDate?: string;
   format?: "VERTICAL" | "PIVOT";
   mappedWarehouseColumns?: { header: string; warehouseCode: string }[];
   unmappedWarehouseColumns?: string[];
@@ -96,6 +97,22 @@ export function parseEcountStockGrid(
   if (headerIdx < 0) {
     throw new StockImportError("NO_HEADER", "'품목코드' 머리글을 찾을 수 없습니다. ECOUNT 재고현황(창고별) 엑셀을 올려 주세요.");
   }
+
+  let detectedAsOfDate: string | undefined;
+  for (let i = 0; i < headerIdx && !detectedAsOfDate; i++) {
+    for (const cell of grid[i] ?? []) {
+      const txt = String(cell ?? "");
+      const m = txt.match(/(20\d{2})[-./년\s]+(0?[1-9]|1[0-2])[-./월\s]+(0?[1-9]|[12]\d|3[01])/);
+      if (m) {
+        const candidate = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+        const dt = new Date(`${candidate}T00:00:00Z`);
+        if (!Number.isNaN(dt.getTime()) && dt.toISOString().startsWith(candidate)) {
+          detectedAsOfDate = candidate;
+          break;
+        }
+      }
+    }
+  }
   const rawHeader = grid[headerIdx].map((c) => String(c ?? "").trim());
   const header = grid[headerIdx].map(norm);
   const col = (names: string[]) => {
@@ -169,6 +186,7 @@ export function parseEcountStockGrid(
         skipped,
         headerRowNumber: headerIdx + 1,
         usedDefaultWarehouse: false,
+        detectedAsOfDate,
         format: "PIVOT",
         mappedWarehouseColumns: mappedCols.map((m) => ({ header: m.header, warehouseCode: m.warehouseCode })),
         unmappedWarehouseColumns: unmappedCols,
@@ -243,6 +261,7 @@ export function parseEcountStockGrid(
     skipped,
     headerRowNumber: headerIdx + 1,
     usedDefaultWarehouse: whCodeCol < 0 && whNameCol < 0,
+    detectedAsOfDate,
     format: "VERTICAL",
   };
 }

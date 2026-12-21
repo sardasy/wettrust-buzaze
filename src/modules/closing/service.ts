@@ -647,6 +647,15 @@ export async function generatePeriodErpDraft(params: {
   if (!period) {
     throw new Error(`마감 회차를 찾을 수 없습니다: ${params.periodId}`);
   }
+  if (period.reconciliationResults.length === 0) {
+    throw new Error("먼저 '업체별 3자 대사 실행'을 완료한 뒤 ERP 기안자료를 생성하세요.");
+  }
+  const blockingErrors = period.exceptions.filter((e) => e.severity === "ERROR");
+  if (blockingErrors.length > 0) {
+    throw new Error(
+      `3자 대사 오류(ERROR) ${blockingErrors.length}건이 남아 있어 ERP 기안자료를 생성할 수 없습니다. 예외·알림 탭에서 먼저 해소해 주세요.`
+    );
+  }
 
   const items = await listItems();
   const itemById = new Map(items.map((i) => [i.id, i]));

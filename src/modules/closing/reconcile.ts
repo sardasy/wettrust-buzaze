@@ -71,9 +71,22 @@ export function reconcileThreeWay(params: {
   const matcher = createVendorMatcher(params.vendors);
   const buckets = new Map<string, MutableVendorBucket>();
 
+  // Cross-source vendor name -> 10-digit businessRegNo map (from ECOUNT & Hometax)
+  // so internal purchase rows lacking businessRegNoRaw merge cleanly into the same vendor bucket.
+  const bizDigitsByNormName = new Map<string, string>();
+  for (const src of [...params.hometaxInvoices, ...params.ecountLines]) {
+    const digits = normalizeBizNoDigits(src.businessRegNoRaw);
+    const normName = normalizeVendorName(src.vendorNameRaw);
+    if (digits && normName && !bizDigitsByNormName.has(normName)) {
+      bizDigitsByNormName.set(normName, digits);
+    }
+  }
+
   function getOrCreateBucket(line: ReconcileLineInput): MutableVendorBucket {
+    const inferredDigits = bizDigitsByNormName.get(normalizeVendorName(line.vendorNameRaw)) ?? "";
+    const effectiveBizRaw = line.businessRegNoRaw || inferredDigits || null;
     const matched = matcher.match({
-      businessRegNo: line.businessRegNoRaw,
+      businessRegNo: effectiveBizRaw,
       vendorName: line.vendorNameRaw,
     });
 
@@ -86,7 +99,7 @@ export function reconcileThreeWay(params: {
       vendorName = matched.name;
       businessRegNo = matched.businessRegNo;
     } else {
-      const digits = normalizeBizNoDigits(line.businessRegNoRaw);
+      const digits = normalizeBizNoDigits(effectiveBizRaw);
       vendorKey = digits || `NAME:${normalizeVendorName(line.vendorNameRaw)}`;
       vendorName = line.vendorNameRaw.replace(/\r?\n/g, "").trim();
       businessRegNo = digits ? formatBizNo(digits) : null;

@@ -72,15 +72,34 @@ export async function POST(req: Request) {
       }, { status: 400 });
     }
 
+    const asOfRaw = String(form.get("asOf") ?? "").trim();
+    const fileNameDateMatch = file.name.match(/(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])/);
+    const fileNameDate = fileNameDateMatch
+      ? `${fileNameDateMatch[1]}-${fileNameDateMatch[2]}-${fileNameDateMatch[3]}`
+      : undefined;
+
+    let takenAt: Date | undefined;
+    if (asOfRaw) {
+      const dt = new Date(asOfRaw.length === 10 ? `${asOfRaw}T23:59:59+09:00` : asOfRaw);
+      if (!Number.isNaN(dt.getTime())) takenAt = dt;
+    } else if (parsed.detectedAsOfDate) {
+      takenAt = new Date(`${parsed.detectedAsOfDate}T23:59:59+09:00`);
+    } else if (fileNameDate) {
+      const dt = new Date(`${fileNameDate}T23:59:59+09:00`);
+      if (!Number.isNaN(dt.getTime())) takenAt = dt;
+    }
+
     const fileWarehouses = [...new Set(parsed.rows.map((row) => row.warehouseCode))];
     const result = await getM7().planning.importStockSnapshot(bytes, parsed.rows, {
       importedBy: user,
       replaceWarehouses: fileWarehouses,
+      takenAt,
     });
 
     return Response.json({
       duplicate: result.duplicate,
       snapshotId: result.snapshot.id,
+      asOf: result.snapshot.takenAt.toISOString(),
       fileName: file.name,
       importedRows: parsed.rows.length,
       carriedRows: result.carriedRows,

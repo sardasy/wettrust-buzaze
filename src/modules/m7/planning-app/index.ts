@@ -30,6 +30,7 @@ export type BuildExport = (postings: ConsumptionPosting[], id?: string, by?: str
 export interface StockImportOptions {
   importedBy?: string;
   replaceWarehouses?: string[];
+  takenAt?: Date;
 }
 
 export type StockImportWriteOptions = StockImportOptions & { legacyFileSha256?: string };
@@ -248,7 +249,7 @@ export class PlanningApp {
     const warehouses = options.replaceWarehouses?.slice().sort();
     const scopedHash = warehouses ? sha256(JSON.stringify([fileSha256, warehouses])) : fileSha256;
     return this.d.store.importStock(
-      { id: this.d.newId(), fileSha256: scopedHash, takenAt: this.d.now(), rows },
+      { id: this.d.newId(), fileSha256: scopedHash, takenAt: options.takenAt ?? this.d.now(), rows },
       { ...options, legacyFileSha256: warehouses ? fileSha256 : undefined },
     );
   }
