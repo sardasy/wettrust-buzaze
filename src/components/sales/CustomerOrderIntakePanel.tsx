@@ -434,6 +434,14 @@ export function CustomerOrderIntakePanel({
                 ))}
               </div>
             )}
+            {pdfDraft.dueDate && pdfDraft.dueDate < new Date().toISOString().slice(0, 10) && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <span>
+                  <strong>과거 납기일 경고:</strong> 추출된 납기일(<code>{pdfDraft.dueDate}</code>)이 오늘 이전입니다. 실제 생산 목표 납기일로 확인·수정한 뒤 접수하세요.
+                </span>
+              </div>
+            )}
             {pdfDraft.note && (
               <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />

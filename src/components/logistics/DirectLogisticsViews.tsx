@@ -435,10 +435,10 @@ export function ShipmentReportPanel() {
       const j = await res.json();
       if (!res.ok) throw new Error(j.message || "출하보고 업로드 실패");
       setNotice({
-        type: j.batch?.unmappedCount > 0 ? "err" : "ok",
+        type: j.batch?.unmappedCount > 0 || (Array.isArray(j.warnings) && j.warnings.length > 0) ? "err" : "ok",
         text: j.duplicate
           ? `동일한 출하보고 파일이 이미 등록되어 있습니다 (${file.name}) — 중복 전표 0건.`
-          : `출하보고 ${j.batch.lines.length}행 등록 완료${j.batch.unmappedCount > 0 ? ` (미매핑 품목 ${j.batch.unmappedCount}건 — 매핑 전 엑셀 변환 차단)` : ""}.`,
+          : `출하보고 ${j.batch.lines.length}행 등록 완료${j.batch.unmappedCount > 0 ? ` (미매핑 품목 ${j.batch.unmappedCount}건 — 매핑 전 엑셀 변환 차단)` : ""}${Array.isArray(j.warnings) && j.warnings.length > 0 ? ` · [경고] ${j.warnings.join(" / ")}` : ""}.`,
       });
       await load();
     } catch (e) {

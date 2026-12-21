@@ -314,23 +314,108 @@ export function StockDiffView() {
 export function LotTrackingView() {
   const data = useM7LightOverview();
   const [query, setQuery] = useState("");
+  const [qaLots, setQaLots] = useState<
+    Array<{
+      id: string;
+      lotNo: string | null;
+      inspectedOn: string;
+      manufacturerCode: string;
+      productionOrderNo: string | null;
+      itemCode: string;
+      itemName: string;
+      qty: string | null;
+      result: string;
+    }>
+  >([]);
+  const [shipLots, setShipLots] = useState<
+    Array<{
+      id: string;
+      lotNo: string | null;
+      shipDate: string;
+      manufacturerCode: string;
+      orderNo: string | null;
+      ecountItemCode: string | null;
+      rawItemName: string;
+      qty: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    fetch("/api/m7/quality-records", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.records) setQaLots(j.records);
+      })
+      .catch(() => {});
+    fetch("/api/m7/shipments", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.batches) {
+          const flat = (j.batches as Array<{ manufacturerCode: string; lines: Array<{ id: string; lotNo: string | null; shipDate: string; orderNo: string | null; ecountItemCode: string | null; rawItemName: string; qty: string }> }>).flatMap(
+            (b) =>
+              b.lines.map((l) => ({
+                ...l,
+                manufacturerCode: b.manufacturerCode,
+              }))
+          );
+          setShipLots(flat);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   const q = query.trim().toLowerCase();
 
-  const lots = (data?.productionOrders ?? []).flatMap((po) =>
-    po.lines.flatMap((l) =>
-      l.completions.map((c) => ({
-        ...c,
-        orderNo: po.orderNo,
-        manufacturerName: po.manufacturer.name,
-        finishedItemCode: l.finishedItemCode,
-        finishedItemName: l.finishedItemName,
-      }))
-    )
-  );
+  const lots = [
+    ...(data?.productionOrders ?? []).flatMap((po) =>
+      po.lines.flatMap((l) =>
+        l.completions.map((c) => ({
+          id: `comp-${c.id}`,
+          source: "생산완료" as const,
+          lotNo: c.lotNo,
+          eventDate: c.completedOn,
+          manufacturerName: po.manufacturer.name,
+          orderNo: po.orderNo,
+          finishedItemCode: l.finishedItemCode,
+          finishedItemName: l.finishedItemName,
+          qty: c.qty,
+          extra: "완료",
+        }))
+      )
+    ),
+    ...qaLots
+      .filter((r) => Boolean(r.lotNo))
+      .map((r) => ({
+        id: `qa-${r.id}`,
+        source: "품질·COA" as const,
+        lotNo: r.lotNo,
+        eventDate: r.inspectedOn,
+        manufacturerName: r.manufacturerCode,
+        orderNo: r.productionOrderNo ?? "-",
+        finishedItemCode: r.itemCode,
+        finishedItemName: r.itemName,
+        qty: r.qty ? Number(r.qty) : 0,
+        extra: r.result,
+      })),
+    ...shipLots
+      .filter((r) => Boolean(r.lotNo))
+      .map((r) => ({
+        id: `ship-${r.id}`,
+        source: "출하보고" as const,
+        lotNo: r.lotNo,
+        eventDate: r.shipDate,
+        manufacturerName: r.manufacturerCode,
+        orderNo: r.orderNo ?? "-",
+        finishedItemCode: r.ecountItemCode ?? "-",
+        finishedItemName: r.rawItemName,
+        qty: Number(r.qty),
+        extra: "출하",
+      })),
+  ];
 
   const filtered = lots.filter((x) => {
     if (!q) return true;
-    return [x.lotNo ?? "", x.orderNo, x.manufacturerName, x.finishedItemCode, x.finishedItemName ?? ""]
+    return [x.lotNo ?? "", x.orderNo, x.manufacturerName, x.finishedItemCode, x.finishedItemName ?? "", x.source]
       .join(" ")
       .toLowerCase()
       .includes(q);
@@ -344,7 +429,7 @@ export function LotTrackingView() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="LOT 번호, 완제품명, 품번, 제조소로 추적 검색..."
+          placeholder="LOT 번호, 완제품명, 품번, 제조소, 구분(생산완료/품질/출하)으로 추적 검색..."
           className="w-full text-xs text-slate-800 focus:outline-none"
         />
       </div>
@@ -352,32 +437,46 @@ export function LotTrackingView() {
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
           <ShieldCheck className="h-4 w-4 text-emerald-600" />
-          <h3 className="text-xs font-bold text-slate-800">생산 LOT 이력 ({filtered.length}건)</h3>
+          <h3 className="text-xs font-bold text-slate-800">통합 LOT 이력 — 생산완료 · 품질 · 출하 ({filtered.length}건)</h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
               <tr>
+                <th className="px-3 py-2">구분</th>
                 <th className="px-3 py-2">LOT 번호</th>
-                <th className="px-3 py-2">생산완료일</th>
+                <th className="px-3 py-2">일자</th>
                 <th className="px-3 py-2">제조소</th>
                 <th className="px-3 py-2">발주번호</th>
                 <th className="px-3 py-2">완제품명 (품번)</th>
-                <th className="px-3 py-2 text-right">완료 수량</th>
+                <th className="px-3 py-2 text-right">수량 / 상태</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                    조회된 LOT 생산 실적이 없습니다.
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                    조회된 LOT 이력이 없습니다.
                   </td>
                 </tr>
               ) : (
                 filtered.map((r) => (
                   <tr key={r.id} className="hover:bg-slate-50/60">
+                    <td className="px-3 py-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          r.source === "생산완료"
+                            ? "bg-indigo-100 text-indigo-800"
+                            : r.source === "품질·COA"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {r.source}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 font-mono font-bold text-indigo-700">{r.lotNo ?? "-"}</td>
-                    <td className="px-3 py-2">{r.completedOn}</td>
+                    <td className="px-3 py-2">{r.eventDate}</td>
                     <td className="px-3 py-2">{r.manufacturerName}</td>
                     <td className="px-3 py-2 font-mono">{r.orderNo}</td>
                     <td className="px-3 py-2">
@@ -388,6 +487,7 @@ export function LotTrackingView() {
                     </td>
                     <td className="px-3 py-2 text-right font-semibold">
                       {r.qty.toLocaleString("ko-KR")} EA
+                      <span className="ml-1.5 text-[10px] text-slate-500">({r.extra})</span>
                     </td>
                   </tr>
                 ))

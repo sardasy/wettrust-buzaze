@@ -62,7 +62,7 @@ export function ExcelPoImportPanel({
   const [meta, setMeta] = useState<PreviewPayload | null>(null);
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [monthFilter, setMonthFilter] = useState<string>("ALL");
-  const [autoCreateVendors, setAutoCreateVendors] = useState(true);
+  const [autoCreateVendors, setAutoCreateVendors] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [committing, setCommitting] = useState(false);
 

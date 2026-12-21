@@ -412,6 +412,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
 
   // Inline completion inputs by lineId
   const [compQtyMap, setCompQtyMap] = useState<Record<string, string>>({});
+  const [compLotMap, setCompLotMap] = useState<Record<string, string>>({});
 
   // BOM 소요량 미리보기 / 현재고 업로드 / MRP → 부자재 발주 전환
   const [preview, setPreview] = useState<RequirementPreview | null>(null);
@@ -726,7 +727,9 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
           qty,
           completedOn: new Date().toISOString().slice(0, 10),
           sourceKey: `UI-${lineId.slice(-6)}-${Date.now()}`,
-          lotNo: `LOT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`,
+          lotNo:
+            compLotMap[lineId]?.trim() ||
+            `LOT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`,
         }),
       });
       const json = await res.json();
@@ -736,6 +739,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         text: `생산완료 ${qty.toLocaleString("ko-KR")}EA 등록 — 사급 차감 전기 ${json.postings?.length ?? 0}건 생성`,
       });
       setCompQtyMap((prev) => ({ ...prev, [lineId]: "" }));
+      setCompLotMap((prev) => ({ ...prev, [lineId]: "" }));
       await loadOverview();
     } catch (e) {
       onNotify({ type: "err", text: e instanceof Error ? e.message : "생산완료 오류" });
@@ -2383,6 +2387,15 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                               </div>
                             ) : l.status === "CONFIRMED" || l.status === "IN_PRODUCTION" ? (
                               <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  placeholder="LOT (선택)"
+                                  value={compLotMap[l.id] ?? ""}
+                                  onChange={(e) =>
+                                    setCompLotMap((prev) => ({ ...prev, [l.id]: e.target.value }))
+                                  }
+                                  className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                                />
                                 <input
                                   type="number"
                                   placeholder="완료 EA"

@@ -317,10 +317,38 @@ export async function POST(req: Request) {
       include: { lines: { orderBy: { lineNo: "asc" } } },
     });
 
+    // Check if any shipped line exceeds recorded production completion qty (UAT-09 warning)
+    const warnings: string[] = [];
+    const linkedPoIds = Array.from(
+      new Set(created.lines.map((l) => l.productionOrderId).filter((x): x is string => Boolean(x)))
+    );
+    if (linkedPoIds.length > 0) {
+      const poLines = await prisma.productionOrderLine.findMany({
+        where: { orderId: { in: linkedPoIds } },
+        select: { orderId: true, finishedItemId: true, completedQty: true },
+      });
+      const completedByKey = new Map<string, number>();
+      for (const pl of poLines) {
+        const k = `${pl.orderId}\u0001${pl.finishedItemId}`;
+        completedByKey.set(k, (completedByKey.get(k) ?? 0) + Number(pl.completedQty));
+      }
+      for (const l of created.lines) {
+        if (!l.productionOrderId || !l.ecountItemCode) continue;
+        const k = `${l.productionOrderId}\u0001${l.ecountItemCode}`;
+        const completed = completedByKey.get(k);
+        if (completed !== undefined && Number(l.qty) > completed) {
+          warnings.push(
+            `${l.rawItemName}(${l.ecountItemCode}): 출하 ${Number(l.qty).toLocaleString()}EA가 생산완료(${completed.toLocaleString()}EA)를 초과합니다.`
+          );
+        }
+      }
+    }
+
     return NextResponse.json(
       {
         duplicate: false,
         skippedDuplicateRows,
+        warnings,
         batch: {
           ...created,
           uploadedAt: created.uploadedAt.toISOString(),

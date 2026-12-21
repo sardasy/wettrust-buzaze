@@ -338,14 +338,28 @@ export function ClosingWorkbench() {
   async function handleCreatePeriod(e: React.FormEvent) {
     e.preventDefault();
     setMessage(null);
+    const trimmed = newYearMonth.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(trimmed)) {
+      setMessage({
+        type: "err",
+        text: `회차 형식은 YYYY-MM(예: 2026-11)으로 입력해 주세요. (현재 입력값: "${trimmed}")`,
+      });
+      return;
+    }
     const res = await fetch("/api/closing/periods", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ yearMonth: newYearMonth }),
+      body: JSON.stringify({ yearMonth: trimmed }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setMessage({ type: "err", text: data.error || "회차 생성 실패" });
+      let errText = "회차 생성 실패";
+      if (typeof data.error === "string") {
+        errText = data.error.startsWith("[")
+          ? "회차 형식이 올바르지 않습니다. YYYY-MM(예: 2026-11)으로 입력해 주세요."
+          : data.error;
+      }
+      setMessage({ type: "err", text: errText });
       return;
     }
     await loadPeriods();
