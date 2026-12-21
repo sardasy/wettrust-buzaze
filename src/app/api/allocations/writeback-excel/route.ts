@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonResponse } from "@/lib/json";
 import { exportWritebackPoExcel } from "@/modules/allocation";
+import { requireSessionUser } from "@/lib/require-session";
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const fd = await request.formData();
     const file = fd.get("file");

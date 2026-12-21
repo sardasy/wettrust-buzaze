@@ -41,6 +41,54 @@ export async function listVendors(): Promise<Vendor[]> {
   });
 }
 
+/** 이미 같은 사업자등록번호로 등록된 업체가 있을 때 (PLN-MST-005, 409). */
+export class VendorDuplicateError extends Error {
+  readonly code = "VENDOR_DUPLICATE";
+  constructor(readonly existingVendor: Pick<Vendor, "id" | "name" | "businessRegNo">) {
+    super(
+      `이미 등록된 사업자등록번호입니다: ${existingVendor.businessRegNo} (${existingVendor.name})`
+    );
+  }
+}
+
+/**
+ * 신규 업체 등록. 사업자등록번호(숫자 10자리 정규화)가 이미 있으면 기존 업체를
+ * 절대 수정하지 않고 VendorDuplicateError를 던진다. 동시 등록 경합(P2002)도 같은 오류로 바꾼다.
+ */
+export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
+  const digits = normalizeBizNoDigits(input.businessRegNo);
+  if (digits.length !== 10) {
+    throw new Error(`유효하지 않은 사업자등록번호입니다: ${input.businessRegNo}`);
+  }
+  const existing = await prisma.vendor.findUnique({ where: { businessRegNoDigits: digits } });
+  if (existing) throw new VendorDuplicateError(existing);
+
+  try {
+    return await prisma.vendor.create({
+      data: {
+        code: input.code ?? null,
+        name: input.name.trim(),
+        legalName: input.legalName ?? null,
+        businessRegNo: formatBizNo(digits),
+        businessRegNoDigits: digits,
+        aliases: input.aliases ?? [],
+        taxType: input.taxType ?? "TAXABLE",
+        bankName: input.bankName ?? null,
+        accountNo: input.accountNo ?? null,
+        accountHolder: input.accountHolder ?? null,
+      },
+    });
+  } catch (e) {
+    if ((e as { code?: unknown })?.code === "P2002") {
+      const winner = await prisma.vendor.findUnique({ where: { businessRegNoDigits: digits } });
+      throw new VendorDuplicateError(
+        winner ?? { id: "", name: input.name.trim(), businessRegNo: formatBizNo(digits) }
+      );
+    }
+    throw e;
+  }
+}
+
 export async function upsertVendor(input: UpsertVendorInput): Promise<Vendor> {
   const digits = normalizeBizNoDigits(input.businessRegNo);
   if (digits.length !== 10) {

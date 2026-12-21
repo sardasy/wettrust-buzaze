@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
-import { listVendors, upsertVendor } from "@/modules/master";
+import { createVendor, listVendors, VendorDuplicateError } from "@/modules/master";
+import { requireSessionUser } from "@/lib/require-session";
 
 const vendorSchema = z.object({
   code: z.string().optional().nullable(),
@@ -21,12 +22,21 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const body = await request.json();
     const parsed = vendorSchema.parse(body);
-    const vendor = await upsertVendor(parsed);
+    const vendor = await createVendor(parsed);
     return jsonResponse({ vendor }, 201);
   } catch (err) {
+    if (err instanceof VendorDuplicateError) {
+      return jsonResponse(
+        { code: err.code, error: err.message, existingVendor: err.existingVendor },
+        409
+      );
+    }
     const message = err instanceof Error ? err.message : "업체 등록 오류";
     return jsonResponse({ error: message }, 400);
   }

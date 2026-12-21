@@ -5,6 +5,7 @@ import {
   commitPurchaseOrderExcelImport,
   previewPurchaseOrderExcelImport,
 } from "@/modules/procurement";
+import { requireSessionUser } from "@/lib/require-session";
 
 const commitSchema = z.object({
   mode: z.literal("commit"),
@@ -36,6 +37,9 @@ const commitSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const contentType = request.headers.get("content-type") ?? "";
 

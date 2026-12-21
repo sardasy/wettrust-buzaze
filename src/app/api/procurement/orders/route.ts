@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
 import { createPurchaseOrder, listPurchaseOrders } from "@/modules/procurement";
+import { requireSessionUser } from "@/lib/require-session";
 
 const createOrderSchema = z.object({
   poNumber: z.string().min(1),
@@ -36,6 +37,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const body = await request.json();
     const parsed = createOrderSchema.parse(body);

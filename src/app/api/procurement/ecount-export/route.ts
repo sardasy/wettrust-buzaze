@@ -6,6 +6,7 @@ import {
   exportPurchaseReceiptsToEcount,
   listEcountUploadBatches,
 } from "@/modules/procurement";
+import { requireSessionUser } from "@/lib/require-session";
 
 export async function GET() {
   const data = await listEcountUploadBatches();
@@ -13,6 +14,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {

@@ -13,11 +13,13 @@ export {
 
 export {
   createItem,
+  createVendor,
   createVendorMatcher,
   getCompanyProfile,
   listItems,
   listVendors,
   upsertVendor,
+  VendorDuplicateError,
   type UpsertItemInput,
   type UpsertVendorInput,
   type VendorMatcher,

@@ -8,6 +8,7 @@ import {
   reviseClosingConfirmation,
   submitConfirmationReply,
 } from "@/modules/procurement";
+import { requireSessionUser } from "@/lib/require-session";
 
 const actionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -52,6 +53,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const body = await request.json();
     const parsed = actionSchema.parse(body);

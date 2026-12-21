@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
 import { executeMonthlyAllocation } from "@/modules/allocation";
 import { ingestStatementExcel, listStatementLines } from "@/modules/statement";
+import { requireSessionUser } from "@/lib/require-session";
 
 export async function GET(request: NextRequest) {
   const yearMonth = request.nextUrl.searchParams.get("yearMonth") ?? "2026-11";
@@ -10,6 +11,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const fd = await request.formData();
     const file = fd.get("file");

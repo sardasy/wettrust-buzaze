@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
 import { generatePeriodErpDraft } from "@/modules/closing";
+import { requireSessionUser } from "@/lib/require-session";
 
 const requestSchema = z.object({
   prevDraftRef: z.string().optional(),
@@ -22,6 +23,9 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));

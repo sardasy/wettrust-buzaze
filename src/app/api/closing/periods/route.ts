@@ -5,6 +5,7 @@ import {
   createOrGetClosingPeriod,
   listClosingPeriods,
 } from "@/modules/closing";
+import { requireSessionUser } from "@/lib/require-session";
 
 const createPeriodSchema = z.object({
   yearMonth: z
@@ -19,6 +20,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const body = await request.json();
     const parsed = createPeriodSchema.parse(body);

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
 import { createItem, listItems } from "@/modules/master";
+import { requireSessionUser } from "@/lib/require-session";
 
 const itemSchema = z.object({
   ecountCode: z.string().optional().nullable(),
@@ -19,6 +20,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const body = await request.json();
     const parsed = itemSchema.parse(body);
