@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { endOfKstMonth, isValidYearMonth } from "@/lib/date-validation";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
 function normHeader(v: unknown): string {
@@ -68,6 +69,9 @@ export async function POST(req: Request) {
 
     if (!(file instanceof File)) {
       return NextResponse.json({ code: "INVALID_INPUT", message: "제조소 월말 재고표 엑셀(.xlsx)을 업로드하세요." }, { status: 400 });
+    }
+    if (!isValidYearMonth(yearMonth)) {
+      return NextResponse.json({ code: "INVALID_YEAR_MONTH", message: `유효한 기준월(YYYY-MM)이 아닙니다: ${yearMonth}` }, { status: 400 });
     }
     if (!manufacturerCode || manufacturerCode === "SEJONG") {
       return NextResponse.json({ code: "INVALID_MANUFACTURER", message: "대조할 제조소(뉴앤뉴/다이아제약)를 선택하세요." }, { status: 400 });
@@ -140,13 +144,25 @@ export async function POST(req: Request) {
       mfrQtyByCode.set(code, { qty: (cur?.qty ?? 0) + qty, name: cur?.name || name });
     }
 
+    const cutoffAt = endOfKstMonth(yearMonth);
     const [latestStock, items] = await Promise.all([
       prisma.stockSnapshotImport.findFirst({
+        where: { asOf: { lte: cutoffAt } },
         orderBy: [{ asOf: "desc" }, { id: "desc" }],
         include: { rows: { where: { warehouseCode: mfr.ecountWarehouseCode } } },
       }),
       prisma.item.findMany({ where: { ecountCode: { not: null } }, select: { ecountCode: true, name: true } }),
     ]);
+
+    if (!latestStock) {
+      return NextResponse.json(
+        {
+          code: "NO_SNAPSHOT_FOR_MONTH",
+          message: `${yearMonth} 말일 이전 ECOUNT 재고 스냅숏이 없습니다. ${yearMonth} 기준 ECOUNT 재고를 먼저 업로드하세요.`,
+        },
+        { status: 400 }
+      );
+    }
 
     const ecountQtyByCode = new Map<string, number>();
     for (const row of latestStock?.rows ?? []) {

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
-import { createItem, listItems } from "@/modules/master";
+import { createItem, ItemDuplicateError, listItems } from "@/modules/master";
 import { requireSessionUser } from "@/lib/require-session";
 
 const itemSchema = z.object({
@@ -29,6 +29,9 @@ export async function POST(request: NextRequest) {
     const item = await createItem(parsed);
     return jsonResponse({ item }, 201);
   } catch (err) {
+    if (err instanceof ItemDuplicateError) {
+      return jsonResponse({ code: err.code, error: err.message }, 409);
+    }
     const message = err instanceof Error ? err.message : "품목 등록 오류";
     return jsonResponse({ error: message }, 400);
   }

@@ -16,6 +16,7 @@ export {
   createVendor,
   createVendorMatcher,
   getCompanyProfile,
+  ItemDuplicateError,
   listItems,
   listVendors,
   upsertVendor,

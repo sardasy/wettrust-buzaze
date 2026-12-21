@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
+import { zodIsoDate } from "@/lib/date-validation";
 import {
   listExceptionReceipts,
   listReceipts,
@@ -14,7 +15,7 @@ const exceptionSchema = z.object({
   mode: z.literal("exception"),
   receiptCode: z.string().optional(),
   poLineId: z.string().min(1),
-  receiptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  receiptDate: zodIsoDate,
   exceptionType: z.enum(["SHORTAGE", "DEFECT", "RETURN"]),
   quantity: z.number().positive(),
   reason: z.string().trim().min(1, "예외 사유는 필수입니다."),
@@ -26,7 +27,7 @@ const legacyReceiptSchema = z.object({
   mode: z.literal("manual").optional(),
   receiptCode: z.string().min(1),
   poLineId: z.string().min(1),
-  receiptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  receiptDate: zodIsoDate,
   type: z.enum(["RECEIPT", "RETURN"]).default("RECEIPT"),
   quantity: z.number().positive(),
   returnReason: z.string().optional(),

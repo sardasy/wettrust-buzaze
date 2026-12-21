@@ -68,7 +68,7 @@ export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
     return await prisma.vendor.create({
       data: {
         code: input.code ?? null,
-        ecountVendorCode: input.ecountVendorCode?.trim() || digits,
+        ecountVendorCode: input.ecountVendorCode?.trim() || null,
         name: input.name.trim(),
         legalName: input.legalName ?? null,
         businessRegNo: formatBizNo(digits),
@@ -134,21 +134,48 @@ export async function listItems(): Promise<(Item & { vendor: Vendor | null })[]>
   });
 }
 
+export class ItemDuplicateError extends Error {
+  readonly code = "ITEM_DUPLICATE";
+  constructor(readonly ecountCode: string, readonly existingName?: string) {
+    super(
+      existingName
+        ? `이미 등록된 품목코드입니다: ${ecountCode} (${existingName})`
+        : `이미 등록된 품목코드입니다: ${ecountCode}`
+    );
+  }
+}
+
 export async function createItem(input: UpsertItemInput): Promise<Item> {
-  return prisma.item.create({
-    data: {
-      ecountCode: input.ecountCode ?? null,
-      name: input.name.trim(),
-      category: input.category?.trim() || "부자재",
-      spec: input.spec ?? null,
-      unit: input.unit?.trim() || "ea",
-      defaultUnitPrice:
-        input.defaultUnitPrice !== undefined && input.defaultUnitPrice !== null
-          ? input.defaultUnitPrice
-          : null,
-      vendorId: input.vendorId ?? null,
-    },
-  });
+  const code = input.ecountCode?.trim() || null;
+  if (code) {
+    const existing = await prisma.item.findUnique({
+      where: { ecountCode: code },
+      select: { id: true, name: true },
+    });
+    if (existing) throw new ItemDuplicateError(code, existing.name);
+  }
+
+  try {
+    return await prisma.item.create({
+      data: {
+        ecountCode: code,
+        name: input.name.trim(),
+        category: input.category?.trim() || "부자재",
+        spec: input.spec ?? null,
+        unit: input.unit?.trim() || "ea",
+        defaultUnitPrice:
+          input.defaultUnitPrice !== undefined && input.defaultUnitPrice !== null
+            ? input.defaultUnitPrice
+            : null,
+        vendorId: input.vendorId ?? null,
+      },
+    });
+  } catch (e) {
+    if ((e as { code?: unknown })?.code === "P2002" && code) {
+      throw new ItemDuplicateError(code);
+    }
+    throw e;
+  }
 }
 
 export interface VendorMatcher {

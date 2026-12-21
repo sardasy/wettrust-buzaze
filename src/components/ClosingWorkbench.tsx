@@ -1213,7 +1213,7 @@ export function ClosingWorkbench() {
                   onChange={(e) =>
                     setNewVendor((v) => ({ ...v, ecountVendorCode: e.target.value }))
                   }
-                  placeholder="미입력 시 사업자번호 10자리 자동 적용"
+                  placeholder="ECOUNT 등록 코드 (예: 4248801732 · 미입력 시 발주서 차단)"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

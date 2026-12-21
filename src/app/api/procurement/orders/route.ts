@@ -1,14 +1,15 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
+import { zodIsoDate, zodOptionalIsoDate } from "@/lib/date-validation";
 import { createPurchaseOrder, listPurchaseOrders } from "@/modules/procurement";
 import { requireSessionUser } from "@/lib/require-session";
 
 const createOrderSchema = z.object({
   poNumber: z.string().min(1),
   vendorId: z.string().min(1),
-  orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  requestedDeliveryDate: z.string().optional().nullable(),
+  orderDate: zodIsoDate,
+  requestedDeliveryDate: zodOptionalIsoDate,
   deliveryLocation: z.string().optional().nullable(),
   note: z.string().optional().nullable(),
   lines: z

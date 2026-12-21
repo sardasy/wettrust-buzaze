@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
+import { zodIsoDate, zodOptionalIsoDate } from "@/lib/date-validation";
 import {
   commitPurchaseOrderExcelImport,
   previewPurchaseOrderExcelImport,
@@ -13,8 +14,8 @@ const commitSchema = z.object({
   rows: z
     .array(
       z.object({
-        orderDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        requestedDeliveryDate: z.string().optional().nullable(),
+        orderDate: zodIsoDate,
+        requestedDeliveryDate: zodOptionalIsoDate,
         vendorId: z.string().optional().nullable(),
         vendorNameRaw: z.string().min(1),
         itemId: z.string().optional().nullable(),
