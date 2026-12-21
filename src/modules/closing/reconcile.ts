@@ -36,6 +36,7 @@ interface MutableVendorBucket {
   hometaxIssueDates: string[];
   hometaxBuyerAddresses: string[];
   evidenceApprovalNos: string[];
+  observedBizNos: Map<string, string>;
 }
 
 function extractYearMonth(rawDate: string | null | undefined): string | null {
@@ -129,8 +130,13 @@ export function reconcileThreeWay(params: {
         hometaxIssueDates: [],
         hometaxBuyerAddresses: [],
         evidenceApprovalNos: [],
+        observedBizNos: new Map(),
       };
       buckets.set(vendorKey, bucket);
+    }
+    const explicitDigits = normalizeBizNoDigits(line.businessRegNoRaw);
+    if (explicitDigits) {
+      bucket.observedBizNos.set(explicitDigits, formatBizNo(explicitDigits));
     }
     return bucket;
   }
@@ -213,6 +219,21 @@ export function reconcileThreeWay(params: {
         message: `마스터에 미등록된 협력사입니다 (${b.vendorName}${b.businessRegNo ? ` / ${b.businessRegNo}` : ""}).`,
         amountDiff: 0n,
       });
+    } else if (b.observedBizNos.size > 0) {
+      const mismatched = [...b.observedBizNos.entries()]
+        .filter(([digits]) => digits !== b.vendor!.businessRegNoDigits)
+        .map(([, formatted]) => formatted);
+      if (mismatched.length > 0) {
+        exceptions.push({
+          vendorKey: b.vendorKey,
+          vendorName: b.vendorName,
+          businessRegNo: b.businessRegNo,
+          code: "UNREGISTERED_VENDOR",
+          severity: "ERROR",
+          message: `사업자등록번호 불일치 차단: 협력업체 마스터(${b.vendor.businessRegNo}) vs 홈택스/ECOUNT(${mismatched.join(", ")}). 협력업체 정보를 수정하세요.`,
+          amountDiff: 0n,
+        });
+      }
     }
 
     if (b.ecountCount === 0 && (b.internalCount > 0 || b.hometaxCount > 0)) {

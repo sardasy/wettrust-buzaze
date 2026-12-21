@@ -127,26 +127,52 @@ export async function POST(req: Request) {
       .update(`${yearMonth}:${mfr.code}:${canonicalContent}`)
       .digest("hex");
 
-    const existing = await prisma.monthlyStockReconBatch.findUnique({
+    const existingByHash = await prisma.monthlyStockReconBatch.findUnique({
       where: { fileSha256 },
       include: { lines: { orderBy: { itemCode: "asc" } } },
     });
-    if (existing) {
-      return NextResponse.json({
-        duplicate: true,
-        batch: {
-          ...existing,
-          uploadedAt: existing.uploadedAt.toISOString(),
-          matchCount: existing.lines.filter((l) => l.status === "MATCH").length,
-          diffCount: existing.lines.filter((l) => l.status !== "MATCH").length,
-          lines: existing.lines.map((l) => ({
-            ...l,
-            ecountQty: String(l.ecountQty),
-            mfrQty: String(l.mfrQty),
-            diffQty: String(l.diffQty),
-          })),
-        },
+
+    // Also detect duplicates against legacy batches (stored with raw file byte hash)
+    // or identical (yearMonth, manufacturerCode, item=mfrQty) uploads.
+    let existing = existingByHash;
+    if (!existing) {
+      const sameScopeBatches = await prisma.monthlyStockReconBatch.findMany({
+        where: { yearMonth, manufacturerCode: mfr.code },
+        orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
+        include: { lines: { orderBy: { itemCode: "asc" } } },
       });
+      existing =
+        sameScopeBatches.find((b) => {
+          const existingCanonical = b.lines
+            .filter((l) => Number(l.mfrQty) !== 0 || mfrQtyByCode.has(l.itemCode))
+            .map((l) => `${l.itemCode}=${Number(Number(l.mfrQty).toFixed(6))}`)
+            .sort()
+            .join("|");
+          return existingCanonical === canonicalContent;
+        }) ?? null;
+    }
+
+    if (existing) {
+      return NextResponse.json(
+        {
+          code: "DUPLICATE_RECON",
+          duplicate: true,
+          message: `이미 동일한 ${yearMonth} ${mfr.code} 월말 재고표가 등록되어 있습니다 (중복 업로드 차단).`,
+          batch: {
+            ...existing,
+            uploadedAt: existing.uploadedAt.toISOString(),
+            matchCount: existing.lines.filter((l) => l.status === "MATCH").length,
+            diffCount: existing.lines.filter((l) => l.status !== "MATCH").length,
+            lines: existing.lines.map((l) => ({
+              ...l,
+              ecountQty: String(l.ecountQty),
+              mfrQty: String(l.mfrQty),
+              diffQty: String(l.diffQty),
+            })),
+          },
+        },
+        { status: 200 }
+      );
     }
 
     const cutoffAt = endOfKstMonth(yearMonth);

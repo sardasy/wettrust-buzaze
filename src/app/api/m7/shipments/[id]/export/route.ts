@@ -48,8 +48,13 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
         },
       }),
       prisma.item.findMany({
-        where: { ecountCode: { in: itemCodes } },
-        select: { ecountCode: true, defaultUnitPrice: true },
+        where: {
+          OR: [
+            { ecountCode: { in: itemCodes } },
+            { ecountItemCode: { in: itemCodes } },
+          ],
+        },
+        select: { ecountCode: true, ecountItemCode: true, defaultUnitPrice: true },
       }),
     ]);
 
@@ -60,9 +65,12 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
         if (key) vendorByNorm.set(key, v);
       }
     }
-    const priceByCode = new Map(
-      items.map((i) => [i.ecountCode!, i.defaultUnitPrice ? Number(i.defaultUnitPrice) : 0])
-    );
+    const priceByCode = new Map<string, number>();
+    for (const i of items) {
+      const price = i.defaultUnitPrice ? Number(i.defaultUnitPrice) : 0;
+      if (i.ecountCode) priceByCode.set(i.ecountCode, price);
+      if (i.ecountItemCode) priceByCode.set(i.ecountItemCode, price);
+    }
 
     const bytes = await exportSalesShipmentExcel(
       batch.lines.map((l, idx) => {

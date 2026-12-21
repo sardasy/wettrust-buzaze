@@ -6,6 +6,7 @@ import { parseEcountStockGrid } from "../src/modules/m7/consumption/stock-import
 import { reconcileThreeWay } from "../src/modules/closing/reconcile";
 import { parsePurchaseOrderExcel } from "../src/modules/procurement/excel-import";
 import { resolveWarehouseCodeFromDeliveryLocation } from "../src/modules/procurement/ecount-export";
+import { writeEcountPurchaseOrderExcel } from "../src/modules/ecount-adapter/writers/purchase-order-writer";
 
 describe("UAT 높음(High) 7건 회귀 테스트", () => {
   it("[UAT-08] 세종→제조소 당일 창고이동 지시 후 과거/긴급 납기 MRP 재실행 시 이동 권고·신규 발주 모두 중복 0건", () => {
@@ -197,5 +198,95 @@ describe("UAT 높음(High) 7건 회귀 테스트", () => {
     expect(resolveWarehouseCodeFromDeliveryLocation("세종 창고", manufacturers)).toBe("W-SJ");
     expect(resolveWarehouseCodeFromDeliveryLocation("코스메카코리아(주)", manufacturers)).toBeUndefined();
     expect(resolveWarehouseCodeFromDeliveryLocation("", manufacturers)).toBeUndefined();
+  });
+
+  it("ECOUNT 23열 발주서 적요는 lineCode가 이미 발주번호로 시작하면 PO번호를 중복 표기하지 않는다", async () => {
+    const res = await writeEcountPurchaseOrderExcel({
+      rows: [
+        {
+          orderDate: "2026-11-03",
+          sequenceNo: "1",
+          poNumber: "PO-XL-20261103-001",
+          lineCode: "PO-XL-20261103-001-L01",
+          ecountVendorCode: "4248801732",
+          vendorName: "㈜노블스",
+          requestedDeliveryDate: "2026-11-10",
+          warehouseCode: "W-DIA",
+          ecountItemCode: "WT0001",
+          itemName: "어플리케이터 용기",
+          spec: "EA",
+          quantity: 100,
+          unitPrice: 120,
+          supplyAmount: 12000n,
+          vatAmount: 1200n,
+          taxType: "TAXABLE",
+        },
+      ],
+      config: {
+        warehouseCode: "00001",
+        managerCode: "SCM01",
+        taxableTradeType: "21",
+        zeroRatedTradeType: "22",
+        decimalUnitPricePolicy: "ROUND_AND_NOTE",
+      },
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(res.buffer as unknown as Parameters<typeof wb.xlsx.load>[0]);
+    const ws = wb.worksheets[0];
+    const remarkCell = String(ws.getRow(2).getCell(20).value ?? "");
+    expect(remarkCell).toBe("PO-XL-20261103-001-L01");
+  });
+
+  it("[UAT-05] 3자 대사 시 협력업체 마스터 사업자번호(임시값)와 홈택스 사업자번호가 다르면 EXCEPTION으로 차단한다", () => {
+    const fakeVendor = {
+      id: "v-1",
+      name: "㈜마이픽셀아트",
+      legalName: "㈜마이픽셀아트",
+      aliases: [],
+      businessRegNo: "999-07-41634",
+      businessRegNoDigits: "9990741634",
+      ecountVendorCode: null,
+      taxType: "TAXABLE",
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as unknown as Parameters<typeof reconcileThreeWay>[0]["vendors"][number];
+
+    const summary = reconcileThreeWay({
+      vendors: [fakeVendor],
+      internalLines: [
+        {
+          vendorId: "v-1",
+          vendorNameRaw: "㈜마이픽셀아트",
+          businessRegNoRaw: null,
+          supplyAmount: 100000n,
+          vatAmount: 10000n,
+          totalAmount: 110000n,
+        },
+      ],
+      ecountLines: [
+        {
+          vendorId: null,
+          vendorNameRaw: "㈜마이픽셀아트",
+          businessRegNoRaw: "110-47-09981",
+          supplyAmount: 100000n,
+          vatAmount: 10000n,
+          totalAmount: 110000n,
+        },
+      ],
+      hometaxInvoices: [
+        {
+          vendorId: null,
+          vendorNameRaw: "㈜마이픽셀아트",
+          businessRegNoRaw: "110-47-09981",
+          supplyAmount: 100000n,
+          vatAmount: 10000n,
+          totalAmount: 110000n,
+        },
+      ],
+    });
+
+    expect(summary.vendors[0].status).toBe("EXCEPTION");
+    expect(summary.exceptions.some((e) => e.severity === "ERROR" && e.message.includes("사업자등록번호 불일치"))).toBe(true);
   });
 });

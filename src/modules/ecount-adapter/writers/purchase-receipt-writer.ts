@@ -44,7 +44,13 @@ export async function writeEcountPurchaseReceiptExcel(params: {
     });
 
     const receiptDate = formatYYYYMMDD(row.receiptDate, `${rowIdx}행 일자`);
-    const baseRemark = `${row.poNumber.trim()}-${row.lineCode.trim()}/${row.receiptCode.trim()}`;
+    const poNo = row.poNumber.trim();
+    const lineCode = row.lineCode.trim();
+    const lineRef =
+      lineCode === poNo || lineCode.startsWith(`${poNo}-`)
+        ? lineCode
+        : `${poNo}-${lineCode}`;
+    const baseRemark = `${lineRef}/${row.receiptCode.trim()}`;
     const { integerUnitPrice, remark } = resolveUnitPriceAndRemark({
       unitPrice: row.unitPrice,
       baseRemark,

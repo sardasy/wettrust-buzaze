@@ -51,7 +51,12 @@ export async function writeEcountPurchaseOrderExcel(params: {
     const reference = row.poNumber.trim();
     validateMaxLength(reference, 200, "참조(K열)", rowIdx);
 
-    const baseRemark = `${row.poNumber.trim()}-${row.lineCode.trim()}`;
+    const poNo = row.poNumber.trim();
+    const lineCode = row.lineCode.trim();
+    const baseRemark =
+      lineCode === poNo || lineCode.startsWith(`${poNo}-`)
+        ? lineCode
+        : `${poNo}-${lineCode}`;
     const { integerUnitPrice, remark } = resolveUnitPriceAndRemark({
       unitPrice: row.unitPrice,
       baseRemark,
