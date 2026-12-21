@@ -19,6 +19,7 @@ export {
   ItemDuplicateError,
   listItems,
   listVendors,
+  updateVendor,
   upsertVendor,
   VendorDuplicateError,
   type UpsertItemInput,

@@ -68,6 +68,7 @@ interface PeriodListItem {
 interface VendorItem {
   id: string;
   code: string | null;
+  ecountVendorCode?: string | null;
   name: string;
   legalName: string | null;
   businessRegNo: string;
@@ -203,6 +204,7 @@ export function ClosingWorkbench() {
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [newYearMonth, setNewYearMonth] = useState("2026-12");
+  const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
   const [newVendor, setNewVendor] = useState({
     name: "",
     legalName: "",
@@ -423,16 +425,18 @@ export function ClosingWorkbench() {
   async function handleAddVendor(e: React.FormEvent) {
     e.preventDefault();
     setMessage(null);
+    const isEdit = Boolean(editingVendorId);
     const res = await fetch("/api/master/vendors", {
-      method: "POST",
+      method: isEdit ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newVendor),
+      body: JSON.stringify(isEdit ? { id: editingVendorId, ...newVendor } : newVendor),
     });
     const data = await res.json();
     if (!res.ok) {
-      setMessage({ type: "err", text: data.error || "업체 등록 실패" });
+      setMessage({ type: "err", text: data.error || (isEdit ? "업체 수정 실패" : "업체 등록 실패") });
       return;
     }
+    setEditingVendorId(null);
     setNewVendor({
       name: "",
       legalName: "",
@@ -441,7 +445,10 @@ export function ClosingWorkbench() {
       taxType: "TAXABLE",
     });
     await loadVendors();
-    setMessage({ type: "ok", text: `협력사 "${data.vendor.name}" 등록 완료` });
+    setMessage({
+      type: "ok",
+      text: `협력사 "${data.vendor.name}" ${isEdit ? "수정" : "등록"} 완료`,
+    });
   }
 
   const results = detail?.reconciliationResults ?? [];
@@ -1167,7 +1174,9 @@ export function ClosingWorkbench() {
                   <th className="px-4 py-3 text-left">업체명</th>
                   <th className="px-4 py-3 text-left">법인/상호</th>
                   <th className="px-4 py-3 text-left">사업자번호</th>
+                  <th className="px-4 py-3 text-left">ECOUNT 코드</th>
                   <th className="px-4 py-3 text-center">과세구분</th>
+                  <th className="px-4 py-3 text-center">관리</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1176,8 +1185,29 @@ export function ClosingWorkbench() {
                     <td className="px-4 py-2.5 font-medium text-slate-900">{v.name}</td>
                     <td className="px-4 py-2.5 text-slate-500">{v.legalName ?? "-"}</td>
                     <td className="px-4 py-2.5 tabular-nums text-slate-600">{v.businessRegNo}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs text-slate-600">
+                      {v.ecountVendorCode || <span className="text-rose-600">미입력</span>}
+                    </td>
                     <td className="px-4 py-2.5 text-center text-xs">
                       {v.taxType === "ZERO_RATED" ? "영세율" : "과세"}
+                    </td>
+                    <td className="px-4 py-2.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingVendorId(v.id);
+                          setNewVendor({
+                            name: v.name,
+                            legalName: v.legalName ?? "",
+                            businessRegNo: v.businessRegNo,
+                            ecountVendorCode: v.ecountVendorCode ?? "",
+                            taxType: v.taxType,
+                          });
+                        }}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        수정
+                      </button>
                     </td>
                   </tr>
                 ))}

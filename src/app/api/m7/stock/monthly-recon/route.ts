@@ -82,32 +82,6 @@ export async function POST(req: Request) {
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const fileSha256 = createHash("sha256")
-      .update(Buffer.concat([Buffer.from(`${yearMonth}:${mfr.code}:`), Buffer.from(bytes)]))
-      .digest("hex");
-
-    const existing = await prisma.monthlyStockReconBatch.findUnique({
-      where: { fileSha256 },
-      include: { lines: { orderBy: { itemCode: "asc" } } },
-    });
-    if (existing) {
-      return NextResponse.json({
-        duplicate: true,
-        batch: {
-          ...existing,
-          uploadedAt: existing.uploadedAt.toISOString(),
-          matchCount: existing.lines.filter((l) => l.status === "MATCH").length,
-          diffCount: existing.lines.filter((l) => l.status !== "MATCH").length,
-          lines: existing.lines.map((l) => ({
-            ...l,
-            ecountQty: String(l.ecountQty),
-            mfrQty: String(l.mfrQty),
-            diffQty: String(l.diffQty),
-          })),
-        },
-      });
-    }
-
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(Buffer.from(bytes) as unknown as Parameters<typeof wb.xlsx.load>[0]);
     const ws = wb.worksheets[0];
@@ -142,6 +116,37 @@ export async function POST(req: Request) {
       const name = (nameCol >= 0 ? cellText(r[nameCol]) : "") || code;
       const cur = mfrQtyByCode.get(code);
       mfrQtyByCode.set(code, { qty: (cur?.qty ?? 0) + qty, name: cur?.name || name });
+    }
+
+    // Content-based idempotency key (survives re-saved Excel copies whose ZIP bytes differ)
+    const canonicalContent = [...mfrQtyByCode.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, v]) => `${code}=${Number(v.qty.toFixed(6))}`)
+      .join("|");
+    const fileSha256 = createHash("sha256")
+      .update(`${yearMonth}:${mfr.code}:${canonicalContent}`)
+      .digest("hex");
+
+    const existing = await prisma.monthlyStockReconBatch.findUnique({
+      where: { fileSha256 },
+      include: { lines: { orderBy: { itemCode: "asc" } } },
+    });
+    if (existing) {
+      return NextResponse.json({
+        duplicate: true,
+        batch: {
+          ...existing,
+          uploadedAt: existing.uploadedAt.toISOString(),
+          matchCount: existing.lines.filter((l) => l.status === "MATCH").length,
+          diffCount: existing.lines.filter((l) => l.status !== "MATCH").length,
+          lines: existing.lines.map((l) => ({
+            ...l,
+            ecountQty: String(l.ecountQty),
+            mfrQty: String(l.mfrQty),
+            diffQty: String(l.diffQty),
+          })),
+        },
+      });
     }
 
     const cutoffAt = endOfKstMonth(yearMonth);

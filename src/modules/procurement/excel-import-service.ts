@@ -123,6 +123,45 @@ export async function commitPurchaseOrderExcelImport(params: {
     });
   }
 
+  // Duplicate PO line guard: skip rows whose (orderDate, vendorId, itemName, orderQty, deliveryLocation) already exist
+  const vendorIds = Array.from(new Set(resolvedRows.map((r) => r.resolvedVendorId)));
+  const existingPos = await prisma.purchaseOrder.findMany({
+    where: { vendorId: { in: vendorIds } },
+    select: {
+      orderDate: true,
+      vendorId: true,
+      lines: {
+        select: { itemName: true, orderQty: true, deliveryLocation: true },
+      },
+    },
+  });
+  const existingLineKeys = new Set<string>();
+  for (const po of existingPos) {
+    const ymd = String(po.orderDate).slice(0, 10);
+    for (const l of po.lines) {
+      existingLineKeys.add(
+        `${ymd}|${po.vendorId}|${l.itemName.trim().toLowerCase()}|${Number(l.orderQty).toFixed(3)}|${(l.deliveryLocation ?? "").trim().toLowerCase()}`
+      );
+    }
+  }
+
+  let skippedDuplicateCount = 0;
+  const dedupedRows = resolvedRows.filter((row) => {
+    const k = `${row.orderDate}|${row.resolvedVendorId}|${row.itemName.trim().toLowerCase()}|${Number(row.orderQty).toFixed(3)}|${row.deliveryLocation.trim().toLowerCase()}`;
+    if (existingLineKeys.has(k)) {
+      skippedDuplicateCount += 1;
+      return false;
+    }
+    existingLineKeys.add(k);
+    return true;
+  });
+
+  if (dedupedRows.length === 0) {
+    throw new Error(
+      `이미 등록된 발주와 동일한 내용입니다 (중복 ${skippedDuplicateCount}행 차단 — 새 발주 0건).`
+    );
+  }
+
   // Group by (orderDate, resolvedVendorId)
   const groups = new Map<
     string,
@@ -134,7 +173,7 @@ export async function commitPurchaseOrderExcelImport(params: {
     }
   >();
 
-  for (const row of resolvedRows) {
+  for (const row of dedupedRows) {
     const key = `${row.orderDate}__${row.resolvedVendorId}`;
     let g = groups.get(key);
     if (!g) {

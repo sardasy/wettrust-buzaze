@@ -91,6 +91,45 @@ export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
   }
 }
 
+export async function updateVendor(
+  id: string,
+  input: Partial<UpsertVendorInput>
+): Promise<Vendor> {
+  const existing = await prisma.vendor.findUnique({ where: { id } });
+  if (!existing) throw new Error("수정할 협력업체를 찾을 수 없습니다.");
+
+  let nextBizNo = existing.businessRegNo;
+  let nextDigits = existing.businessRegNoDigits;
+  if (input.businessRegNo !== undefined) {
+    const digits = normalizeBizNoDigits(input.businessRegNo);
+    if (digits.length !== 10) {
+      throw new Error(`유효하지 않은 사업자등록번호입니다: ${input.businessRegNo}`);
+    }
+    const conflict = await prisma.vendor.findUnique({
+      where: { businessRegNoDigits: digits },
+    });
+    if (conflict && conflict.id !== id) {
+      throw new VendorDuplicateError(conflict);
+    }
+    nextBizNo = formatBizNo(digits);
+    nextDigits = digits;
+  }
+
+  return prisma.vendor.update({
+    where: { id },
+    data: {
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.legalName !== undefined ? { legalName: input.legalName?.trim() || null } : {}),
+      businessRegNo: nextBizNo,
+      businessRegNoDigits: nextDigits,
+      ...(input.ecountVendorCode !== undefined
+        ? { ecountVendorCode: input.ecountVendorCode?.trim() || null }
+        : {}),
+      ...(input.taxType !== undefined ? { taxType: input.taxType } : {}),
+    },
+  });
+}
+
 export async function upsertVendor(input: UpsertVendorInput): Promise<Vendor> {
   const digits = normalizeBizNoDigits(input.businessRegNo);
   if (digits.length !== 10) {

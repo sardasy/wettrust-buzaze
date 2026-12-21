@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
-import { createVendor, listVendors, VendorDuplicateError } from "@/modules/master";
+import { createVendor, listVendors, updateVendor, VendorDuplicateError } from "@/modules/master";
 import { requireSessionUser } from "@/lib/require-session";
 
 const vendorSchema = z.object({
@@ -39,6 +39,31 @@ export async function POST(request: NextRequest) {
       );
     }
     const message = err instanceof Error ? err.message : "업체 등록 오류";
+    return jsonResponse({ error: message }, 400);
+  }
+}
+
+const updateVendorSchema = vendorSchema.partial().extend({
+  id: z.string().min(1, "업체 ID가 필요합니다."),
+});
+
+export async function PATCH(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
+  try {
+    const body = await request.json();
+    const { id, ...patch } = updateVendorSchema.parse(body);
+    const vendor = await updateVendor(id, patch);
+    return jsonResponse({ vendor }, 200);
+  } catch (err) {
+    if (err instanceof VendorDuplicateError) {
+      return jsonResponse(
+        { code: err.code, error: err.message, existingVendor: err.existingVendor },
+        409
+      );
+    }
+    const message = err instanceof Error ? err.message : "업체 수정 오류";
     return jsonResponse({ error: message }, 400);
   }
 }
