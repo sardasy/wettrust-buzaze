@@ -91,9 +91,10 @@ export function PurchaseOrderPanel({
         o.orderDate.startsWith(`${yearMonth}-`) ||
         (o.requestedDeliveryDate?.startsWith(`${yearMonth}-`) ?? false)
     );
+    const targetOrders = monthOrders.length > 0 ? monthOrders : orders;
     let totalLines = 0;
     let missingCodeLines = 0;
-    for (const o of monthOrders) {
+    for (const o of targetOrders) {
       for (const l of o.lines) {
         totalLines += 1;
         const matched = l.itemId ? itemById.get(l.itemId) : null;
@@ -101,7 +102,9 @@ export function PurchaseOrderPanel({
       }
     }
     return {
-      orderCount: monthOrders.length,
+      orderCount: targetOrders.length,
+      targetPoIds: targetOrders.map((o) => o.id),
+      isFallbackAll: monthOrders.length === 0 && orders.length > 0,
       totalLines,
       missingCodeLines,
     };
@@ -299,7 +302,11 @@ export function PurchaseOrderPanel({
             <button
               type="button"
               disabled={exporting || ecountReadiness.orderCount === 0}
-              onClick={() => handleExportEcountPo()}
+              onClick={() =>
+                handleExportEcountPo(
+                  ecountReadiness.isFallbackAll ? ecountReadiness.targetPoIds : undefined
+                )
+              }
               title={
                 ecountReadiness.orderCount === 0
                   ? `${yearMonth} 기준 ECOUNT 발주서 업로드 대상이 없습니다.`

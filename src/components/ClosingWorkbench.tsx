@@ -207,6 +207,7 @@ export function ClosingWorkbench() {
     name: "",
     legalName: "",
     businessRegNo: "",
+    ecountVendorCode: "",
     taxType: "TAXABLE" as "TAXABLE" | "ZERO_RATED" | "EXEMPT",
   });
 
@@ -418,7 +419,13 @@ export function ClosingWorkbench() {
       setMessage({ type: "err", text: data.error || "업체 등록 실패" });
       return;
     }
-    setNewVendor({ name: "", legalName: "", businessRegNo: "", taxType: "TAXABLE" });
+    setNewVendor({
+      name: "",
+      legalName: "",
+      businessRegNo: "",
+      ecountVendorCode: "",
+      taxType: "TAXABLE",
+    });
     await loadVendors();
     setMessage({ type: "ok", text: `협력사 "${data.vendor.name}" 등록 완료` });
   }
@@ -1194,6 +1201,19 @@ export function ClosingWorkbench() {
                     setNewVendor((v) => ({ ...v, businessRegNo: e.target.value }))
                   }
                   placeholder="000-00-00000"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">
+                  ECOUNT 거래처코드
+                </label>
+                <input
+                  value={newVendor.ecountVendorCode}
+                  onChange={(e) =>
+                    setNewVendor((v) => ({ ...v, ecountVendorCode: e.target.value }))
+                  }
+                  placeholder="미입력 시 사업자번호 10자리 자동 적용"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

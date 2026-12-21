@@ -8,6 +8,7 @@ import {
 
 export interface UpsertVendorInput {
   code?: string | null;
+  ecountVendorCode?: string | null;
   name: string;
   legalName?: string | null;
   businessRegNo: string;
@@ -67,6 +68,7 @@ export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
     return await prisma.vendor.create({
       data: {
         code: input.code ?? null,
+        ecountVendorCode: input.ecountVendorCode?.trim() || digits,
         name: input.name.trim(),
         legalName: input.legalName ?? null,
         businessRegNo: formatBizNo(digits),

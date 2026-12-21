@@ -252,7 +252,7 @@ export function StockDiffView() {
   return (
     <div className="space-y-4">
       <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 text-xs text-sky-900">
-        <strong>재고차이 확인 (ECOUNT · 제조소 · 세종/3PL):</strong> 생산완료 차감 전기 후 예상 재고 부족(
+        <strong>재고차이 확인 (ECOUNT · 제조소 · 세종):</strong> 생산완료 차감 전기 후 예상 재고 부족(
         <code>NEGATIVE_PROJECTED</code>) 및 일일·월말 재고 대조 차이(<code>ECOUNT_MISMATCH</code>,{" "}
         <code>MONTHLY_RETURN_DIFF</code>)가 자동 집계됩니다.
       </div>

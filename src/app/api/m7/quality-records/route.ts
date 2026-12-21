@@ -7,18 +7,63 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const type = url.searchParams.get("recordType");
-    const records = await prisma.qualityInspectionRecord.findMany({
-      where:
-        type === "RECEIPT_CONFIRMATION" || type === "INSPECTION_RESULT"
-          ? { recordType: type }
-          : undefined,
-      orderBy: [{ inspectedOn: "desc" }, { recordedAt: "desc" }],
-      take: 100,
-    });
-    const manufacturers = await prisma.manufacturer.findMany({
-      where: { active: true, code: { not: "SEJONG" } },
-      orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true, ecountWarehouseCode: true },
+    const [records, manufacturers, prodLines] = await Promise.all([
+      prisma.qualityInspectionRecord.findMany({
+        where:
+          type === "RECEIPT_CONFIRMATION" || type === "INSPECTION_RESULT"
+            ? { recordType: type }
+            : undefined,
+        orderBy: [{ inspectedOn: "desc" }, { recordedAt: "desc" }],
+        take: 100,
+      }),
+      prisma.manufacturer.findMany({
+        where: { active: true, code: { not: "SEJONG" } },
+        orderBy: { code: "asc" },
+        select: { id: true, code: true, name: true, ecountWarehouseCode: true },
+      }),
+      prisma.productionOrderLine.findMany({
+        where: { status: { in: ["CONFIRMED", "IN_PRODUCTION", "COMPLETED"] } },
+        orderBy: [{ dueDate: "desc" }, { id: "desc" }],
+        take: 40,
+        include: {
+          order: {
+            select: {
+              orderNo: true,
+              manufacturer: { select: { code: true, name: true } },
+            },
+          },
+          completions: {
+            orderBy: { completedOn: "desc" },
+            select: { qty: true, lotNo: true },
+          },
+        },
+      }),
+    ]);
+
+    const fgCodes = Array.from(new Set(prodLines.map((l) => l.finishedItemId)));
+    const fgItems = fgCodes.length
+      ? await prisma.item.findMany({
+          where: { ecountCode: { in: fgCodes } },
+          select: { ecountCode: true, name: true, spec: true },
+        })
+      : [];
+    const fgByCode = new Map(fgItems.map((i) => [i.ecountCode!, i]));
+
+    const presets = prodLines.map((l) => {
+      const completedQty = l.completions.reduce((s, c) => s + Number(c.qty), 0);
+      const latestLot = l.completions.find((c) => c.lotNo)?.lotNo ?? "";
+      const item = fgByCode.get(l.finishedItemId);
+      const itemName = item ? `${item.name}${item.spec ? ` (${item.spec})` : ""}` : l.finishedItemId;
+      return {
+        id: l.id,
+        label: `${l.order.orderNo} · ${l.order.manufacturer.name} · ${itemName} (${completedQty > 0 ? `완료 ${completedQty.toLocaleString()} / ` : ""}발주 ${Number(l.orderQty).toLocaleString()} EA)`,
+        manufacturerCode: l.order.manufacturer.code,
+        productionOrderNo: l.order.orderNo,
+        itemCode: l.finishedItemId,
+        itemName,
+        qty: completedQty > 0 ? completedQty : Number(l.orderQty),
+        lotNo: latestLot,
+      };
     });
 
     return NextResponse.json({
@@ -29,6 +74,7 @@ export async function GET(req: Request) {
         recordedAt: r.recordedAt.toISOString(),
       })),
       manufacturers,
+      presets,
     });
   } catch (e) {
     return toM7Response(e);

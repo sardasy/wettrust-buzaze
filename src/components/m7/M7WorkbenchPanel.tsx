@@ -893,6 +893,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         }),
       }).catch(() => null);
       let downloaded = false;
+      let exportErrorReason = "";
       if (exp?.ok) {
         const blob = await exp.blob();
         const url = URL.createObjectURL(blob);
@@ -902,6 +903,9 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         a.click();
         URL.revokeObjectURL(url);
         downloaded = true;
+      } else if (exp) {
+        const errBody = await exp.json().catch(() => null);
+        exportErrorReason = errBody?.error ? ` (${errBody.error})` : "";
       }
 
       onNotify({
@@ -910,7 +914,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
           `부자재 발주 ${orders.length}건 생성 (${orders.map((o) => `${o.poNumber}·${o.vendorName} ${o.lineCount}행`).join(", ")})` +
           (downloaded
             ? " — ECOUNT 발주서(23열) 다운로드 완료. 구매관리 > 부자재 발주에서 확인하세요."
-            : " — 발주는 생성됐지만 ECOUNT 엑셀 다운로드는 실패했습니다. 구매관리 > 부자재 발주에서 다시 내려받으세요."),
+            : ` — 발주는 생성됐지만 ECOUNT 엑셀 다운로드는 실패했습니다${exportErrorReason}. 구매관리 > 부자재 발주에서 다시 내려받으세요.`),
       });
       setMrpSelected(new Set());
       setVendorPick({});

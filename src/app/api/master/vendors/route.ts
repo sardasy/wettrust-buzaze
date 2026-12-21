@@ -6,6 +6,7 @@ import { requireSessionUser } from "@/lib/require-session";
 
 const vendorSchema = z.object({
   code: z.string().optional().nullable(),
+  ecountVendorCode: z.string().optional().nullable(),
   name: z.string().min(1, "업체명은 필수입니다."),
   legalName: z.string().optional().nullable(),
   businessRegNo: z.string().min(10, "사업자등록번호를 입력해 주세요."),

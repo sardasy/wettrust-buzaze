@@ -783,11 +783,24 @@ interface QaRecordView {
   recordedBy: string;
 }
 
+interface QaPreset {
+  id: string;
+  label: string;
+  manufacturerCode: string;
+  productionOrderNo: string;
+  itemCode: string;
+  itemName: string;
+  qty: number;
+  lotNo: string;
+}
+
 export function QualityRecordsPanel() {
   useEnsureM7Session();
   const [records, setRecords] = useState<QaRecordView[]>([]);
   const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
-  const [recordType, setRecordType] = useState<"RECEIPT_CONFIRMATION" | "INSPECTION_RESULT">("RECEIPT_CONFIRMATION");
+  const [presets, setPresets] = useState<QaPreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState("");
+  const [recordType, setRecordType] = useState<"RECEIPT_CONFIRMATION" | "INSPECTION_RESULT">("INSPECTION_RESULT");
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [orderNo, setOrderNo] = useState("");
   const [itemCode, setItemCode] = useState("");
@@ -804,7 +817,22 @@ export function QualityRecordsPanel() {
     const j = await res.json();
     setRecords(j.records ?? []);
     setMfrs(j.manufacturers ?? []);
+    setPresets(j.presets ?? []);
   }, []);
+
+  const applyPreset = (presetId: string) => {
+    setSelectedPresetId(presetId);
+    const p = presets.find((x) => x.id === presetId);
+    if (!p) return;
+    setRecordType("INSPECTION_RESULT");
+    setMfrCode(p.manufacturerCode);
+    setOrderNo(p.productionOrderNo);
+    setItemCode(p.itemCode);
+    setItemName(p.itemName);
+    setQty(String(p.qty));
+    if (p.lotNo) setLotNo(p.lotNo);
+    setResult("PASS");
+  };
 
   useEffect(() => {
     void load();
@@ -875,6 +903,24 @@ export function QualityRecordsPanel() {
           </div>
         )}
 
+        {presets.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+            <span className="text-xs font-semibold text-emerald-900">생산발주에서 자동 채움</span>
+            <select
+              value={selectedPresetId}
+              onChange={(e) => applyPreset(e.target.value)}
+              className="min-w-[260px] flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+            >
+              <option value="">-- 확정/완료된 생산발주 선택 시 제조소·품목·수량 자동 입력 --</option>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-4">
           <select value={recordType} onChange={(e) => setRecordType(e.target.value as QaRecordView["recordType"])} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
             <option value="RECEIPT_CONFIRMATION">제조소 입고확인서</option>
@@ -882,7 +928,7 @@ export function QualityRecordsPanel() {
           </select>
           <select value={mfrCode} onChange={(e) => setMfrCode(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
             {mfrs.map((m) => (
-              <option key={m.code} value={m.code}>{m.name} ({m.code})</option>
+              <option key={m.code} value={m.code}>{m.name} ({m.code} · {m.ecountWarehouseCode})</option>
             ))}
           </select>
           <input type="text" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} placeholder="생산발주번호 (선택)" className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
@@ -901,7 +947,22 @@ export function QualityRecordsPanel() {
               기록
             </button>
           </div>
-          <input type="text" value={docName} onChange={(e) => setDocName(e.target.value)} placeholder="수신 문서명 / 근거 파일명 (예: 뉴앤뉴_성적서_261218.pdf)" className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-4" />
+          <div className="flex gap-2 sm:col-span-4">
+            <input type="text" value={docName} onChange={(e) => setDocName(e.target.value)} placeholder="수신 문서명 / 근거 파일명 (파일 선택 시 자동 입력)" className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100">
+              <Upload className="h-3.5 w-3.5" />
+              파일명 불러오기
+              <input
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setDocName(f.name);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
         </div>
       </form>
 
