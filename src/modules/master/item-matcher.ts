@@ -31,6 +31,8 @@ export interface ItemMatcher {
 export function createItemMatcher(items: ItemWithVendorName[]): ItemMatcher {
   const byVendorAndCode = new Map<string, ItemWithVendorName>();
   const byVendorAndNormName = new Map<string, ItemWithVendorName>();
+  const byGlobalNormName = new Map<string, ItemWithVendorName>();
+  const byGlobalCode = new Map<string, ItemWithVendorName>();
 
   function vendorKeys(item: ItemWithVendorName): string[] {
     const keys: string[] = [];
@@ -41,6 +43,26 @@ export function createItemMatcher(items: ItemWithVendorName[]): ItemMatcher {
 
   for (const item of items) {
     const vKeys = vendorKeys(item);
+    const candidates = [item.name, ...item.rawNameAliases];
+
+    // Global fallback index (for ECOUNT/M7 items without a pre-assigned vendorId)
+    if (item.ecountCode && !byGlobalCode.has(item.ecountCode.trim().toLowerCase())) {
+      byGlobalCode.set(item.ecountCode.trim().toLowerCase(), item);
+    }
+    if (item.ecountItemCode && !byGlobalCode.has(item.ecountItemCode.trim().toLowerCase())) {
+      byGlobalCode.set(item.ecountItemCode.trim().toLowerCase(), item);
+    }
+    for (const c of candidates) {
+      const normFull = normalizeItemName(c);
+      if (normFull && !byGlobalNormName.has(normFull)) {
+        byGlobalNormName.set(normFull, item);
+      }
+      const stripped = normalizeItemName(stripTrailingProductCode(c));
+      if (stripped && !byGlobalNormName.has(stripped)) {
+        byGlobalNormName.set(stripped, item);
+      }
+    }
+
     for (const vk of vKeys) {
       if (item.vendorItemCode) {
         byVendorAndCode.set(`${vk}|${item.vendorItemCode.trim().toLowerCase()}`, item);
@@ -49,7 +71,6 @@ export function createItemMatcher(items: ItemWithVendorName[]): ItemMatcher {
         byVendorAndCode.set(`${vk}|${item.ecountCode.trim().toLowerCase()}`, item);
       }
 
-      const candidates = [item.name, ...item.rawNameAliases];
       for (const c of candidates) {
         const normFull = normalizeItemName(c);
         if (normFull && !byVendorAndNormName.has(`${vk}|${normFull}`)) {
@@ -86,6 +107,20 @@ export function createItemMatcher(items: ItemWithVendorName[]): ItemMatcher {
           const hit = byVendorAndNormName.get(`${vk}|${normStripped}`);
           if (hit) return hit;
         }
+      }
+
+      // Vendor-agnostic exact fallback (matches M7 ECOUNT items whose vendorId is null)
+      if (normCode) {
+        const hit = byGlobalCode.get(normCode);
+        if (hit) return hit;
+      }
+      if (normRaw) {
+        const hit = byGlobalNormName.get(normRaw);
+        if (hit) return hit;
+      }
+      if (normStripped) {
+        const hit = byGlobalNormName.get(normStripped);
+        if (hit) return hit;
       }
       return null;
     },

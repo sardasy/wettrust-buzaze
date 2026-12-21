@@ -138,4 +138,49 @@ describe("UAT 높음(High) 7건 회귀 테스트", () => {
     expect(parsed.rows[1].deliveryLocation).toBe("뉴앤뉴");
     expect(parsed.rows[0].isConsigned).toBe(true);
   });
+
+  it("[UAT-06] vendorId가 없는 M7 ECOUNT 품목(밀대·12P 단상자)도 발주 엑셀에서 품명으로 정확 매칭된다", async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("발주");
+    ws.addRow(["일자", "요청일", "업체", "품목", "수량", "단가", "사급", "납품처"]);
+    ws.addRow(["2026-11-03", "2026-11-10", "노블스", "밀대", 40000, 85, "Y", "다이아제약"]);
+    ws.addRow(["2026-11-05", "2026-11-12", "㈜마이픽셀아트", "인클리어 VA 12P 단상자(국내)", 5000, 34.5, "Y", "뉴앤뉴"]);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+
+    const parsed = await parsePurchaseOrderExcel({
+      buffer: buf,
+      defaultDeliveryLocation: "다이아제약",
+      vendors: [],
+      items: [
+        {
+          id: "item-wt0002",
+          name: "밀대",
+          vendorId: null,
+          vendorName: null,
+          vendorItemCode: null,
+          ecountItemCode: "WT0002",
+          rawNameAliases: [],
+          unit: "EA",
+          spec: "EA",
+          defaultUnitPrice: null,
+          paymentType: "PAID",
+        },
+        {
+          id: "item-sbx12",
+          name: "인클리어 VA 12P 단상자(국내)",
+          vendorId: null,
+          vendorName: null,
+          vendorItemCode: null,
+          ecountItemCode: "SBX-MKRIA012-01",
+          rawNameAliases: [],
+          unit: "EA",
+          spec: "EA",
+          defaultUnitPrice: null,
+          paymentType: "PAID",
+        },
+      ],
+    });
+    expect(parsed.rows[0].itemId).toBe("item-wt0002");
+    expect(parsed.rows[1].itemId).toBe("item-sbx12");
+  });
 });

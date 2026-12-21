@@ -420,8 +420,11 @@ export class PrismaPlanningStore implements PlanningStore {
       const previous = await readLatestStock(tx);
       const selected = new Set(warehouses);
       const carried = warehouses ? (previous?.rows ?? []).filter((row) => !selected.has(row.warehouseCode)) : [];
-      // The timestamp must sort after the snapshot this transaction just merged.
-      const asOf = new Date(Math.max(Date.now(), (previous?.takenAt.getTime() ?? 0) + 1));
+      // When an explicit snapshot date (기준일) is parsed from the ECOUNT file, preserve it for monthly reconciliation.
+      // Otherwise keep monotonically increasing timestamps for concurrent uploads.
+      const asOf =
+        options.takenAt ??
+        new Date(Math.max(Date.now(), (previous?.takenAt.getTime() ?? 0) + 1));
       const snapshot = { ...input, takenAt: asOf, rows: [...input.rows, ...carried] };
       await tx.stockSnapshotImport.create({
         data: {
