@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
-import { upsertLotFromActivity } from "@/modules/m7/release/infra/service";
+import {
+  computeCompletedQtyByLotIds,
+  upsertLotFromActivity,
+} from "@/modules/m7/release/infra/service";
 import { parseEcountTraceKey } from "@/modules/m7/release/rules";
 
 export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const url = new URL(req.url);
     const traceKeyParam = url.searchParams.get("traceKey")?.trim() ?? "";
@@ -85,10 +91,15 @@ export async function GET(req: Request) {
       },
     });
 
+    const completedMap = await computeCompletedQtyByLotIds(
+      prisma,
+      lots.map((l) => l.id)
+    );
+
     return NextResponse.json({
       lots: lots.map((l) => {
         const totalShippedQty = l.shipmentLines.reduce((s, x) => s + Number(x.qty), 0);
-        const totalCompletedQty = Number(l.totalCompletedQty);
+        const totalCompletedQty = completedMap.get(l.id) ?? 0;
         const latest = l.decisions[0] ?? null;
         return {
           id: l.id,
@@ -160,18 +171,15 @@ export async function POST(req: Request) {
       manufacturerCode,
       itemCode,
       rawLotNo,
-      addCompletedQty:
-        body.completedQty !== undefined && Number.isFinite(Number(body.completedQty))
-          ? Number(body.completedQty)
-          : 0,
       actor: user,
     });
+    const completedMap = await computeCompletedQtyByLotIds(prisma, [res.lot.id]);
 
     return NextResponse.json(
       {
         lot: {
           ...res.lot,
-          totalCompletedQty: Number(res.lot.totalCompletedQty),
+          totalCompletedQty: completedMap.get(res.lot.id) ?? 0,
           createdAt: res.lot.createdAt.toISOString(),
           updatedAt: res.lot.updatedAt.toISOString(),
         },

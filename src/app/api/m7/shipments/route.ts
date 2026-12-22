@@ -5,6 +5,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import {
+  computeCompletedQtyByLotIds,
   recordIncidentIfUnreleased,
   upsertLotFromActivity,
 } from "@/modules/m7/release/infra/service";
@@ -45,7 +46,10 @@ function parseDateCell(v: unknown, fallback: string): string | null {
   return s ? null : fallback;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const [batches, manufacturers, prodOrders, items] = await Promise.all([
       prisma.shipmentReportBatch.findMany({
@@ -380,81 +384,92 @@ export async function POST(req: Request) {
       );
     }
 
-    const created = await prisma.shipmentReportBatch.create({
-      data: {
-        fileName: file.name,
-        fileSha256,
-        manufacturerCode: mfr.code,
-        uploadedBy: user,
-        lines: { create: parsedLines },
-      },
-      include: { lines: { orderBy: { lineNo: "asc" } } },
-    });
-
-    // Check if any shipped line exceeds recorded production completion qty (UAT-09 warning)
+    // P1-2: 출하보고 배치 생성 + LOT 연결 + 무판정 사건 기록 + M-4 수량 초과 검증을 단일 트랜잭션으로 처리
     const warnings: string[] = [];
-    const createdIncidents: Array<{ id: string; incidentCode: string; lineNo: number }> = [];
+    const createdIncidents: Array<{
+      id: string;
+      incidentCode: string;
+      lineNo: number;
+      sameDayRelease: boolean;
+    }> = [];
 
-    // WP-08A: Link LOTs (M-3), record UNRELEASED_SHIPMENT incidents (G-2), and check LOT qty excess (M-4)
-    for (const l of created.lines) {
-      let linkedLotId: string | null = null;
-      if (l.lotNo && l.ecountItemCode) {
-        const lotRes = await upsertLotFromActivity(prisma, {
+    const created = await prisma.$transaction(async (tx) => {
+      const batch = await tx.shipmentReportBatch.create({
+        data: {
+          fileName: file.name,
+          fileSha256,
           manufacturerCode: mfr.code,
-          itemCode: l.ecountItemCode,
-          rawLotNo: l.lotNo,
-          actor: user,
-        });
-        linkedLotId = lotRes.lot.id;
-        await prisma.shipmentLine.update({
-          where: { id: l.id },
-          data: { lotId: linkedLotId },
-        });
-        if (lotRes.leadingZeroConflictWith) {
-          warnings.push(
-            `${l.lineNo}행 LOT(${l.lotNo}): 앞자리 0만 다른 유사 LOT(${lotRes.leadingZeroConflictWith})가 존재합니다.`
-          );
+          uploadedBy: user,
+          lines: { create: parsedLines },
+        },
+        include: { lines: { orderBy: { lineNo: "asc" } } },
+      });
+
+      for (const l of batch.lines) {
+        let linkedLotId: string | null = null;
+        if (l.lotNo && l.ecountItemCode) {
+          const lotRes = await upsertLotFromActivity(tx, {
+            manufacturerCode: mfr.code,
+            itemCode: l.ecountItemCode,
+            rawLotNo: l.lotNo,
+            actor: user,
+          });
+          linkedLotId = lotRes.lot.id;
+          await tx.shipmentLine.update({
+            where: { id: l.id },
+            data: { lotId: linkedLotId },
+          });
+          l.lotId = linkedLotId;
+          if (lotRes.leadingZeroConflictWith) {
+            warnings.push(
+              `${l.lineNo}행 LOT(${l.lotNo}): 앞자리 0만 다른 유사 LOT(${lotRes.leadingZeroConflictWith})가 존재합니다.`
+            );
+          }
+
+          // M-4 + P1-5: 완료 기록(역분개 포함) 기준 실시간 계산으로 출하 수량 초과 경고
+          const completedMap = await computeCompletedQtyByLotIds(tx, [linkedLotId]);
+          const totalCompleted = completedMap.get(linkedLotId) ?? 0;
+          if (totalCompleted > 0) {
+            const agg = await tx.shipmentLine.aggregate({
+              where: { lotId: linkedLotId },
+              _sum: { qty: true },
+            });
+            const totalShipped = Number(agg._sum.qty ?? 0);
+            if (totalShipped > totalCompleted) {
+              warnings.push(
+                `${l.lineNo}행 LOT(${lotRes.lot.normalizedLotNo}): 누적 출하 수량(${totalShipped.toLocaleString()}EA)이 LOT 완료 수량(${totalCompleted.toLocaleString()}EA)을 초과했습니다.`
+              );
+            }
+          }
         }
 
-        // M-4: LOT 누적 출하 수량 > LOT 누적 생산완료 수량 경고
-        const totalCompleted = Number(lotRes.lot.totalCompletedQty);
-        if (totalCompleted > 0) {
-          const agg = await prisma.shipmentLine.aggregate({
-            where: { lotId: linkedLotId },
-            _sum: { qty: true },
+        if (l.matched && l.ecountItemCode) {
+          const inc = await recordIncidentIfUnreleased(tx, {
+            shipmentLineId: l.id,
+            lotId: linkedLotId,
+            lotNoRaw: l.lotNo,
+            manufacturerCode: mfr.code,
+            itemCode: l.ecountItemCode,
+            customerName: l.customerName,
+            qty: Number(l.qty),
+            shipDate: l.shipDate,
           });
-          const totalShipped = Number(agg._sum.qty ?? 0);
-          if (totalShipped > totalCompleted) {
+          if (inc) {
+            createdIncidents.push({
+              id: inc.id,
+              incidentCode: inc.incidentCode,
+              lineNo: l.lineNo,
+              sameDayRelease: inc.sameDayRelease,
+            });
             warnings.push(
-              `${l.lineNo}행 LOT(${lotRes.lot.normalizedLotNo}): 누적 출하 수량(${totalShipped.toLocaleString()}EA)이 LOT 완료 수량(${totalCompleted.toLocaleString()}EA)을 초과했습니다.`
+              `${l.lineNo}행 무판정 출하 사건 기록(${inc.incidentCode}${inc.sameDayRelease ? " · 당일 허가" : ""}): 시장출하 PASS 판정 및 사건 해소 전까지 판매입력 엑셀이 차단됩니다.`
             );
           }
         }
       }
 
-      if (l.matched && l.ecountItemCode) {
-        const inc = await recordIncidentIfUnreleased(prisma, {
-          shipmentLineId: l.id,
-          lotId: linkedLotId,
-          lotNoRaw: l.lotNo,
-          manufacturerCode: mfr.code,
-          itemCode: l.ecountItemCode,
-          customerName: l.customerName,
-          qty: Number(l.qty),
-          shipDate: l.shipDate,
-        });
-        if (inc) {
-          createdIncidents.push({
-            id: inc.id,
-            incidentCode: inc.incidentCode,
-            lineNo: l.lineNo,
-          });
-          warnings.push(
-            `${l.lineNo}행 무판정 출하 사건 기록(${inc.incidentCode}): 시장출하 PASS 판정 및 사건 해소 전까지 판매입력 엑셀이 차단됩니다.`
-          );
-        }
-      }
-    }
+      return batch;
+    });
     const linkedPoIds = Array.from(
       new Set(created.lines.map((l) => l.productionOrderId).filter((x): x is string => Boolean(x)))
     );

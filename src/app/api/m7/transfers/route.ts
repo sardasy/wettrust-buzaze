@@ -4,7 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { kstDate } from "@/modules/m7/shared/time";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const [transfers, manufacturers, latestRun, items] = await Promise.all([
       prisma.warehouseTransfer.findMany({

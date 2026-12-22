@@ -363,7 +363,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     await demand("REMEMBER", manufacturers[0].id);
     const [line] = await runMrp("REMEMBER");
     const { GET: overview } = await import("@/app/api/m7/overview/route");
-    const result = await (await overview()).json();
+    const result = await (await overview(new Request("http://localhost/api/m7/overview", { headers: { cookie } }))).json();
     expect(result.latestMrpRun.lines.find((row: { id: string }) => row.id === line.id).vendorId).toBe(recentVendor.id);
 
     const rejected = await adopt([line.id], orderDate, { REMEMBER: "missing-vendor" });
@@ -411,7 +411,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     await db.consumptionPosting.update({ where: { id: posting.id }, data: { status: "EXPORTED", exportBatchId: batch.id } });
     await expect(failGeneration()).rejects.toThrow("file generation failed");
     const { GET: overview } = await import("@/app/api/m7/overview/route");
-    expect(await (await overview()).json()).toMatchObject({ pendingPostingCount: 0, interruptedExportCount: 1 });
+    expect(await (await overview(new Request("http://localhost/api/m7/overview", { headers: { cookie } }))).json()).toMatchObject({ pendingPostingCount: 0, interruptedExportCount: 1 });
     expect((await db.ecountExportBatch.findUniqueOrThrow({ where: { id: batch.id } })).fileBytes).toBeNull();
 
     const create = () => exportRoute.POST(new Request("http://localhost", { method: "POST", headers: { cookie } }));
@@ -424,7 +424,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     expect(retry.status).toBe(200);
     expect(new Uint8Array(await retry.arrayBuffer())).toEqual(file);
     expect((await db.ecountExportBatch.findUniqueOrThrow({ where: { id: batch.id } })).fileSha256).not.toMatch(/^pending:/);
-    expect(await (await overview()).json()).toMatchObject({
+    expect(await (await overview(new Request("http://localhost/api/m7/overview", { headers: { cookie } }))).json()).toMatchObject({
       interruptedExportCount: 0, exportBatches: [{ id: batch.id, downloadAvailable: true }],
     });
   });

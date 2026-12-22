@@ -66,4 +66,36 @@ describe("정적 통과 기준", () => {
     const calc = srcFiles.filter((p) => p.startsWith(join(SRC, "mrp")) || p.startsWith(join(SRC, "consumption")) || p.startsWith(join(SRC, "production-order")));
     expect(hits(calc, /parseFloat|parseInt|\bNumber\(|Math\.(ceil|floor|round)|\.toNumber\(\)/)).toEqual([]);
   });
+
+  it("P1-6: /api/m7/** 라우트(auth/session 제외)의 모든 HTTP 핸들러는 requireM7User 세션을 확인한다", () => {
+    const apiDir = join(ROOT, "src", "app", "api", "m7");
+    const routeFiles = files(apiDir).filter(
+      (p) => p.endsWith("route.ts") && !rel(p).replace(/\\/g, "/").endsWith("auth/session/route.ts")
+    );
+    expect(routeFiles.length).toBeGreaterThan(0);
+
+    const missing: string[] = [];
+    for (const f of routeFiles) {
+      const src = code(f);
+      const re = /export\s+async\s+function\s+(GET|POST|PUT|PATCH|DELETE)\b/g;
+      const matches: Array<{ method: string; pos: number }> = [];
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(src))) {
+        matches.push({ method: m[1], pos: m.index });
+      }
+      for (let i = 0; i < matches.length; i++) {
+        const body = src.slice(
+          matches[i].pos,
+          i + 1 < matches.length ? matches[i + 1].pos : src.length
+        );
+        const delegatesToProtectedHelper =
+          /\brequireM7User\s*\(/.test(body) ||
+          (/\bhandleExport\s*\(/.test(body) && /\brequireM7User\s*\(/.test(src));
+        if (!delegatesToProtectedHelper) {
+          missing.push(`${rel(f)}:${matches[i].method}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });

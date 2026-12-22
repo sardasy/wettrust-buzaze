@@ -2,9 +2,12 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { PrismaOpenPurchasePort } from "@/modules/m7/planning-app/infra/open-purchases-prisma";
 import { preferredM7Vendors } from "@/modules/m7/planning-app/infra/vendors";
-import { toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const now = new Date();
     const openPort = new PrismaOpenPurchasePort();

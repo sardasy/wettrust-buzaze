@@ -247,6 +247,46 @@ export class PrismaPlanningStore implements PlanningStore {
     line: ProdLine
   ): Promise<void> {
     await prisma.$transaction(async (tx) => {
+      // P2-8: 완료 기록 저장 시 같은 트랜잭션 안에서 LOT를 연결(append-only 준수)
+      let lotId: string | null = null;
+      if (c.lotNo?.trim()) {
+        const mfr = await tx.manufacturer.findUnique({
+          where: { id: line.manufacturerId },
+          select: { code: true },
+        });
+        if (mfr) {
+          const rawLotNo = c.lotNo.trim();
+          const normalizedLotNo = rawLotNo.replace(/\s+/g, " ").toUpperCase();
+          const existingSameScope = await tx.lot.findMany({
+            where: { manufacturerCode: mfr.code, itemCode: line.finishedItemCode },
+            select: { normalizedLotNo: true },
+          });
+          const stripZeros = (s: string) => s.replace(/(^|[^0-9])0+(?=[0-9])/g, "$1");
+          const conflict = existingSameScope.some(
+            (x) => x.normalizedLotNo !== normalizedLotNo && stripZeros(x.normalizedLotNo) === stripZeros(normalizedLotNo)
+          );
+          const lot = await tx.lot.upsert({
+            where: {
+              manufacturerCode_itemCode_normalizedLotNo: {
+                manufacturerCode: mfr.code,
+                itemCode: line.finishedItemCode,
+                normalizedLotNo,
+              },
+            },
+            update: conflict ? { leadingZeroWarning: true } : {},
+            create: {
+              manufacturerCode: mfr.code,
+              itemCode: line.finishedItemCode,
+              rawLotNo,
+              normalizedLotNo,
+              leadingZeroWarning: conflict,
+              createdBy: c.enteredBy,
+            },
+          });
+          lotId = lot.id;
+        }
+      }
+
       await tx.productionCompletion.create({
         data: {
           id: c.id,
@@ -256,6 +296,7 @@ export class PrismaPlanningStore implements PlanningStore {
           cumulativeQty: c.cumulativeQty,
           completedOn: toDateOnlyUtc(c.completedOn),
           lotNo: c.lotNo,
+          lotId,
           sourceKey: c.sourceKey,
           reversalOfId: c.reversalOfId,
           enteredBy: c.enteredBy,

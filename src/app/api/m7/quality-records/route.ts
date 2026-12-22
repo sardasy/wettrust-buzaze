@@ -5,6 +5,9 @@ import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/run
 import { kstDate } from "@/modules/m7/shared/time";
 
 export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const url = new URL(req.url);
     const type = url.searchParams.get("recordType");

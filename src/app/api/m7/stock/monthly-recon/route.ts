@@ -17,7 +17,10 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const [batches, manufacturers] = await Promise.all([
       prisma.monthlyStockReconBatch.findMany({

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { kstDate } from "@/modules/m7/shared/time";
 import {
   buildEcountTraceKey,
   hasLeadingZeroConflict,
@@ -8,13 +9,36 @@ import {
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
+/**
+ * P1-5: LOT 완료 누계는 저장하지 않고 ProductionCompletion(역분개 포함)에서 실시간 계산한다.
+ */
+export async function computeCompletedQtyByLotIds(
+  db: DbClient,
+  lotIds: string[]
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const uniqueIds = [...new Set(lotIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return result;
+
+  const grouped = await db.productionCompletion.groupBy({
+    by: ["lotId"],
+    where: { lotId: { in: uniqueIds } },
+    _sum: { qty: true },
+  });
+  for (const g of grouped) {
+    if (g.lotId) {
+      result.set(g.lotId, Number(g._sum.qty ?? 0));
+    }
+  }
+  return result;
+}
+
 export async function upsertLotFromActivity(
   db: DbClient,
   params: {
     manufacturerCode: string;
     itemCode: string;
     rawLotNo: string;
-    addCompletedQty?: number;
     actor: string;
   }
 ) {
@@ -44,19 +68,11 @@ export async function upsertLotFromActivity(
   });
 
   if (existing) {
-    const nextQty =
-      params.addCompletedQty && params.addCompletedQty > 0
-        ? Number(existing.totalCompletedQty) + params.addCompletedQty
-        : Number(existing.totalCompletedQty);
     const updated =
-      (params.addCompletedQty && params.addCompletedQty > 0) ||
-      (leadingZeroWarning && !existing.leadingZeroWarning)
+      leadingZeroWarning && !existing.leadingZeroWarning
         ? await db.lot.update({
             where: { id: existing.id },
-            data: {
-              totalCompletedQty: String(nextQty),
-              ...(leadingZeroWarning ? { leadingZeroWarning: true } : {}),
-            },
+            data: { leadingZeroWarning: true },
           })
         : existing;
     return {
@@ -71,11 +87,6 @@ export async function upsertLotFromActivity(
       itemCode,
       rawLotNo,
       normalizedLotNo,
-      totalCompletedQty: String(
-        params.addCompletedQty && params.addCompletedQty > 0
-          ? params.addCompletedQty
-          : 0
-      ),
       leadingZeroWarning,
       createdBy: params.actor,
     },
@@ -87,6 +98,12 @@ export async function upsertLotFromActivity(
   };
 }
 
+/**
+ * P1-3: 무판정 출하 판단 기준 = 출하일 이전에 해당 LOT가 포함된 유효한 출하허가 통보(RELEASE)가 발급됐는가.
+ * - 출하일 이전(noticeDateKst < shipDateStr) 유효 통보 + 현재 PASS → 사건 없음
+ * - 출하일 당일(noticeDateKst === shipDateStr) 유효 통보 → 사건을 열되 sameDayRelease: true ("당일 허가") 표시
+ * - 통보 미발급·출하일 이후 발급·취소됨·미판정/HOLD/FAIL → 사건 생성 (sameDayRelease: false)
+ */
 export async function recordIncidentIfUnreleased(
   db: DbClient,
   params: {
@@ -100,23 +117,56 @@ export async function recordIncidentIfUnreleased(
     shipDate: Date;
   }
 ) {
-  let latestDecisionStatus: string | null = null;
+  const shipDateStr = params.shipDate.toISOString().slice(0, 10);
   let releasedAt: Date | null = null;
+  let sameDayRelease = false;
 
   if (params.lotId) {
-    const latest = await db.releaseDecision.findFirst({
-      where: { lotId: params.lotId },
-      orderBy: [{ decidedAt: "desc" }, { id: "desc" }],
-    });
-    latestDecisionStatus = latest?.decision ?? null;
-    if (latest?.decision === "PASS") {
-      releasedAt = latest.decidedAt;
-    }
-  }
+    const [latestDecision, notices] = await Promise.all([
+      db.releaseDecision.findFirst({
+        where: { lotId: params.lotId },
+        orderBy: [{ decidedAt: "desc" }, { id: "desc" }],
+      }),
+      db.releaseNotice.findMany({
+        where: { manufacturerCode: params.manufacturerCode },
+        orderBy: [{ generatedAt: "asc" }],
+      }),
+    ]);
 
-  // Already PASS at the time of shipment report -> no incident
-  if (latestDecisionStatus === "PASS") {
-    return null;
+    if (latestDecision?.decision === "PASS") {
+      releasedAt = latestDecision.decidedAt;
+    }
+
+    // Collect revoked notice IDs up to shipDate
+    const revokedNoticeIds = new Set<string>();
+    for (const n of notices) {
+      if (n.noticeKind === "REVOCATION" && Array.isArray(n.revokedNoticeIdsJson)) {
+        for (const rid of n.revokedNoticeIdsJson as string[]) {
+          revokedNoticeIds.add(rid);
+        }
+      }
+    }
+
+    const validReleaseNotices = notices.filter(
+      (n) =>
+        n.noticeKind === "RELEASE" &&
+        !revokedNoticeIds.has(n.id) &&
+        Array.isArray(n.lotIdsJson) &&
+        (n.lotIdsJson as string[]).includes(params.lotId!)
+    );
+
+    if (latestDecision?.decision === "PASS" && validReleaseNotices.length > 0) {
+      const earliestNotice = validReleaseNotices[0];
+      const noticeDateStr = kstDate(earliestNotice.generatedAt);
+      if (noticeDateStr < shipDateStr) {
+        // Valid release notice issued strictly BEFORE shipDate -> no incident!
+        return null;
+      }
+      if (noticeDateStr === shipDateStr) {
+        // Same-day notice -> open incident tagged as "당일 허가" for fast resolution
+        sameDayRelease = true;
+      }
+    }
   }
 
   const existing = await db.unreleasedShipmentIncident.findUnique({
@@ -124,7 +174,7 @@ export async function recordIncidentIfUnreleased(
   });
   if (existing) return existing;
 
-  const incidentCode = `INC-${params.shipDate.toISOString().slice(0, 10).replace(/-/g, "")}-${createHash("sha256")
+  const incidentCode = `INC-${shipDateStr.replace(/-/g, "")}-${createHash("sha256")
     .update(params.shipmentLineId)
     .digest("hex")
     .slice(0, 6)
@@ -142,9 +192,114 @@ export async function recordIncidentIfUnreleased(
       qty: String(params.qty),
       shipDate: params.shipDate,
       releasedAt,
+      sameDayRelease,
       status: "OPEN",
     },
   });
+}
+
+export interface ReleaseNoticeSnapshotRow {
+  noticeNo: string;
+  noticeKind: "RELEASE" | "REVOCATION";
+  manufacturerCode: string;
+  itemCode: string;
+  normalizedLotNo: string;
+  totalCompletedQty: number;
+  decidedAt: string;
+  decidedByName: string;
+  reason: string;
+  revokedNoticeNos?: string;
+}
+
+/**
+ * P1-1: PASS였던 LOT가 HOLD/FAIL로 전환되면, 해당 LOT가 포함된 기존 출하허가 통보 목록과 함께
+ * "출하 허가 취소 통보(REVOCATION)"를 자동 생성한다.
+ */
+export async function issueRevocationNoticeIfAffected(
+  tx: Prisma.TransactionClient,
+  params: {
+    lot: { id: string; manufacturerCode: string; itemCode: string; normalizedLotNo: string };
+    decision: { id: string; decision: string; reason: string; decidedByName: string; decidedAt: Date };
+    actor: string;
+  }
+) {
+  const releaseNotices = await tx.releaseNotice.findMany({
+    where: {
+      manufacturerCode: params.lot.manufacturerCode,
+      noticeKind: "RELEASE",
+    },
+    orderBy: { generatedAt: "desc" },
+  });
+
+  const affectedNotices = releaseNotices.filter(
+    (n) => Array.isArray(n.lotIdsJson) && (n.lotIdsJson as string[]).includes(params.lot.id)
+  );
+  if (affectedNotices.length === 0) {
+    return { affectedNotices: [], revocationNotice: null };
+  }
+
+  const completedMap = await computeCompletedQtyByLotIds(tx, [params.lot.id]);
+  const completedQty = completedMap.get(params.lot.id) ?? 0;
+
+  const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const suffix = createHash("sha256")
+    .update(`REV:${params.lot.id}:${params.decision.id}:${Date.now()}`)
+    .digest("hex")
+    .slice(0, 6)
+    .toUpperCase();
+  const noticeNo = `REV-${dateTag}-${suffix}`;
+  const fileName = `출하허가취소통보_${params.lot.manufacturerCode}_${noticeNo}.xlsx`;
+
+  const snapshotRows: ReleaseNoticeSnapshotRow[] = [
+    {
+      noticeNo,
+      noticeKind: "REVOCATION",
+      manufacturerCode: params.lot.manufacturerCode,
+      itemCode: params.lot.itemCode,
+      normalizedLotNo: params.lot.normalizedLotNo,
+      totalCompletedQty: completedQty,
+      decidedAt: params.decision.decidedAt.toISOString(),
+      decidedByName: params.decision.decidedByName,
+      reason: `[${params.decision.decision} 취소] ${params.decision.reason}`,
+      revokedNoticeNos: affectedNotices.map((n) => n.noticeNo).join(", "),
+    },
+  ];
+  const fileSha256 = createHash("sha256")
+    .update(JSON.stringify(snapshotRows))
+    .digest("hex");
+
+  const revocationNotice = await tx.releaseNotice.create({
+    data: {
+      noticeNo,
+      noticeKind: "REVOCATION",
+      manufacturerCode: params.lot.manufacturerCode,
+      lotCount: 1,
+      lotIdsJson: [params.lot.id],
+      revokedNoticeIdsJson: affectedNotices.map((n) => n.id),
+      snapshotRowsJson: snapshotRows as unknown as Prisma.InputJsonValue,
+      fileName,
+      fileSha256,
+      generatedBy: params.actor,
+      note: `대상 통보: ${affectedNotices.map((n) => n.noticeNo).join(", ")} / 사유: ${params.decision.reason}`,
+    },
+  });
+
+  return {
+    affectedNotices: affectedNotices.map((n) => ({
+      id: n.id,
+      noticeNo: n.noticeNo,
+      fileName: n.fileName,
+      generatedAt: n.generatedAt.toISOString(),
+    })),
+    revocationNotice: {
+      id: revocationNotice.id,
+      noticeNo: revocationNotice.noticeNo,
+      noticeKind: revocationNotice.noticeKind,
+      fileName: revocationNotice.fileName,
+      generatedAt: revocationNotice.generatedAt.toISOString(),
+      downloadUrl: `/api/m7/release-notices?downloadId=${revocationNotice.id}`,
+    },
+  };
 }
 
 export interface GateBlockedLine {
@@ -197,7 +352,6 @@ export async function evaluateShipmentBatchReleaseGate(
     return null;
   }
 
-  // Resolve missing lotIds on-the-fly for legacy/existing lines that have lotNo + ecountItemCode
   const lotIdsToLock = new Set<string>();
   const resolvedLotIdByLineId = new Map<string, string | null>();
   for (const line of batch.lines) {
@@ -229,13 +383,11 @@ export async function evaluateShipmentBatchReleaseGate(
 
   const sortedLotIds = [...lotIdsToLock].sort();
   if (sortedLotIds.length > 0) {
-    // Acquire deterministic row-level lock on every Lot before reading latest decisions
     await tx.$queryRaw`
       SELECT id FROM "Lot" WHERE id = ANY(${sortedLotIds}::text[]) ORDER BY id FOR UPDATE
     `;
   }
 
-  // Load productionOrderNos for trace keys
   const poIds = [...new Set(batch.lines.map((l) => l.productionOrderId).filter(Boolean) as string[])];
   const prodOrders = poIds.length
     ? await tx.productionOrder.findMany({
@@ -335,7 +487,6 @@ export async function evaluateShipmentBatchReleaseGate(
       continue;
     }
 
-    // G-2 / G-3: Check UnreleasedShipmentIncident status
     if (line.unreleasedIncident) {
       if (line.unreleasedIncident.status === "OPEN") {
         blockedLines.push({
@@ -346,7 +497,7 @@ export async function evaluateShipmentBatchReleaseGate(
           lotNo: lot.normalizedLotNo,
           lotId: lot.id,
           reasonCode: "UNRESOLVED_INCIDENT",
-          message: `${line.lineNo}행: 무판정 출하 사건(${line.unreleasedIncident.incidentCode})의 사후 처리 사유 기록이 필요합니다.`,
+          message: `${line.lineNo}행: 무판정 출하 사건(${line.unreleasedIncident.incidentCode}${line.unreleasedIncident.sameDayRelease ? " · 당일 허가" : ""})의 사후 처리 사유 기록이 필요합니다.`,
         });
         continue;
       }

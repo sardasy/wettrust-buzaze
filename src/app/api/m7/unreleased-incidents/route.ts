@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
 export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const url = new URL(req.url);
     const status = url.searchParams.get("status")?.trim();
@@ -45,6 +48,7 @@ export async function GET(req: Request) {
         qty: Number(i.qty),
         shipDate: i.shipDate.toISOString().slice(0, 10),
         releasedAt: i.releasedAt?.toISOString() ?? null,
+        sameDayRelease: i.sameDayRelease,
         latestDecision: i.lot?.decisions[0]?.decision ?? null,
         status: i.status,
         resolutionNote: i.resolutionNote,

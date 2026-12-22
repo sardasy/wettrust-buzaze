@@ -1,14 +1,18 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { computeCompletedQtyByLotIds } from "@/modules/m7/release/infra/service";
 
 /**
  * M-6: 실제 누락된 기록(gaps)만 반환한다. 미구현 단계(implemented: false)는 여기에 섞지 않는다.
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const { id: lotId } = await context.params;
     const lot = await prisma.lot.findUnique({
@@ -61,8 +65,9 @@ export async function GET(
       });
     }
 
+    const completedMap = await computeCompletedQtyByLotIds(prisma, [lot.id]);
     const totalShippedQty = lot.shipmentLines.reduce((s, l) => s + Number(l.qty), 0);
-    const totalCompletedQty = Number(lot.totalCompletedQty);
+    const totalCompletedQty = completedMap.get(lot.id) ?? 0;
     if (totalCompletedQty > 0 && totalShippedQty > totalCompletedQty) {
       gaps.push({
         code: "SHIPPED_EXCEEDS_COMPLETED",

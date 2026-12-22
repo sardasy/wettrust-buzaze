@@ -7,6 +7,7 @@ import {
 } from "@/modules/m7/planning-app/infra/ecount-logistics-export";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { evaluateShipmentBatchReleaseGate } from "@/modules/m7/release/infra/service";
+import { formatRemarkWithTraceKey } from "@/modules/m7/release/rules";
 
 async function handleExport(
   req: Request,
@@ -176,11 +177,8 @@ async function handleExport(
             bomBaseQty: bomBaseQtyByCode.get(code) ?? null,
           });
 
-          // M-5 / AC-12: 비고(23열)에 ECOUNT 역추적 키 SCM:{PO}:{LOT}:{lineKey} 기록
-          const existingNote = (l.note ?? "").trim();
-          const combinedNote = existingNote
-            ? `${existingNote} | ${passInfo.traceKey}`
-            : passInfo.traceKey;
+          // M-5 / P2-7 / AC-12: 비고(23열, 100자)에서 추적 키 길이를 먼저 확보
+          const combinedNote = formatRemarkWithTraceKey(l.note, passInfo.traceKey, 100);
 
           return {
             shipDate: l.shipDate.toISOString().slice(0, 10),

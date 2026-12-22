@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { computeCompletedQtyByLotIds } from "@/modules/m7/release/infra/service";
 import { UNIMPLEMENTED_TRACE_STAGES } from "@/modules/m7/release/rules";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const { id: lotId } = await context.params;
     const lot = await prisma.lot.findUnique({
@@ -37,11 +41,17 @@ export async function GET(
       );
     }
 
-    const [completions, qaRecords, notices] = await Promise.all([
+    const [completions, qaRecords, notices, completedMap] = await Promise.all([
       prisma.productionCompletion.findMany({
         where: {
-          lotNo: { equals: lot.normalizedLotNo, mode: "insensitive" },
-          poLine: { finishedItemId: lot.itemCode },
+          OR: [
+            { lotId: lot.id },
+            {
+              lotId: null,
+              lotNo: { equals: lot.normalizedLotNo, mode: "insensitive" },
+              poLine: { finishedItemId: lot.itemCode },
+            },
+          ],
         },
         include: {
           poLine: {
@@ -69,6 +79,7 @@ export async function GET(
         where: { manufacturerCode: lot.manufacturerCode },
         orderBy: { generatedAt: "asc" },
       }),
+      computeCompletedQtyByLotIds(prisma, [lot.id]),
     ]);
 
     const matchingNotices = notices.filter(
@@ -77,7 +88,7 @@ export async function GET(
 
     const latestDecision = lot.decisions[lot.decisions.length - 1] ?? null;
     const totalShippedQty = lot.shipmentLines.reduce((s, l) => s + Number(l.qty), 0);
-    const totalCompletedQty = Number(lot.totalCompletedQty);
+    const totalCompletedQty = completedMap.get(lot.id) ?? 0;
 
     return NextResponse.json({
       lot: {

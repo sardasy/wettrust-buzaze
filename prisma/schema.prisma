@@ -955,14 +955,17 @@ model ProductionCompletion {
   cumulativeQty Int
   completedOn   DateTime             @db.Date
   lotNo         String?
+  lotId         String?
   sourceKey     String               @unique
   reversalOfId  String?              @unique
   enteredBy     String
   enteredAt     DateTime             @default(now())
   poLine        ProductionOrderLine  @relation(fields: [poLineId], references: [id])
+  lot           Lot?                 @relation(fields: [lotId], references: [id], onDelete: Restrict)
   postings      ConsumptionPosting[]
 
   @@unique([poLineId, seq])
+  @@index([lotId])
 }
 
 enum SnapshotStatus {
@@ -1309,11 +1312,11 @@ model Lot {
   itemCode           String
   rawLotNo           String
   normalizedLotNo    String
-  totalCompletedQty  Decimal                      @default(0) @db.Decimal(18, 3)
   leadingZeroWarning Boolean                      @default(false)
   createdBy          String
   createdAt          DateTime                     @default(now())
   updatedAt          DateTime                     @updatedAt
+  completions        ProductionCompletion[]
   evidences          LotEvidence[]
   decisions          ReleaseDecision[]
   shipmentLines      ShipmentLine[]
@@ -1325,16 +1328,18 @@ model Lot {
 }
 
 model LotEvidence {
-  id           String          @id @default(cuid())
-  lotId        String
-  evidenceType LotEvidenceType @default(COA)
-  fileName     String
-  fileSha256   String
-  fileSize     Int             @default(0)
-  note         String?
-  uploadedBy   String
-  uploadedAt   DateTime        @default(now())
-  lot          Lot             @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  id                String          @id @default(cuid())
+  lotId             String
+  evidenceType      LotEvidenceType @default(COA)
+  fileName          String
+  fileSha256        String
+  fileSize          Int             @default(0)
+  storagePath       String?
+  fileContentBase64 String?
+  note              String?
+  uploadedBy        String
+  uploadedAt        DateTime        @default(now())
+  lot               Lot             @relation(fields: [lotId], references: [id], onDelete: Restrict)
 
   @@index([lotId, uploadedAt])
 }
@@ -1348,6 +1353,7 @@ model ReleaseDecision {
   decidedByName   String
   reauthenticated Boolean               @default(false)
   evidenceCount   Int                   @default(0)
+  evidenceIdsJson Json                  @default("[]")
   decidedAt       DateTime              @default(now())
   lot             Lot                   @relation(fields: [lotId], references: [id], onDelete: Restrict)
   exportLines     ShipmentExportLine[]
@@ -1356,18 +1362,21 @@ model ReleaseDecision {
 }
 
 model ReleaseNotice {
-  id               String    @id @default(cuid())
-  noticeNo         String    @unique
-  manufacturerCode String
-  lotCount         Int
-  lotIdsJson       Json
-  fileName         String
-  fileSha256       String
-  generatedBy      String
-  generatedAt      DateTime  @default(now())
-  sentAt           DateTime?
-  sentBy           String?
-  note             String?
+  id                   String    @id @default(cuid())
+  noticeNo             String    @unique
+  noticeKind           String    @default("RELEASE")
+  manufacturerCode     String
+  lotCount             Int
+  lotIdsJson           Json
+  revokedNoticeIdsJson Json      @default("[]")
+  snapshotRowsJson     Json      @default("[]")
+  fileName             String
+  fileSha256           String
+  generatedBy          String
+  generatedAt          DateTime  @default(now())
+  sentAt               DateTime?
+  sentBy               String?
+  note                 String?
 }
 
 model UnreleasedShipmentIncident {
@@ -1382,6 +1391,7 @@ model UnreleasedShipmentIncident {
   qty              Decimal                  @db.Decimal(18, 3)
   shipDate         DateTime                 @db.Date
   releasedAt       DateTime?
+  sameDayRelease   Boolean                  @default(false)
   status           UnreleasedIncidentStatus @default(OPEN)
   resolutionNote   String?
   resolvedBy       String?

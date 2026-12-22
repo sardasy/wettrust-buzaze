@@ -89,6 +89,28 @@ export function parseEcountTraceKey(text: string): ParsedEcountTraceKey | null {
   };
 }
 
+/**
+ * P2-7: 적요(비고 23열, 최대 100자)에서 추적 키 길이를 먼저 확보한다.
+ * 기존 비고가 길면 기존 비고를 줄이고, 추적 키는 절대 잘리지 않게 유지한다.
+ */
+export function formatRemarkWithTraceKey(
+  existingNote: string | null | undefined,
+  traceKey: string,
+  maxLen = 100
+): string {
+  const key = traceKey.trim();
+  const note = (existingNote ?? "").trim();
+  if (!note) return key.slice(0, maxLen);
+  const sep = " | ";
+  const availableForNote = maxLen - key.length - sep.length;
+  if (availableForNote <= 0) {
+    return key.slice(0, maxLen);
+  }
+  const trimmedNote =
+    note.length > availableForNote ? note.slice(0, availableForNote) : note;
+  return `${trimmedNote}${sep}${key}`;
+}
+
 export class ReleaseRuleError extends Error {
   constructor(
     public readonly code: string,

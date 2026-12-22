@@ -42,6 +42,9 @@ function toOptInt(v: unknown): number | null {
 }
 
 export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const url = new URL(req.url);
     const statusParam = url.searchParams.get("status")?.trim();

@@ -7,7 +7,10 @@ import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/in
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 // GET /api/m7/stock/import -> 최근 현재고 스냅숏 요약
-export async function GET() {
+export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const latest = await prisma.stockSnapshotImport.findFirst({
       orderBy: { asOf: "desc" },

@@ -10,7 +10,10 @@ import {
   createM7SessionToken,
   M7_SESSION_COOKIE,
 } from "@/lib/m7-session";
-import { parseEcountTraceKey } from "@/modules/m7/release/rules";
+import {
+  formatRemarkWithTraceKey,
+  parseEcountTraceKey,
+} from "@/modules/m7/release/rules";
 
 const baseUrl = process.env.M7_TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 const schema = `wp08a_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -177,6 +180,7 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
     expect(lotRes.status).toBe(201);
     const { lot } = await lotRes.json();
 
+    let evidenceId: string | null = null;
     if (params.withEvidence !== false) {
       const evRes = await evidenceRoute.POST(
         authed(`http://localhost/api/m7/lots/${lot.id}/evidence`, {
@@ -184,13 +188,15 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             fileName: `COA_${params.lotNo}.pdf`,
-            contentText: `COA-DATA-${params.lotNo}`,
+            contentBase64: Buffer.from(`COA-DATA-${params.lotNo}`).toString("base64"),
+            storagePath: `/nas/qa/COA_${params.lotNo}.pdf`,
             evidenceType: "COA",
           }),
         }),
         { params: Promise.resolve({ id: lot.id }) }
       );
       expect(evRes.status).toBe(201);
+      evidenceId = (await evRes.json()).evidence.id;
     }
 
     let decisionRecord = null;
@@ -212,7 +218,7 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
       decisionRecord = (await decRes.json()).decision;
     }
 
-    return { lot, decision: decisionRecord };
+    return { lot, decision: decisionRecord, evidenceId };
   }
 
   it("[AC-09 · M-1 · 재인증] 증빙 없는 PASS 거부(400), 비밀번호 미입력 거부(401), 증빙 첨부 후 PASS 성공", async () => {
@@ -255,14 +261,27 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
     expect(noEv.status).toBe(400);
     expect((await noEv.json()).code).toBe("EVIDENCE_REQUIRED");
 
-    // Upload COA evidence -> server computes SHA-256 -> PASS succeeds
+    // P1-4: Evidence without binary OR NAS path rejected (400 EVIDENCE_SOURCE_REQUIRED)
+    const noSourceEv = await evidenceRoute.POST(
+      authed(`http://localhost/api/m7/lots/${lot.id}/evidence`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: "COA_EMPTY.pdf", evidenceType: "COA" }),
+      }),
+      { params: Promise.resolve({ id: lot.id }) }
+    );
+    expect(noSourceEv.status).toBe(400);
+    expect((await noSourceEv.json()).code).toBe("EVIDENCE_SOURCE_REQUIRED");
+
+    // Upload COA evidence with binary + NAS path -> server computes SHA-256 -> PASS succeeds
     const evRes = await evidenceRoute.POST(
       authed(`http://localhost/api/m7/lots/${lot.id}/evidence`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           fileName: "COA_AC09.pdf",
-          contentText: "COA-BINARY-AC09",
+          contentBase64: Buffer.from("COA-BINARY-AC09").toString("base64"),
+          storagePath: "/nas/qa/COA_AC09.pdf",
           evidenceType: "COA",
         }),
       }),
@@ -286,6 +305,9 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
       { params: Promise.resolve({ id: lot.id }) }
     );
     expect(ok.status).toBe(201);
+    const okJson = await ok.json();
+    // P1-4: ReleaseDecision records exact evidence IDs used
+    expect(okJson.decision.evidenceIdsJson).toEqual([evJson.evidence.id]);
   });
 
   it("[AC-10 · M-2] ReleaseDecision SQL UPDATE/DELETE는 DB 트리거가 직접 거부한다", async () => {
@@ -369,24 +391,29 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
     await createLotWithEvidenceAndDecision({ lotNo: "LOT-HOLD-1", decision: "HOLD" });
     await createLotWithEvidenceAndDecision({ lotNo: "LOT-FAIL-1", decision: "FAIL" });
 
-    // G-1: 출하 허가 LOT 목록 생성 — PASS LOT만 포함
+    // G-1 + P1-3: 출하일(2026-12-21) 이전에 발급된 출하 허가 통보 -> PASS LOT는 사건 없이 통과
     const noticeRes = await noticesRoute.POST(
       authed("http://localhost/api/m7/release-notices", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ manufacturerCode: "DIA", markSent: true }),
+        body: JSON.stringify({
+          manufacturerCode: "DIA",
+          markSent: true,
+          issuedAt: "2026-12-20T01:00:00.000Z",
+        }),
       })
     );
     expect(noticeRes.status).toBe(201);
     const noticeJson = await noticeRes.json();
     expect(noticeJson.notice.lotCount).toBeGreaterThanOrEqual(1);
 
-    // 5 shipment rows: 2 PASS (LOT-PASS-1), 1 HOLD, 1 FAIL, 1 unlinked (no LOT)
+    // 5 shipment rows: 2 PASS (LOT-PASS-1, with 120-char long note for P2-7), 1 HOLD, 1 FAIL, 1 unlinked
+    const longNote = "매우긴기존비고내용".repeat(12); // >100 chars
     const file = await makeXlsxFile(
       "출하보고",
       [
         ["출하일", "거래처", "주문번호", "품목코드", "품목명", "수량", "LOT", "비고"],
-        ["2026-12-21", "㈜노블스", "PO-MIX-01", "MKRIA00601A0", "INCLEAR VA 6P", 960, "LOT-PASS-1", "1차"],
+        ["2026-12-21", "㈜노블스", "PO-MIX-01", "MKRIA00601A0", "INCLEAR VA 6P", 960, "LOT-PASS-1", longNote],
         ["2026-12-21", "㈜노블스", "PO-MIX-01", "MKRIA00601A0", "INCLEAR VA 6P", 1920, "LOT-PASS-1", "2차"],
         ["2026-12-21", "㈜노블스", "PO-MIX-01", "MKRIA00601A0", "INCLEAR VA 6P", 480, "LOT-HOLD-1", "보류"],
         ["2026-12-21", "㈜노블스", "PO-MIX-01", "MKRIA00601A0", "INCLEAR VA 6P", 240, "LOT-FAIL-1", "불합격"],
@@ -503,7 +530,11 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
       authed(`http://localhost/api/m7/lots/${inc.lotId}/evidence`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fileName: "COA_AC11.pdf", contentText: "AC11", evidenceType: "COA" }),
+        body: JSON.stringify({
+          fileName: "COA_AC11.pdf",
+          storagePath: "/nas/qa/COA_AC11.pdf",
+          evidenceType: "COA",
+        }),
       }),
       { params: Promise.resolve({ id: inc.lotId }) }
     );
@@ -580,6 +611,16 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
         lotNo,
         decision: "PASS",
       });
+      await noticesRoute.POST(
+        authed("http://localhost/api/m7/release-notices", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            manufacturerCode: "DIA",
+            issuedAt: "2026-12-20T01:00:00.000Z",
+          }),
+        })
+      );
 
       const file = await makeXlsxFile(
         "출하보고",
@@ -641,7 +682,129 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
     }
   }, 60000);
 
-  it("[M-3 · M-4] 앞자리 0 LOT는 합치지 않고 경고, 분할 완료 수량 누적, 출하 수량 초과 경고", async () => {
+  it("[P1-1 · P1-3 · P1-5 · P1-6 · P2-7 · P2-8] 원본 통보 재다운로드+취소통보, 당일허가 사건, 완료 역분개 동적 계산, 미인증 401, 적요 추적키 보존", async () => {
+    // P1-6: Unauthenticated GET on all WP-08A routes returns 401
+    expect((await lotsRoute.GET(new Request("http://localhost/api/m7/lots"))).status).toBe(401);
+    expect((await noticesRoute.GET(new Request("http://localhost/api/m7/release-notices"))).status).toBe(401);
+    expect((await incidentsRoute.GET(new Request("http://localhost/api/m7/unreleased-incidents"))).status).toBe(401);
+
+    // P2-7: Long note never truncates trace key
+    const formatted = formatRemarkWithTraceKey("가".repeat(120), "SCM:PO-1:LOT-1:abcdef123456", 100);
+    expect(formatted.length).toBeLessThanOrEqual(100);
+    expect(parseEcountTraceKey(formatted)?.raw).toBe("SCM:PO-1:LOT-1:abcdef123456");
+
+    // P1-1: Issue RELEASE notice -> transition PASS to HOLD ->
+    // 1) Re-downloading original notice still has frozen PASS snapshot
+    // 2) HOLD returns affectedNotices + auto-creates REVOCATION notice
+    const { lot: revLot } = await createLotWithEvidenceAndDecision({
+      lotNo: "LOT-P11-REVOKE",
+      decision: "PASS",
+    });
+    const relRes = await noticesRoute.POST(
+      authed("http://localhost/api/m7/release-notices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          manufacturerCode: "DIA",
+          issuedAt: "2026-12-21T01:00:00.000Z",
+        }),
+      })
+    );
+    expect(relRes.status).toBe(201);
+    const relNotice = (await relRes.json()).notice;
+
+    // P1-3: Same-day shipment (2026-12-21 === notice date 2026-12-21 KST) opens incident with sameDayRelease: true
+    const sameDayFile = await makeXlsxFile(
+      "출하보고",
+      [
+        ["출하일", "거래처", "주문번호", "품목코드", "품목명", "수량", "LOT"],
+        ["2026-12-21", "㈜노블스", "PO-SAMEDAY", "MKRIA00601A0", "INCLEAR VA 6P", 96, "LOT-P11-REVOKE"],
+      ],
+      "p13_sameday.xlsx"
+    );
+    const fdSame = new FormData();
+    fdSame.append("file", sameDayFile);
+    fdSame.append("manufacturerCode", "DIA");
+    const sameRes = await shipmentsRoute.POST(
+      authed("http://localhost/api/m7/shipments", { method: "POST", body: fdSame })
+    );
+    expect(sameRes.status).toBe(201);
+    const sameJson = await sameRes.json();
+    expect(sameJson.incidentsCreated.length).toBe(1);
+    expect(sameJson.incidentsCreated[0].sameDayRelease).toBe(true);
+
+    // Transition PASS -> HOLD -> triggers REVOCATION notice
+    const holdRes = await decisionsRoute.POST(
+      authed(`http://localhost/api/m7/lots/${revLot.id}/decisions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision: "HOLD",
+          decidedByName: "오혁진",
+          reason: "사후 안정성 이상",
+          password: MASTER_PASS,
+        }),
+      }),
+      { params: Promise.resolve({ id: revLot.id }) }
+    );
+    expect(holdRes.status).toBe(201);
+    const holdJson = await holdRes.json();
+    expect(holdJson.affectedNotices.some((n: { id: string }) => n.id === relNotice.id)).toBe(true);
+    expect(holdJson.revocationNotice).not.toBeNull();
+    expect(holdJson.revocationNotice.noticeKind).toBe("REVOCATION");
+
+    // Re-download original RELEASE notice -> still contains frozen LOT-P11-REVOKE!
+    const redlRes = await noticesRoute.GET(
+      authed(`http://localhost/api/m7/release-notices?downloadId=${relNotice.id}`)
+    );
+    expect(redlRes.status).toBe(200);
+    const wbOrig = new ExcelJS.Workbook();
+    await wbOrig.xlsx.load(
+      Buffer.from(await redlRes.arrayBuffer()) as unknown as Parameters<typeof wbOrig.xlsx.load>[0]
+    );
+    const allCellsOrig = wbOrig.worksheets[0]
+      .getSheetValues()
+      .flat()
+      .map((v) => String(v ?? ""));
+    expect(allCellsOrig).toContain("LOT-P11-REVOKE");
+
+    // Download REVOCATION notice -> contains LOT-P11-REVOKE and original notice number!
+    const revDlRes = await noticesRoute.GET(
+      authed(`http://localhost/api/m7/release-notices?downloadId=${holdJson.revocationNotice.id}`)
+    );
+    expect(revDlRes.status).toBe(200);
+    const wbRev = new ExcelJS.Workbook();
+    await wbRev.xlsx.load(
+      Buffer.from(await revDlRes.arrayBuffer()) as unknown as Parameters<typeof wbRev.xlsx.load>[0]
+    );
+    expect(wbRev.worksheets[0].name).toBe("출하허가취소통보");
+    const allCellsRev = wbRev.worksheets[0]
+      .getSheetValues()
+      .flat()
+      .map((v) => String(v ?? ""));
+    expect(allCellsRev).toContain("LOT-P11-REVOKE");
+    expect(allCellsRev.some((c) => c.includes(relNotice.noticeNo))).toBe(true);
+
+    // P1-5 + P2-8: Completed qty computed dynamically from ProductionCompletion (including reversals)
+    const dia = await db.manufacturer.findFirstOrThrow({ where: { code: "DIA" } });
+    const po = await db.productionOrder.create({
+      data: {
+        orderNo: "PO-P15-TEST",
+        manufacturerId: dia.id,
+        orderedOn: new Date("2026-12-20T00:00:00.000Z"),
+        createdBy: "qa-master",
+      },
+    });
+    const poLine = await db.productionOrderLine.create({
+      data: {
+        orderId: po.id,
+        lineNo: 1,
+        finishedItemId: "MKRIA01201A0",
+        orderQty: 500,
+        dueDate: new Date("2026-12-30T00:00:00.000Z"),
+        status: "DRAFT",
+      },
+    });
     const r1 = await lotsRoute.POST(
       authed("http://localhost/api/m7/lots", {
         method: "POST",
@@ -650,27 +813,55 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
           manufacturerCode: "DIA",
           itemCode: "MKRIA01201A0",
           lotNo: "00123",
-          completedQty: 100,
         }),
       })
     );
-    expect(r1.status).toBe(201);
+    const lot00123 = (await r1.json()).lot;
 
-    // Split completion on same LOT (with spaces) accumulates totalCompletedQty -> 250
-    const r1b = await lotsRoute.POST(
-      authed("http://localhost/api/m7/lots", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          manufacturerCode: "DIA",
-          itemCode: "MKRIA01201A0",
-          lotNo: " 00123 ",
-          completedQty: 150,
-        }),
-      })
-    );
-    expect(r1b.status).toBe(201);
-    expect((await r1b.json()).lot.totalCompletedQty).toBe(250);
+    // Insert +100, +150, reversal -50 directly linked via lotId -> net completed = 200
+    await db.productionCompletion.create({
+      data: {
+        poLineId: poLine.id,
+        seq: 1,
+        qty: 100,
+        cumulativeQty: 100,
+        completedOn: new Date("2026-12-20T00:00:00.000Z"),
+        lotNo: "00123",
+        lotId: lot00123.id,
+        sourceKey: "p15-c1",
+        enteredBy: "qa-master",
+      },
+    });
+    await db.productionCompletion.create({
+      data: {
+        poLineId: poLine.id,
+        seq: 2,
+        qty: 150,
+        cumulativeQty: 250,
+        completedOn: new Date("2026-12-20T00:00:00.000Z"),
+        lotNo: "00123",
+        lotId: lot00123.id,
+        sourceKey: "p15-c2",
+        enteredBy: "qa-master",
+      },
+    });
+    await db.productionCompletion.create({
+      data: {
+        poLineId: poLine.id,
+        seq: 3,
+        qty: -50,
+        cumulativeQty: 200,
+        completedOn: new Date("2026-12-20T00:00:00.000Z"),
+        lotNo: "00123",
+        lotId: lot00123.id,
+        sourceKey: "p15-c3-rev",
+        enteredBy: "qa-master",
+      },
+    });
+
+    const listRes = await lotsRoute.GET(authed("http://localhost/api/m7/lots?q=00123"));
+    const listed = (await listRes.json()).lots.find((x: { id: string }) => x.id === lot00123.id);
+    expect(listed.totalCompletedQty).toBe(200);
 
     // Leading-zero variant "123" is NOT merged, emits warning!
     const r2 = await lotsRoute.POST(
@@ -681,7 +872,6 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
           manufacturerCode: "DIA",
           itemCode: "MKRIA01201A0",
           lotNo: "123",
-          completedQty: 50,
         }),
       })
     );
@@ -690,12 +880,12 @@ describe.skipIf(!baseUrl)("WP-08A 시장출하 판정과 LOT 추적 PostgreSQL �
     expect(j2.lot.normalizedLotNo).toBe("123");
     expect(j2.warnings.length).toBeGreaterThan(0);
 
-    // M-4: Ship 300 > completed 250 on "00123" -> warning!
+    // M-4: Ship 250 > dynamic net completed 200 on "00123" -> warning!
     const file = await makeXlsxFile(
       "출하보고",
       [
         ["출하일", "거래처", "주문번호", "품목코드", "품목명", "수량", "LOT"],
-        ["2026-12-21", "㈜노블스", "PO-M4", "MKRIA01201A0", "INCLEAR VA 12P", 300, "00123"],
+        ["2026-12-21", "㈜노블스", "PO-M4", "MKRIA01201A0", "INCLEAR VA 12P", 250, "00123"],
       ],
       "m4_exceed.xlsx"
     );

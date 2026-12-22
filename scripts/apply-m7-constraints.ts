@@ -35,16 +35,15 @@ async function main() {
 
       DROP TRIGGER IF EXISTS completion_append_only ON "ProductionCompletion";
       DROP TRIGGER IF EXISTS requirement_line_lock ON "RequirementLine";
-      DROP FUNCTION IF EXISTS append_only();
-
-      DROP TRIGGER IF EXISTS posting_append_only ON "ConsumptionPosting";
-      DROP FUNCTION IF EXISTS posting_append_only();
-
       DROP TRIGGER IF EXISTS release_decision_append_only ON "ReleaseDecision";
       DROP TRIGGER IF EXISTS lot_evidence_append_only ON "LotEvidence";
       DROP TRIGGER IF EXISTS shipment_export_log_append_only ON "ShipmentExportLog";
       DROP TRIGGER IF EXISTS shipment_export_line_append_only ON "ShipmentExportLine";
       DROP TRIGGER IF EXISTS shipment_batch_split_log_append_only ON "ShipmentBatchSplitLog";
+      DROP FUNCTION IF EXISTS append_only();
+
+      DROP TRIGGER IF EXISTS posting_append_only ON "ConsumptionPosting";
+      DROP FUNCTION IF EXISTS posting_append_only();
 
       ALTER TABLE "ProductionCompletion" DROP CONSTRAINT IF EXISTS completion_cumulative_nonneg;
       ALTER TABLE "ProductionCompletion" DROP CONSTRAINT IF EXISTS completion_qty_nonzero;

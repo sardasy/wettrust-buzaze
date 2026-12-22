@@ -3,48 +3,76 @@ import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import {
+  computeCompletedQtyByLotIds,
+  type ReleaseNoticeSnapshotRow,
+} from "@/modules/m7/release/infra/service";
 
-async function buildReleaseNoticeWorkbook(params: {
-  noticeNo: string;
-  manufacturerCode: string;
-  rows: Array<{
-    itemCode: string;
-    normalizedLotNo: string;
-    totalCompletedQty: number;
-    decidedAt: string;
-    decidedByName: string;
-    reason: string;
-  }>;
+async function buildNoticeWorkbookFromSnapshot(params: {
+  noticeKind: string;
+  rows: ReleaseNoticeSnapshotRow[];
 }): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet("출하가능LOT목록");
-  ws.addRow([
-    "허가통보번호",
-    "제조소",
-    "품목코드",
-    "LOT 번호",
-    "생산완료수량",
-    "시장출하 판정일시",
-    "판정자",
-    "판정 사유",
-  ]);
+  const isRevocation = params.noticeKind === "REVOCATION";
+  const ws = wb.addWorksheet(isRevocation ? "출하허가취소통보" : "출하가능LOT목록");
+  ws.addRow(
+    isRevocation
+      ? [
+          "취소통보번호",
+          "제조소",
+          "품목코드",
+          "취소 LOT 번호",
+          "생산완료수량",
+          "취소(HOLD/FAIL) 일시",
+          "판정자",
+          "취소 사유",
+          "영향 기존 허가통보번호",
+        ]
+      : [
+          "허가통보번호",
+          "제조소",
+          "품목코드",
+          "LOT 번호",
+          "생산완료수량",
+          "시장출하 판정일시",
+          "판정자",
+          "판정 사유",
+        ]
+  );
   ws.getRow(1).font = { bold: true };
   for (const r of params.rows) {
-    ws.addRow([
-      params.noticeNo,
-      params.manufacturerCode,
-      r.itemCode,
-      r.normalizedLotNo,
-      r.totalCompletedQty,
-      r.decidedAt,
-      r.decidedByName,
-      r.reason,
-    ]);
+    ws.addRow(
+      isRevocation
+        ? [
+            r.noticeNo,
+            r.manufacturerCode,
+            r.itemCode,
+            r.normalizedLotNo,
+            r.totalCompletedQty,
+            r.decidedAt,
+            r.decidedByName,
+            r.reason,
+            r.revokedNoticeNos ?? "",
+          ]
+        : [
+            r.noticeNo,
+            r.manufacturerCode,
+            r.itemCode,
+            r.normalizedLotNo,
+            r.totalCompletedQty,
+            r.decidedAt,
+            r.decidedByName,
+            r.reason,
+          ]
+    );
   }
   return new Uint8Array((await wb.xlsx.writeBuffer()) as ArrayBuffer);
 }
 
 export async function GET(req: Request) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
+
   try {
     const url = new URL(req.url);
     const downloadId = url.searchParams.get("downloadId")?.trim();
@@ -58,27 +86,13 @@ export async function GET(req: Request) {
           { status: 404 }
         );
       }
-      const lotIds = Array.isArray(notice.lotIdsJson)
-        ? (notice.lotIdsJson as string[])
+      // P1-1: 재다운로드 시 현재 DB 상태를 다시 읽지 않고, 발급 당시 고정된 원본 스냅숏을 그대로 내려준다.
+      const snapshotRows = Array.isArray(notice.snapshotRowsJson)
+        ? (notice.snapshotRowsJson as unknown as ReleaseNoticeSnapshotRow[])
         : [];
-      const lots = await prisma.lot.findMany({
-        where: { id: { in: lotIds } },
-        include: {
-          decisions: { orderBy: [{ decidedAt: "desc" }, { id: "desc" }], take: 1 },
-        },
-        orderBy: [{ itemCode: "asc" }, { normalizedLotNo: "asc" }],
-      });
-      const bytes = await buildReleaseNoticeWorkbook({
-        noticeNo: notice.noticeNo,
-        manufacturerCode: notice.manufacturerCode,
-        rows: lots.map((l) => ({
-          itemCode: l.itemCode,
-          normalizedLotNo: l.normalizedLotNo,
-          totalCompletedQty: Number(l.totalCompletedQty),
-          decidedAt: l.decisions[0]?.decidedAt.toISOString() ?? "",
-          decidedByName: l.decisions[0]?.decidedByName ?? "",
-          reason: l.decisions[0]?.reason ?? "",
-        })),
+      const bytes = await buildNoticeWorkbookFromSnapshot({
+        noticeKind: notice.noticeKind,
+        rows: snapshotRows,
       });
       return new NextResponse(Buffer.from(bytes), {
         status: 200,
@@ -115,6 +129,7 @@ export async function POST(req: Request) {
       manufacturerCode?: string;
       markSent?: boolean;
       note?: string | null;
+      issuedAt?: string; // optional ISO timestamp for backdated/test scenarios
     };
     const manufacturerCode = (body.manufacturerCode ?? "").trim();
     if (!manufacturerCode || manufacturerCode === "SEJONG") {
@@ -143,6 +158,11 @@ export async function POST(req: Request) {
       );
     }
 
+    const completedMap = await computeCompletedQtyByLotIds(
+      prisma,
+      passLots.map((l) => l.id)
+    );
+
     const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     const suffix = createHash("sha256")
       .update(`${manufacturerCode}:${Date.now()}:${passLots.map((l) => l.id).join(",")}`)
@@ -152,30 +172,41 @@ export async function POST(req: Request) {
     const noticeNo = `REL-${dateTag}-${suffix}`;
     const fileName = `출하가능LOT목록_${manufacturerCode}_${noticeNo}.xlsx`;
 
-    const bytes = await buildReleaseNoticeWorkbook({
+    const snapshotRows: ReleaseNoticeSnapshotRow[] = passLots.map((l) => ({
       noticeNo,
+      noticeKind: "RELEASE",
       manufacturerCode,
-      rows: passLots.map((l) => ({
-        itemCode: l.itemCode,
-        normalizedLotNo: l.normalizedLotNo,
-        totalCompletedQty: Number(l.totalCompletedQty),
-        decidedAt: l.decisions[0]!.decidedAt.toISOString(),
-        decidedByName: l.decisions[0]!.decidedByName,
-        reason: l.decisions[0]!.reason,
-      })),
+      itemCode: l.itemCode,
+      normalizedLotNo: l.normalizedLotNo,
+      totalCompletedQty: completedMap.get(l.id) ?? 0,
+      decidedAt: l.decisions[0]!.decidedAt.toISOString(),
+      decidedByName: l.decisions[0]!.decidedByName,
+      reason: l.decisions[0]!.reason,
+    }));
+
+    const bytes = await buildNoticeWorkbookFromSnapshot({
+      noticeKind: "RELEASE",
+      rows: snapshotRows,
     });
     const fileSha256 = createHash("sha256").update(bytes).digest("hex");
 
-    const now = new Date();
+    const now =
+      body.issuedAt && !Number.isNaN(Date.parse(body.issuedAt))
+        ? new Date(body.issuedAt)
+        : new Date();
     const notice = await prisma.releaseNotice.create({
       data: {
         noticeNo,
+        noticeKind: "RELEASE",
         manufacturerCode,
         lotCount: passLots.length,
         lotIdsJson: passLots.map((l) => l.id),
+        revokedNoticeIdsJson: [],
+        snapshotRowsJson: snapshotRows as unknown as object[],
         fileName,
         fileSha256,
         generatedBy: user,
+        generatedAt: now,
         sentAt: body.markSent ? now : null,
         sentBy: body.markSent ? user : null,
         note: body.note?.trim() || null,

@@ -43,6 +43,7 @@ interface IncidentSummary {
   customerName: string;
   qty: number;
   shipDate: string;
+  sameDayRelease?: boolean;
   latestDecision: string | null;
   status: string;
   resolutionNote: string | null;
@@ -89,6 +90,10 @@ export function MarketReleaseWorkbench() {
   const [affectedExports, setAffectedExports] = useState<
     Array<{ fileName: string; batchId: string; exportedAt: string; traceKey: string }>
   >([]);
+  const [revocationInfo, setRevocationInfo] = useState<{
+    affectedNotices: Array<{ noticeNo: string; fileName: string }>;
+    revocationNotice: { noticeNo: string; fileName: string; downloadUrl: string } | null;
+  } | null>(null);
   const [noticeMfr, setNoticeMfr] = useState("DIA");
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -159,6 +164,7 @@ export function MarketReleaseWorkbench() {
     }
     setNotice(null);
     setAffectedExports([]);
+    setRevocationInfo(null);
     const res = await fetch(`/api/m7/lots/${selectedLotId}/decisions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -180,11 +186,21 @@ export function MarketReleaseWorkbench() {
     if (Array.isArray(j.affectedExports) && j.affectedExports.length > 0) {
       setAffectedExports(j.affectedExports);
     }
+    if (j.revocationNotice) {
+      setRevocationInfo({
+        affectedNotices: j.affectedNotices ?? [],
+        revocationNotice: j.revocationNotice,
+      });
+    }
     setNotice({
       type: "ok",
       text: `시장출하 판정(${j.decision.decision}) 불변 기록 완료 — 판정자: ${j.decision.decidedByName}${
         j.affectedExports?.length
           ? ` · 기존 PASS 엑셀 영향 ${j.affectedExports.length}건 감지`
+          : ""
+      }${
+        j.revocationNotice
+          ? ` · 출하 허가 취소 통보(${j.revocationNotice.noticeNo}) 자동 생성`
           : ""
       }`,
     });
@@ -289,6 +305,29 @@ export function MarketReleaseWorkbench() {
             }`}
           >
             {notice.text}
+          </div>
+        )}
+
+        {revocationInfo?.revocationNotice && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-950">
+            <div>
+              <div className="font-bold">
+                출하 허가 취소 통보 자동 생성 ({revocationInfo.revocationNotice.noticeNo})
+              </div>
+              <div className="mt-0.5 text-[11px]">
+                영향 기존 통보:{" "}
+                {revocationInfo.affectedNotices.map((n) => n.noticeNo).join(", ")} — 제조소에 취소 통보를 발송해 출하를 중단하세요.
+              </div>
+            </div>
+            <a
+              href={revocationInfo.revocationNotice.downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded bg-rose-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              취소 통보 (.xlsx)
+            </a>
           </div>
         )}
 
@@ -524,6 +563,11 @@ export function MarketReleaseWorkbench() {
                   <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold">
                     {inc.status}
                   </span>
+                  {inc.sameDayRelease && (
+                    <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                      당일 허가
+                    </span>
+                  )}
                 </div>
                 {inc.status === "OPEN" && (
                   <div className="flex items-center gap-1.5">

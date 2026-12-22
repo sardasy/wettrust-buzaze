@@ -217,24 +217,24 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
   });
 
   it("합격 기준 3: 제조소 출하보고 같은 파일 재업로드 시 중복 전표 0건, 미매핑 품목 엑셀 차단, 정상 파일 ECOUNT 판매출고 생성", async () => {
-    // Pre-release LOT-2612A (WP-08A: market release PASS required before ECOUNT sales export)
+    // Pre-release LOT-2612A (WP-08A: market release PASS + prior release notice required before ECOUNT sales export)
     const preLot = await db.lot.create({
       data: {
         manufacturerCode: "NEWNNEW",
         itemCode: "MKRIA00601A0",
         rawLotNo: "LOT-2612A",
         normalizedLotNo: "LOT-2612A",
-        totalCompletedQty: "5760",
         createdBy: "logi-tester",
       },
     });
-    await db.lotEvidence.create({
+    const preEv = await db.lotEvidence.create({
       data: {
         lotId: preLot.id,
         evidenceType: "COA",
         fileName: "COA_2612A.pdf",
         fileSha256: "a".repeat(64),
         fileSize: 128,
+        storagePath: "/nas/qa/COA_2612A.pdf",
         uploadedBy: "logi-tester",
       },
     });
@@ -247,6 +247,21 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
         decidedByName: "오혁진",
         reauthenticated: true,
         evidenceCount: 1,
+        evidenceIdsJson: [preEv.id],
+      },
+    });
+    await db.releaseNotice.create({
+      data: {
+        noticeNo: "REL-20261217-PRE001",
+        noticeKind: "RELEASE",
+        manufacturerCode: "NEWNNEW",
+        lotCount: 1,
+        lotIdsJson: [preLot.id],
+        snapshotRowsJson: [],
+        fileName: "출하가능LOT목록_NEWNNEW_PRE001.xlsx",
+        fileSha256: "b".repeat(64),
+        generatedBy: "logi-tester",
+        generatedAt: new Date("2026-12-17T01:00:00.000Z"),
       },
     });
 
