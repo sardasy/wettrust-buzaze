@@ -72,8 +72,8 @@ export async function POST(
     return NextResponse.json({
       incident: {
         ...updated,
-        qty: Number(updated.qty),
-        shipDate: updated.shipDate.toISOString().slice(0, 10),
+        qty: updated.qty !== null ? Number(updated.qty) : null,
+        shipDate: updated.shipDate ? updated.shipDate.toISOString().slice(0, 10) : null,
         releasedAt: updated.releasedAt?.toISOString() ?? null,
         resolvedAt: updated.resolvedAt?.toISOString() ?? null,
         createdAt: updated.createdAt.toISOString(),

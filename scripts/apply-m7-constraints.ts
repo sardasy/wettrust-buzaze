@@ -40,6 +40,8 @@ async function main() {
       DROP TRIGGER IF EXISTS shipment_export_log_append_only ON "ShipmentExportLog";
       DROP TRIGGER IF EXISTS shipment_export_line_append_only ON "ShipmentExportLine";
       DROP TRIGGER IF EXISTS shipment_batch_split_log_append_only ON "ShipmentBatchSplitLog";
+      DROP TRIGGER IF EXISTS recall_run_append_only ON "RecallRun";
+      DROP TRIGGER IF EXISTS recall_target_line_append_only ON "RecallTargetLine";
       DROP FUNCTION IF EXISTS append_only();
 
       DROP TRIGGER IF EXISTS posting_append_only ON "ConsumptionPosting";
@@ -73,7 +75,9 @@ async function main() {
           'lot_evidence_append_only',
           'shipment_export_log_append_only',
           'shipment_export_line_append_only',
-          'shipment_batch_split_log_append_only'
+          'shipment_batch_split_log_append_only',
+          'recall_run_append_only',
+          'recall_target_line_append_only'
         )
       ORDER BY tgname;
     `);
@@ -89,9 +93,9 @@ async function main() {
     console.log(
       `[m7-constraints] Applied cleanly to public schema: ${triggers.length} triggers, ${indexes.length} partial unique indexes.`
     );
-    if (triggers.length !== 12 || indexes.length !== 3) {
+    if (triggers.length !== 14 || indexes.length !== 3) {
       throw new Error(
-        `Expected 12 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
+        `Expected 14 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
       );
     }
   } catch (err) {

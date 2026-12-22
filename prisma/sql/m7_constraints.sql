@@ -104,4 +104,13 @@ BEGIN
     CREATE TRIGGER shipment_batch_split_log_append_only BEFORE UPDATE OR DELETE ON "ShipmentBatchSplitLog"
       FOR EACH ROW EXECUTE FUNCTION append_only();
   END IF;
+  -- WP-09: 모의회수·실제회수 결과 불변성 (재계산 시 새 실행으로 기록)
+  IF to_regclass('"RecallRun"') IS NOT NULL THEN
+    CREATE TRIGGER recall_run_append_only BEFORE UPDATE OR DELETE ON "RecallRun"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"RecallTargetLine"') IS NOT NULL THEN
+    CREATE TRIGGER recall_target_line_append_only BEFORE UPDATE OR DELETE ON "RecallTargetLine"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
 END $$;

@@ -11,6 +11,8 @@ const M7_ALLOWED = {
   "planning-app": ["production-order", "mrp", "consumption", "approval", "bom", "supply-rule", "item-master", "excel-io"],
   release: [],
   "ecount-recon": ["release", "excel-io"],
+  recall: ["release"],
+  "quality-incident": ["release"],
 };
 
 const M7_BOUNDARY_RULES = Object.keys(M7_ALLOWED).map((m) => {

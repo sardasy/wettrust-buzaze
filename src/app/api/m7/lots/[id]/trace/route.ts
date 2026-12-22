@@ -31,6 +31,10 @@ export async function GET(
           },
         },
         incidents: { orderBy: { createdAt: "asc" } },
+        recallRuns: {
+          orderBy: { createdAt: "asc" },
+          include: { targets: { select: { id: true } } },
+        },
       },
     });
 
@@ -203,22 +207,40 @@ export async function GET(
         },
         {
           stage: "UNRELEASED_INCIDENT",
-          label: "무판정 출하 사건 (G-2·G-3)",
+          label: "품질·무판정 출하 사건 (WP-08A · WP-09 통합)",
           implemented: true,
           records: lot.incidents.map((inc) => ({
             id: inc.id,
             incidentCode: inc.incidentCode,
+            incidentType: inc.incidentType,
             status: inc.status,
             customerName: inc.customerName,
-            qty: Number(inc.qty),
-            shipDate: inc.shipDate.toISOString().slice(0, 10),
+            qty: inc.qty !== null ? Number(inc.qty) : null,
+            shipDate: inc.shipDate ? inc.shipDate.toISOString().slice(0, 10) : null,
+            description: inc.description,
             resolutionNote: inc.resolutionNote,
             resolvedBy: inc.resolvedBy,
             resolvedAt: inc.resolvedAt?.toISOString() ?? null,
           })),
         },
-        // M-6: 미구현 단계 명시 (빠진 기록과 구분)
-        ...UNIMPLEMENTED_TRACE_STAGES.map((u) => ({
+        {
+          stage: "RECALL",
+          label: "모의회수 · 실제회수 실행 이력 (WP-09)",
+          implemented: true,
+          records: lot.recallRuns.map((rr) => ({
+            id: rr.id,
+            recallNo: rr.recallNo,
+            recallType: rr.recallType,
+            asOfAt: rr.asOfAt.toISOString(),
+            elapsedMs: rr.elapsedMs,
+            totalShippedQty: Number(rr.totalShippedQty),
+            traceCompletenessPct: Number(rr.traceCompletenessPct),
+            targetCount: rr.targets.length,
+            executedBy: rr.executedBy,
+          })),
+        },
+        // M-6: 미구현 단계 명시 (RECALL은 WP-09 구현 완료되어 제외)
+        ...UNIMPLEMENTED_TRACE_STAGES.filter((u) => u.stage !== "RECALL").map((u) => ({
           stage: u.stage,
           label: u.label,
           implemented: false as const,

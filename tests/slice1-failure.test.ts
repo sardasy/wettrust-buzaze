@@ -35,6 +35,8 @@ function buildMockVendors(): Vendor[] {
       bankName: v.bankName ?? null,
       accountNo: v.accountNo ?? null,
       accountHolder: v.accountHolder ?? null,
+      contactPhone: null,
+      contactEmail: null,
       isActive: true,
       createdAt: now,
       updatedAt: now,

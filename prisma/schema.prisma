@@ -140,6 +140,8 @@ model Vendor {
   bankName            String?
   accountNo           String?
   accountHolder       String?
+  contactPhone        String?
+  contactEmail        String?
   isActive            Boolean      @default(true)
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
@@ -1325,6 +1327,7 @@ model Lot {
   shipmentLines      ShipmentLine[]
   exportLines        ShipmentExportLine[]
   incidents          UnreleasedShipmentIncident[]
+  recallRuns         RecallRun[]
 
   @@unique([manufacturerCode, itemCode, normalizedLotNo])
   @@index([normalizedLotNo])
@@ -1385,25 +1388,28 @@ model ReleaseNotice {
 model UnreleasedShipmentIncident {
   id               String                   @id @default(cuid())
   incidentCode     String                   @unique
-  shipmentLineId   String                   @unique
+  incidentType     String                   @default("UNRELEASED_SHIPMENT")
+  shipmentLineId   String?                  @unique
   lotId            String?
   lotNoRaw         String?
   manufacturerCode String
   itemCode         String
-  customerName     String
-  qty              Decimal                  @db.Decimal(18, 3)
-  shipDate         DateTime                 @db.Date
+  customerName     String?
+  qty              Decimal?                 @db.Decimal(18, 3)
+  shipDate         DateTime?                @db.Date
   releasedAt       DateTime?
   sameDayRelease   Boolean                  @default(false)
+  description      String?
   status           UnreleasedIncidentStatus @default(OPEN)
   resolutionNote   String?
   resolvedBy       String?
   resolvedAt       DateTime?
   createdAt        DateTime                 @default(now())
-  shipmentLine     ShipmentLine             @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
+  shipmentLine     ShipmentLine?            @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
   lot              Lot?                     @relation(fields: [lotId], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
+  @@index([lotId, incidentType])
 }
 
 model ShipmentExportLog {
@@ -1493,6 +1499,56 @@ model EcountSalesReconLine {
 
   @@index([batchId, status])
   @@index([shipmentLineId])
+}
+
+// ============================================================================
+// WP-09: 모의회수(MOCK) · 실제회수(ACTUAL) 불변 실행 기록
+// ============================================================================
+
+model RecallRun {
+  id                       String             @id @default(cuid())
+  recallNo                 String             @unique
+  recallType               String             @default("MOCK")
+  lotId                    String
+  manufacturerCode         String
+  itemCode                 String
+  normalizedLotNo          String
+  asOfAt                   DateTime
+  startedAt                DateTime
+  completedAt              DateTime
+  elapsedMs                Int
+  totalShippedQty          Decimal            @db.Decimal(18, 3)
+  confirmedShippedQty      Decimal            @db.Decimal(18, 3)
+  traceCompletenessPct     Decimal            @db.Decimal(6, 2)
+  unconfirmedLineCount     Int                @default(0)
+  totalCustomerCount       Int                @default(0)
+  contactableCustomerCount Int                @default(0)
+  scopeLimitationsJson     Json
+  reason                   String
+  executedBy               String
+  createdAt                DateTime           @default(now())
+  lot                      Lot                @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  targets                  RecallTargetLine[]
+
+  @@index([lotId, createdAt])
+  @@index([recallType, createdAt])
+}
+
+model RecallTargetLine {
+  id                      String    @id @default(cuid())
+  recallRunId             String
+  customerCode            String?
+  customerName            String
+  customerNameAliasesJson Json      @default("[]")
+  shipmentLineCount       Int
+  shippedQty              Decimal   @db.Decimal(18, 3)
+  confirmed               Boolean
+  contactable             Boolean
+  contactSource           String
+  contactSummary          String?
+  recallRun               RecallRun @relation(fields: [recallRunId], references: [id], onDelete: Restrict)
+
+  @@index([recallRunId])
 }
 
 model ShipmentBatchSplitLog {

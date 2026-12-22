@@ -15,6 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { MarketReleaseWorkbench } from "@/components/quality/MarketReleaseWorkbench";
+import { RecallWorkbench } from "@/components/quality/RecallWorkbench";
 import { SalesReconAndSummaryPanel } from "@/components/logistics/SalesReconAndSummaryPanel";
 
 function useEnsureM7Session() {
@@ -1056,6 +1057,7 @@ export function QualityRecordsPanel() {
   return (
     <div className="space-y-4">
       <MarketReleaseWorkbench />
+      <RecallWorkbench />
       <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between">
           <div>
