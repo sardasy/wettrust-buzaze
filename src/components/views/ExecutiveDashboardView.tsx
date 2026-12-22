@@ -28,14 +28,17 @@ interface Props {
 }
 
 const ROADMAP = [
-  { rank: 1, name: "매입 마감 프로그램", desc: "발주서·거래명세서·3자 대사·ERP 기안", status: "완료", nav: "purch-closing" as NavKey },
-  { rank: 2, name: "사급 부자재 관리", desc: "96종 BOM · MRP · 제조소 차감 대조", status: "운영중", nav: "purch-consigned" as NavKey },
-  { rank: 3, name: "세종→제조소 창고이동", desc: "세종 보관재고 이동 + ECOUNT 창고이동 엑셀", status: "운영 검증 전", nav: "logi-transfer" as NavKey },
-  { rank: 4, name: "월말 재고 대조", desc: "ECOUNT vs 제조소(뉴앤뉴·다이아제약) 월말 재고표 대조", status: "운영 검증 전", nav: "logi-stock-diff" as NavKey },
-  { rank: 5, name: "생산 납기 관리", desc: "생산 일정·지연·자재 미입고 알림", status: "부분 연동", nav: "prod-delays" as NavKey },
-  { rank: 6, name: "매출보고", desc: "국가별·거래처별·제품별 자동 집계", status: "예정", nav: "sales-report" as NavKey },
-  { rank: 7, name: "수출서류 생성", desc: "Invoice · Packing List 자동 작성", status: "예정", nav: "export-invoice" as NavKey },
-  { rank: 8, name: "NAS 문서 검색", desc: "품목코드 기반 규격서·BOM 문서 조회", status: "부분 연동", nav: "docs-search" as NavKey },
+  { rank: 1, name: "매입 마감 프로그램", desc: "발주서·거래명세서·3자 대사(사업자번호 불일치 차단)·ERP 기안", status: "완료", nav: "purch-closing" as NavKey },
+  { rank: 2, name: "사급 부자재 · BOM · MRP", desc: "BOM 즉시적용 · 발주요청서 PDF 자동입력 · MRP 네팅 · ECOUNT 23열 발주서", status: "운영중", nav: "prod-orders" as NavKey },
+  { rank: 3, name: "세종→제조소 창고이동", desc: "세종 보관재고 이동 지시 + ECOUNT 13열 창고이동 엑셀", status: "운영 검증 전", nav: "logi-transfer" as NavKey },
+  { rank: 4, name: "월말 재고 대조", desc: "ECOUNT vs 제조소(뉴앤뉴·다이아제약) 기준월 스냅숏 대조 · 중복 차단", status: "운영 검증 전", nav: "logi-stock-diff" as NavKey },
+  { rank: 5, name: "시장출하 판정 · LOT 추적 (WP-08A)", desc: "COA 증빙 필수 PASS · 출하 허가/취소 통보 · 무판정 사건 · DB 불변 트리거", status: "운영 검증 전", nav: "qa-pending" as NavKey },
+  { rank: 6, name: "출하 조회 · 판매전표 대사 (WP-07)", desc: "거래처코드 통합 집계 · LOT별 출하량(반품 수기 병행) · ECOUNT 27열 판매출고 및 대사", status: "운영 검증 전", nav: "logi-shipments" as NavKey },
+  { rank: 7, name: "모의회수 · 실제회수 · 품질사건 (WP-09)", desc: "LOT 기준 1차 거래처 회수(소요시간·추적완료율·연락가능여부·범위한계) · 불변 기록", status: "운영 검증 전", nav: "qa-pending" as NavKey },
+  { rank: 8, name: "생산 납기 관리", desc: "생산 일정·지연·자재 미입고 알림", status: "부분 연동", nav: "prod-delays" as NavKey },
+  { rank: 9, name: "NAS 문서 검색", desc: "품목코드 기반 규격서·BOM 문서 조회", status: "부분 연동", nav: "docs-search" as NavKey },
+  { rank: 10, name: "매출보고", desc: "국가별·거래처별·제품별 자동 집계", status: "예정", nav: "sales-report" as NavKey },
+  { rank: 11, name: "수출서류 생성", desc: "Invoice · Packing List 자동 작성", status: "예정", nav: "export-invoice" as NavKey },
 ];
 
 export function ExecutiveDashboardView(props: Props) {
