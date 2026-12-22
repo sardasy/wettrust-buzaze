@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
+import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import {
-  parseEcountSalesGrid,
+  parseEcountSalesGridWithMeta,
   reconcileShipmentVsEcountSales,
+  type ExportedAmountSnapshot,
   type ShipmentLineReconTarget,
 } from "@/modules/m7/ecount-recon";
 
@@ -85,9 +87,24 @@ export async function POST(req: Request) {
   try {
     const form = await req.formData();
     const file = form.get("file");
+    const rawFrom = String(form.get("from") ?? "").trim();
+    const rawTo = String(form.get("to") ?? "").trim();
+
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json(
         { code: "INVALID_INPUT", message: "ECOUNT 판매현황 엑셀(.xlsx)을 업로드하세요." },
+        { status: 400 }
+      );
+    }
+    if (rawFrom && !isValidIsoDate(rawFrom)) {
+      return NextResponse.json(
+        { code: "INVALID_DATE", message: `시작일이 유효하지 않습니다: ${rawFrom}` },
+        { status: 400 }
+      );
+    }
+    if (rawTo && !isValidIsoDate(rawTo)) {
+      return NextResponse.json(
+        { code: "INVALID_DATE", message: `종료일이 유효하지 않습니다: ${rawTo}` },
         { status: 400 }
       );
     }
@@ -110,9 +127,9 @@ export async function POST(req: Request) {
       grid.push(Array.isArray(row.values) ? row.values.slice(1) : []);
     });
 
-    let erpRows;
+    let parsed;
     try {
-      erpRows = parseEcountSalesGrid(grid);
+      parsed = parseEcountSalesGridWithMeta(grid);
     } catch (e) {
       return NextResponse.json(
         {
@@ -123,14 +140,25 @@ export async function POST(req: Request) {
       );
     }
 
-    // Content-based idempotency key (survives re-saved Excel copies)
-    const canonical = erpRows
-      .map(
-        (r) =>
-          `${r.shipDate}|${r.customerCode ?? r.customerName}|${r.itemCode}|${r.lotNo ?? ""}|${r.qty}|${r.supplyAmount?.toString() ?? ""}|${r.vatAmount?.toString() ?? ""}|${r.traceKey ?? ""}`
-      )
-      .sort()
-      .join("\n");
+    const erpRows = parsed.rows;
+    const validDates = erpRows
+      .map((r) => r.shipDate)
+      .filter((d) => isValidIsoDate(d))
+      .sort();
+    // P1-2: 기간 미지정 시 ERP 파일의 [최소일자, 최대일자]를 기본 대사 기간으로 설정
+    const periodFrom = rawFrom || validDates[0] || null;
+    const periodTo = rawTo || validDates[validDates.length - 1] || null;
+
+    // Content-based idempotency key (including period scope)
+    const canonical = [
+      `PERIOD:${periodFrom ?? ""}..${periodTo ?? ""}`,
+      ...erpRows
+        .map(
+          (r) =>
+            `${r.slipKey}|${r.shipDate}|${r.customerCode ?? r.customerName}|${r.itemCode}|${r.lotNo ?? ""}|${r.qty}|${r.supplyAmount?.toString() ?? ""}|${r.vatAmount?.toString() ?? ""}|${r.traceKey ?? ""}`
+        )
+        .sort(),
+    ].join("\n");
     const fileSha256 = createHash("sha256").update(canonical).digest("hex");
 
     const existing = await prisma.ecountSalesReconBatch.findUnique({
@@ -148,14 +176,14 @@ export async function POST(req: Request) {
       });
     }
 
-    // Load all original ShipmentLines (원출하 행 기준) with their export trace keys & exported amounts
+    // Load original ShipmentLines with exportLines ordered ASC (earliest/original export per traceKey)
     const shipmentLines = await prisma.shipmentLine.findMany({
       where: { matched: true, ecountItemCode: { not: null } },
       include: {
         batch: { select: { id: true, manufacturerCode: true } },
         lot: { select: { normalizedLotNo: true } },
         exportLines: {
-          orderBy: { createdAt: "desc" },
+          orderBy: { createdAt: "asc" },
           select: {
             traceKey: true,
             supplyAmount: true,
@@ -167,7 +195,18 @@ export async function POST(req: Request) {
     });
 
     const targets: ShipmentLineReconTarget[] = shipmentLines.map((sl) => {
-      const latestExp = sl.exportLines[0];
+      // P2-6: 추적 키별 최초 발급 금액 스냅숏 보존 (재다운로드 시 기준 금액 변질 방지)
+      const expectedByTraceKey: Record<string, ExportedAmountSnapshot> = {};
+      for (const el of sl.exportLines) {
+        if (!expectedByTraceKey[el.traceKey]) {
+          expectedByTraceKey[el.traceKey] = {
+            supplyAmount: el.supplyAmount,
+            vatAmount: el.vatAmount,
+            totalAmount: el.totalAmount,
+          };
+        }
+      }
+      const firstExp = sl.exportLines[0];
       return {
         shipmentLineId: sl.id,
         batchId: sl.batch.id,
@@ -181,22 +220,28 @@ export async function POST(req: Request) {
         shippedQty: Number(sl.qty),
         exportCount: sl.exportLines.length,
         traceKeys: [...new Set(sl.exportLines.map((el) => el.traceKey))],
-        expectedSupply: latestExp?.supplyAmount ?? null,
-        expectedVat: latestExp?.vatAmount ?? null,
-        expectedTotal: latestExp?.totalAmount ?? null,
+        expectedByTraceKey,
+        expectedSupply: firstExp?.supplyAmount ?? null,
+        expectedVat: firstExp?.vatAmount ?? null,
+        expectedTotal: firstExp?.totalAmount ?? null,
       };
     });
 
     const recon = reconcileShipmentVsEcountSales({
       shipmentLines: targets,
       erpRows,
+      periodFrom,
+      periodTo,
     });
 
     const created = await prisma.ecountSalesReconBatch.create({
       data: {
         fileName: file.name,
         fileSha256,
+        periodFrom,
+        periodTo,
         uploadedBy: user,
+        duplicateErpRows: parsed.duplicateRowsSkipped,
         ...recon.summary,
         lines: {
           create: recon.lines.map((l) => ({
@@ -228,6 +273,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         duplicate: false,
+        duplicateRowsSkipped: parsed.duplicateRowsSkipped,
         batch: {
           ...created,
           uploadedAt: created.uploadedAt.toISOString(),

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { normalizeLotNo } from "@/modules/m7/release";
 import {
   aggregateShipmentsByCustomer,
   aggregateShipmentsByLot,
@@ -10,8 +11,8 @@ import {
 /**
  * WP-07: 출하 조회 · 고객별(ECOUNT 거래처코드 기준) 집계 · LOT별 출하량
  * - 원출하 행(ShipmentLine) 기준 집계이므로 엑셀 재다운로드로 수량이 늘어나지 않음 (AC-01)
- * - 고객별 집계는 확정된 customerCode 기준 (R-1, AC-12)
- * - LOT별 출하량에 "반품 미반영(수기 대장 참조)" 명시 (AC-08)
+ * - LOT 검색은 lotId 또는 정규화 LOT 번호 정확 일치만 허용 (A-1 검색 시 A-10 혼입 방지)
+ * - 500행 절단 없이 전체 일치 행을 집계
  */
 export async function GET(req: Request) {
   const user = await requireM7User(req);
@@ -24,7 +25,9 @@ export async function GET(req: Request) {
     const manufacturerCode = url.searchParams.get("manufacturerCode")?.trim() || "";
     const customerCode = url.searchParams.get("customerCode")?.trim() || "";
     const itemCode = url.searchParams.get("itemCode")?.trim() || "";
-    const lotNo = url.searchParams.get("lotNo")?.trim() || "";
+    const lotIdParam = url.searchParams.get("lotId")?.trim() || "";
+    const lotNoParam = url.searchParams.get("lotNo")?.trim() || "";
+    const normalizedLotFilter = lotNoParam ? normalizeLotNo(lotNoParam) : "";
 
     const rawLines = await prisma.shipmentLine.findMany({
       where: {
@@ -39,10 +42,17 @@ export async function GET(req: Request) {
         ...(manufacturerCode ? { batch: { manufacturerCode } } : {}),
         ...(customerCode ? { customerCode } : {}),
         ...(itemCode ? { ecountItemCode: itemCode } : {}),
-        ...(lotNo ? { lotNo: { contains: lotNo, mode: "insensitive" } } : {}),
+        ...(lotIdParam ? { lotId: lotIdParam } : {}),
+        ...(normalizedLotFilter
+          ? {
+              OR: [
+                { lot: { normalizedLotNo: normalizedLotFilter } },
+                { lotId: null, lotNo: { equals: lotNoParam, mode: "insensitive" } },
+              ],
+            }
+          : {}),
       },
       orderBy: [{ shipDate: "desc" }, { id: "desc" }],
-      take: 500,
       include: {
         batch: {
           select: { id: true, fileName: true, manufacturerCode: true, batchKind: true },
@@ -68,7 +78,15 @@ export async function GET(req: Request) {
       },
     });
 
-    const lines = rawLines.map((l) => ({
+    // Extra exact-match guard for unlinked lotNo with whitespace variations
+    const filteredRaw = normalizedLotFilter
+      ? rawLines.filter((l) => {
+          const eff = l.lot?.normalizedLotNo ?? (l.lotNo ? normalizeLotNo(l.lotNo) : "");
+          return eff === normalizedLotFilter;
+        })
+      : rawLines;
+
+    const lines = filteredRaw.map((l) => ({
       shipmentLineId: l.id,
       batchId: l.batch.id,
       batchKind: l.batch.batchKind,
@@ -79,6 +97,7 @@ export async function GET(req: Request) {
       orderNo: l.orderNo,
       itemCode: l.ecountItemCode ?? l.rawItemCode ?? "",
       itemName: l.rawItemName,
+      lotId: l.lotId,
       lotNo: l.lot?.normalizedLotNo ?? l.lotNo,
       shippedQty: Number(l.qty),
       unit: l.unit,

@@ -8,14 +8,18 @@ export const RETURNS_EXCLUDED_NOTE = "반품 미반영(수기 대장 참조)";
 
 export type SalesReconStatus =
   | "MATCHED"
+  | "NOT_EXPORTED"
   | "UNREFLECTED"
   | "PARTIAL"
   | "OVER_REFLECTED"
   | "AMOUNT_MISMATCH"
+  | "REVIEW_REQUIRED"
   | "ERP_ONLY";
 
 export interface EcountSalesParsedRow {
   rowIndex: number;
+  slipNo: string;
+  seqNo: string;
   slipKey: string;
   shipDate: string;
   customerCode: string | null;
@@ -31,6 +35,17 @@ export interface EcountSalesParsedRow {
   traceKey: string | null;
 }
 
+export interface EcountSalesParseResult {
+  rows: EcountSalesParsedRow[];
+  duplicateRowsSkipped: number;
+}
+
+export interface ExportedAmountSnapshot {
+  supplyAmount: bigint | null;
+  vatAmount: bigint | null;
+  totalAmount: bigint | null;
+}
+
 export interface ShipmentLineReconTarget {
   shipmentLineId: string;
   batchId: string;
@@ -44,6 +59,8 @@ export interface ShipmentLineReconTarget {
   shippedQty: number;
   exportCount: number;
   traceKeys: string[];
+  /** P2-6: 추적 키별 최초 발급 금액 스냅숏 (재다운로드로 덮어쓰지 않음) */
+  expectedByTraceKey?: Record<string, ExportedAmountSnapshot>;
   expectedSupply: bigint | null;
   expectedVat: bigint | null;
   expectedTotal: bigint | null;
@@ -90,7 +107,7 @@ function parseDateStr(v: unknown): string {
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   const compact = s.match(/^(\d{4})(\d{2})(\d{2})/);
   if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
-  return s;
+  return "";
 }
 
 function parseNum(v: unknown): number | null {
@@ -100,7 +117,10 @@ function parseNum(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] {
+/**
+ * P1-3(일자-No. 전표식별자 + 파일 내 중복 행 제거) · P1-4(외화공급가액 오인 방지)
+ */
+export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesParseResult {
   const headerIdx = grid.findIndex(
     (r) =>
       r.some((c) => /품목코드|품번/.test(normHeader(c))) &&
@@ -111,20 +131,43 @@ export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] 
   }
 
   const header = grid[headerIdx].map(normHeader);
-  const dateCol = header.findIndex((h) => /일자|전표일|출하일|판매일/.test(h));
-  const slipCol = header.findIndex((h) => /전표번호|순번|no/.test(h) && h !== "일자-no.");
+
+  // P1-3: 일자-No.를 전표 식별자(slipCol)로 명시 인식
+  const dateNoCol = header.findIndex((h) => /^일자-?no\.?$|^전표일자-?no\.?$/.test(h));
+  const dateCol =
+    header.findIndex((h) => /^일자$|^전표일$|^출하일$|^판매일$/.test(h)) >= 0
+      ? header.findIndex((h) => /^일자$|^전표일$|^출하일$|^판매일$/.test(h))
+      : dateNoCol >= 0
+        ? dateNoCol
+        : header.findIndex((h) => /일자|전표일|출하일|판매일/.test(h));
+  const slipCol =
+    dateNoCol >= 0
+      ? dateNoCol
+      : header.findIndex((h) => /전표번호|전표no/.test(h));
+  const seqCol = header.findIndex((h) => /^순번$|^행번$|^no\.?$/.test(h));
+
   const custCodeCol = header.findIndex((h) => /^거래처$|^거래처코드$/.test(h));
   const custNameCol = header.findIndex((h) => /거래처명|고객명/.test(h));
   const itemCodeCol = header.findIndex((h) => /품목코드|품번/.test(h));
   const qtyCol = header.findIndex((h) => /^수량$|^pack$/.test(h) || /수량|pack/.test(h));
-  const unitPriceCol = header.findIndex((h) => /단가/.test(h));
-  const supplyCol = header.findIndex((h) => /공급가액/.test(h));
-  const vatCol = header.findIndex((h) => /부가세|세액/.test(h));
-  const totalCol = header.findIndex((h) => /금액합계|합계금액|총액/.test(h));
+  const unitPriceCol = header.findIndex((h) => /^단가$/.test(h) || (/단가/.test(h) && !/외화/.test(h)));
+
+  // P1-4: 외화공급가액 제외하고 원화 공급가액만 정확히 매칭
+  const exactSupplyCol = header.findIndex((h) => /^공급가액$|^공급가$/.test(h));
+  const supplyCol =
+    exactSupplyCol >= 0
+      ? exactSupplyCol
+      : header.findIndex((h) => /공급가액/.test(h) && !/외화/.test(h));
+
+  const vatCol = header.findIndex((h) => /^부가세$|^세액$/.test(h) || (/부가세|세액/.test(h) && !/외화/.test(h)));
+  const totalCol = header.findIndex((h) => /금액합계|합계금액|총액/.test(h) && !/외화/.test(h));
   const lotCol = header.findIndex((h) => /udi코드|로트|lot|시리얼/.test(h));
   const remarkCol = header.findIndex((h) => /비고|적요/.test(h));
 
   const rows: EcountSalesParsedRow[] = [];
+  const seenRowKeys = new Set<string>();
+  let duplicateRowsSkipped = 0;
+
   for (let i = headerIdx + 1; i < grid.length; i++) {
     const r = grid[i];
     const itemCode = itemCodeCol >= 0 ? cellText(r[itemCodeCol]) : "";
@@ -132,8 +175,11 @@ export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] 
     const qty = qtyCol >= 0 ? parseNum(r[qtyCol]) : null;
     if (qty === null || qty === 0) continue;
 
-    const shipDate = dateCol >= 0 ? parseDateStr(r[dateCol]) : "";
     const slipNo = slipCol >= 0 ? cellText(r[slipCol]) : "";
+    const seqNo = seqCol >= 0 ? cellText(r[seqCol]) : "";
+    const shipDate =
+      (dateCol >= 0 ? parseDateStr(r[dateCol]) : "") ||
+      (slipNo ? parseDateStr(slipNo) : "");
     const customerCode = custCodeCol >= 0 ? cellText(r[custCodeCol]) || null : null;
     const customerName =
       (custNameCol >= 0 ? cellText(r[custNameCol]) : "") || customerCode || "미상";
@@ -143,7 +189,6 @@ export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] 
     const totalNum = totalCol >= 0 ? parseNum(r[totalCol]) : null;
     const lotNo = lotCol >= 0 ? cellText(r[lotCol]) || null : null;
 
-    // Scan remark cell (and fallback across row) for SCM:{PO}:{LOT}:{lineKey}
     const remark = remarkCol >= 0 ? cellText(r[remarkCol]) : "";
     let parsedTrace = parseEcountTraceKey(remark);
     if (!parsedTrace) {
@@ -165,9 +210,24 @@ export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] 
           ? supplyAmount + vatAmount
           : null;
 
+    // P1-3: 전표 행 단위 중복 판별 키
+    // 1) 일자-No./전표번호가 있으면 (slipNo, seqNo, itemCode, qty, traceKey)로 중복 행 검출
+    // 2) 전표번호가 없으면 전체 내용 키로 동일 행 중복 검출
+    const dedupKey = slipNo
+      ? `SLIP:${slipNo}|${seqNo}|${itemCode.toUpperCase()}|${qty}|${parsedTrace?.raw ?? ""}`
+      : `CONTENT:${shipDate}|${customerCode ?? customerName}|${itemCode.toUpperCase()}|${lotNo ?? ""}|${qty}|${supplyAmount?.toString() ?? ""}|${vatAmount?.toString() ?? ""}|${parsedTrace?.raw ?? ""}`;
+
+    if (seenRowKeys.has(dedupKey)) {
+      duplicateRowsSkipped += 1;
+      continue;
+    }
+    seenRowKeys.add(dedupKey);
+
     rows.push({
       rowIndex: i + 1,
-      slipKey: `${shipDate}|${slipNo}|${itemCode}|${i + 1}`,
+      slipNo,
+      seqNo,
+      slipKey: slipNo ? `${slipNo}${seqNo ? `#${seqNo}` : ""}` : `${shipDate}|${itemCode}|${i + 1}`,
       shipDate,
       customerCode,
       customerName,
@@ -183,27 +243,48 @@ export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] 
     });
   }
 
-  return rows;
+  return { rows, duplicateRowsSkipped };
+}
+
+export function parseEcountSalesGrid(grid: unknown[][]): EcountSalesParsedRow[] {
+  return parseEcountSalesGridWithMeta(grid).rows;
 }
 
 /**
- * R-4(초과차이) · R-6(0원 오차 금액대사) · 원출하 행 기준 판매전표 대사
+ * WP-07 원출하 행 기준 판매전표 대사:
+ * - P1-1: 추적 키 일치 시 품목·거래처 충돌 -> REVIEW_REQUIRED ("확인 대기")
+ * - P1-2: 기간 필터(periodFrom~periodTo) + 엑셀 미생성 출하 -> NOT_EXPORTED 분리
+ * - R-4 / AC-09: ERP 합계 > 출하 수량 -> OVER_REFLECTED (초과 차이)
+ * - R-6: 0원 오차 금액 대사
+ * - P2-6: ERP 전표의 추적 키에 해당하는 엑셀 생성 이력 금액 기준 사용
  */
 export function reconcileShipmentVsEcountSales(params: {
   shipmentLines: ShipmentLineReconTarget[];
   erpRows: EcountSalesParsedRow[];
+  periodFrom?: string | null;
+  periodTo?: string | null;
 }): {
   lines: SalesReconLineResult[];
   summary: {
     totalErpRows: number;
     matchedCount: number;
+    notExportedCount: number;
     unreflectedCount: number;
     partialCount: number;
     overReflectedCount: number;
     amountMismatchCount: number;
+    reviewRequiredCount: number;
     erpOnlyCount: number;
   };
 } {
+  // P1-2: 기간이 지정되면 해당 기간 안의 출하만 미반영/미생성 검사 대상으로 삼는다.
+  const scopedShipments = params.shipmentLines.filter((sl) => {
+    if (params.periodFrom && sl.shipDate < params.periodFrom) return false;
+    if (params.periodTo && sl.shipDate > params.periodTo) return false;
+    return true;
+  });
+
+  // Lookup map includes ALL shipmentLines for traceKey matching even if outside period
   const byTraceKey = new Map<string, ShipmentLineReconTarget>();
   const byFallbackKey = new Map<string, ShipmentLineReconTarget[]>();
 
@@ -223,13 +304,63 @@ export function reconcileShipmentVsEcountSales(params: {
   }
 
   const erpByShipmentLineId = new Map<string, EcountSalesParsedRow[]>();
+  const reviewRequiredRows: SalesReconLineResult[] = [];
   const erpOnlyRows: EcountSalesParsedRow[] = [];
+  const matchedOutOfPeriodIds = new Set<string>();
 
   for (const erp of params.erpRows) {
     let target: ShipmentLineReconTarget | undefined;
+    let matchedByTraceKey = false;
     if (erp.traceKey) {
       target = byTraceKey.get(erp.traceKey);
+      matchedByTraceKey = Boolean(target);
     }
+
+    // P1-1: 추적 키가 일치하더라도 품목 또는 거래처코드가 충돌하면 REVIEW_REQUIRED("확인 대기")로 분리!
+    if (target && matchedByTraceKey) {
+      const itemMismatch =
+        erp.itemCode.trim().toUpperCase() !== target.itemCode.trim().toUpperCase();
+      const custMismatch =
+        Boolean(erp.customerCode?.trim()) &&
+        Boolean(target.customerCode?.trim()) &&
+        erp.customerCode!.trim().toUpperCase() !==
+          target.customerCode!.trim().toUpperCase();
+
+      if (itemMismatch || custMismatch) {
+        const reasons: string[] = [];
+        if (itemMismatch) {
+          reasons.push(`품목 불일치(SCM ${target.itemCode} vs ERP ${erp.itemCode})`);
+        }
+        if (custMismatch) {
+          reasons.push(
+            `거래처코드 불일치(SCM ${target.customerCode} vs ERP ${erp.customerCode})`
+          );
+        }
+        reviewRequiredRows.push({
+          shipmentLineId: target.shipmentLineId,
+          traceKey: erp.traceKey,
+          customerCode: erp.customerCode,
+          customerName: erp.customerName,
+          itemCode: erp.itemCode,
+          lotNo: erp.lotNo,
+          shipDate: erp.shipDate || target.shipDate,
+          shippedQty: target.shippedQty,
+          erpQty: erp.qty,
+          qtyDiff: Number((erp.qty - target.shippedQty).toFixed(3)),
+          expectedSupply: target.expectedSupply,
+          erpSupply: erp.supplyAmount,
+          expectedVat: target.expectedVat,
+          erpVat: erp.vatAmount,
+          expectedTotal: target.expectedTotal,
+          erpTotal: erp.totalAmount,
+          amountDiff: 0n,
+          status: "REVIEW_REQUIRED",
+          note: `확인 대기: 추적 키 일치하나 ${reasons.join(", ")}`,
+        });
+        continue;
+      }
+    }
+
     if (!target) {
       const fbKey = [
         (erp.customerCode ?? "").trim().toUpperCase(),
@@ -247,14 +378,23 @@ export function reconcileShipmentVsEcountSales(params: {
       const list = erpByShipmentLineId.get(target.shipmentLineId) ?? [];
       list.push(erp);
       erpByShipmentLineId.set(target.shipmentLineId, list);
+      if (!scopedShipments.some((s) => s.shipmentLineId === target!.shipmentLineId)) {
+        matchedOutOfPeriodIds.add(target.shipmentLineId);
+      }
     } else {
       erpOnlyRows.push(erp);
     }
   }
 
-  const results: SalesReconLineResult[] = [];
+  // Evaluate all in-period shipments + any out-of-period shipment that actually appeared in ERP
+  const evaluationShipments = [
+    ...scopedShipments,
+    ...params.shipmentLines.filter((s) => matchedOutOfPeriodIds.has(s.shipmentLineId)),
+  ];
 
-  for (const sl of params.shipmentLines) {
+  const results: SalesReconLineResult[] = [...reviewRequiredRows];
+
+  for (const sl of evaluationShipments) {
     const matchedErp = erpByShipmentLineId.get(sl.shipmentLineId) ?? [];
     const erpQty = matchedErp.reduce((s, r) => s + r.qty, 0);
     const qtyDiff = Number((erpQty - sl.shippedQty).toFixed(3));
@@ -273,33 +413,48 @@ export function reconcileShipmentVsEcountSales(params: {
       ? matchedErp.reduce((s, r) => s + (r.totalAmount ?? 0n), 0n)
       : null;
 
+    // P2-6: ERP 전표에 찍힌 추적 키와 일치하는 엑셀 생성 이력의 금액을 기준 금액으로 사용
+    const matchedTraceKey = matchedErp.find((r) => r.traceKey)?.traceKey ?? null;
+    const traceSnapshot =
+      matchedTraceKey && sl.expectedByTraceKey
+        ? sl.expectedByTraceKey[matchedTraceKey]
+        : undefined;
+    const expectedSupply = traceSnapshot ? traceSnapshot.supplyAmount : sl.expectedSupply;
+    const expectedVat = traceSnapshot ? traceSnapshot.vatAmount : sl.expectedVat;
+    const expectedTotal = traceSnapshot ? traceSnapshot.totalAmount : sl.expectedTotal;
+
     let status: SalesReconStatus;
     let amountDiff = 0n;
     let note = "";
 
     if (matchedErp.length === 0 || erpQty === 0) {
-      status = "UNREFLECTED";
-      note = "ECOUNT 판매전표 미반영";
+      if (sl.exportCount === 0) {
+        // P1-2: 판매입력 엑셀을 아직 만들지 않은 출하는 ECOUNT 미반영과 분리
+        status = "NOT_EXPORTED";
+        note = "판매입력 엑셀 미생성 (ECOUNT 미전송)";
+      } else {
+        status = "UNREFLECTED";
+        note = "ECOUNT 판매전표 미반영";
+      }
     } else if (qtyDiff > 0.0005) {
-      // R-4 / AC-09: 초과 반영은 '일치'가 아니라 OVER_REFLECTED (초과 차이)
       status = "OVER_REFLECTED";
       note = `초과 차이 +${qtyDiff.toLocaleString("ko-KR")} EA (ERP ${erpQty.toLocaleString("ko-KR")} > 출하 ${sl.shippedQty.toLocaleString("ko-KR")})`;
     } else if (qtyDiff < -0.0005) {
       status = "PARTIAL";
       note = `부분 반영 ${qtyDiff.toLocaleString("ko-KR")} EA (ERP ${erpQty.toLocaleString("ko-KR")} < 출하 ${sl.shippedQty.toLocaleString("ko-KR")})`;
     } else {
-      // 수량 일치 -> R-6: 금액 대사 (허용 오차 0원)
+      // 수량 일치 -> R-6: 금액 대사 (허용 오차 0원). ERP 금액이 빈칸이면 금액 비교 생략(수량 일치).
       const supplyDiff =
-        sl.expectedSupply !== null && erpSupply !== null
-          ? erpSupply - sl.expectedSupply
+        expectedSupply !== null && erpSupply !== null
+          ? erpSupply - expectedSupply
           : 0n;
       const vatDiff =
-        sl.expectedVat !== null && erpVat !== null
-          ? erpVat - sl.expectedVat
+        expectedVat !== null && erpVat !== null
+          ? erpVat - expectedVat
           : 0n;
       const totalDiff =
-        sl.expectedTotal !== null && erpTotal !== null
-          ? erpTotal - sl.expectedTotal
+        expectedTotal !== null && erpTotal !== null
+          ? erpTotal - expectedTotal
           : supplyDiff + vatDiff;
 
       if (supplyDiff !== 0n || vatDiff !== 0n || totalDiff !== 0n) {
@@ -308,13 +463,16 @@ export function reconcileShipmentVsEcountSales(params: {
         note = `금액 불일치 (차이 ${amountDiff.toLocaleString("ko-KR")}원, 허용오차 0원)`;
       } else {
         status = "MATCHED";
-        note = "수량·금액 일치";
+        note =
+          erpSupply === null && erpTotal === null
+            ? "수량 일치 (ERP 금액 공란)"
+            : "수량·금액 일치";
       }
     }
 
     results.push({
       shipmentLineId: sl.shipmentLineId,
-      traceKey: sl.traceKeys[0] ?? null,
+      traceKey: matchedTraceKey ?? sl.traceKeys[0] ?? null,
       customerCode: sl.customerCode,
       customerName: sl.customerName,
       itemCode: sl.itemCode,
@@ -323,11 +481,11 @@ export function reconcileShipmentVsEcountSales(params: {
       shippedQty: sl.shippedQty,
       erpQty,
       qtyDiff,
-      expectedSupply: sl.expectedSupply,
+      expectedSupply,
       erpSupply,
-      expectedVat: sl.expectedVat,
+      expectedVat,
       erpVat,
-      expectedTotal: sl.expectedTotal,
+      expectedTotal,
       erpTotal,
       amountDiff,
       status,
@@ -355,7 +513,10 @@ export function reconcileShipmentVsEcountSales(params: {
       erpTotal: erp.totalAmount,
       amountDiff: erp.totalAmount ?? 0n,
       status: "ERP_ONLY",
-      note: "SCM 원출하 행 미매칭 (ECOUNT 단독 전표)",
+      note:
+        erp.qty < 0
+          ? "음수 수량(반품/취소) ECOUNT 단독 전표"
+          : "SCM 원출하 행 미매칭 (ECOUNT 단독 전표)",
     });
   }
 
@@ -364,10 +525,12 @@ export function reconcileShipmentVsEcountSales(params: {
     summary: {
       totalErpRows: params.erpRows.length,
       matchedCount: results.filter((r) => r.status === "MATCHED").length,
+      notExportedCount: results.filter((r) => r.status === "NOT_EXPORTED").length,
       unreflectedCount: results.filter((r) => r.status === "UNREFLECTED").length,
       partialCount: results.filter((r) => r.status === "PARTIAL").length,
       overReflectedCount: results.filter((r) => r.status === "OVER_REFLECTED").length,
       amountMismatchCount: results.filter((r) => r.status === "AMOUNT_MISMATCH").length,
+      reviewRequiredCount: results.filter((r) => r.status === "REVIEW_REQUIRED").length,
       erpOnlyCount: results.filter((r) => r.status === "ERP_ONLY").length,
     },
   };
@@ -375,7 +538,6 @@ export function reconcileShipmentVsEcountSales(params: {
 
 /**
  * R-1 / AC-12: 확정된 ECOUNT 거래처코드(customerCode) 기준으로 고객별 집계.
- * 이름 표기 차이("(주)A" vs "A")가 있어도 customerCode가 같으면 1건으로 합산.
  */
 export function aggregateShipmentsByCustomer(
   lines: Array<{

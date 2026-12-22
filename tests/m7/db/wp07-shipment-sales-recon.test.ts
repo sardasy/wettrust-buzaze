@@ -282,5 +282,65 @@ describe.skipIf(!baseUrl)("WP-07 출하 조회 · LOT별 출하량 · ECOUNT 판
     );
     expect(reconDup.status).toBe(200);
     expect((await reconDup.json()).duplicate).toBe(true);
+
+    // Exact LOT filter test: A-1 must NOT include A-10!
+    const lotA1 = await db.lot.create({
+      data: { manufacturerCode: "DIA", itemCode: "MKRIA00601A0", rawLotNo: "A-1", normalizedLotNo: "A-1", createdBy: "wp07-master" },
+    });
+    const lotA10 = await db.lot.create({
+      data: { manufacturerCode: "DIA", itemCode: "MKRIA00601A0", rawLotNo: "A-10", normalizedLotNo: "A-10", createdBy: "wp07-master" },
+    });
+    const extraBatch = await db.shipmentReportBatch.create({
+      data: {
+        fileName: "lot_exact.xlsx",
+        fileSha256: "e".repeat(64),
+        manufacturerCode: "DIA",
+        uploadedBy: "wp07-master",
+        lines: {
+          create: [
+            {
+              lineNo: 1,
+              sourceKey: "exact-a1",
+              shipDate: new Date("2026-12-21T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "㈜노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "10",
+              lotNo: "A-1",
+              lotId: lotA1.id,
+              warehouseCode: "W-DIA",
+            },
+            {
+              lineNo: 2,
+              sourceKey: "exact-a10",
+              shipDate: new Date("2026-12-21T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "㈜노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "99",
+              lotNo: "A-10",
+              lotId: lotA10.id,
+              warehouseCode: "W-DIA",
+            },
+          ],
+        },
+      },
+    });
+    expect(extraBatch.id).toBeTruthy();
+
+    const exactRes = await summaryRoute.GET(
+      authed("http://localhost/api/m7/shipments/summary?lotNo=A-1")
+    );
+    expect(exactRes.status).toBe(200);
+    const exactJson = await exactRes.json();
+    expect(exactJson.totalShippedQty).toBe(10);
+    expect(exactJson.byLot.length).toBe(1);
+    expect(exactJson.byLot[0].lotNo).toBe("A-1");
   });
 });

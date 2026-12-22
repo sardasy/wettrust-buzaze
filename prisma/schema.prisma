@@ -1450,14 +1450,19 @@ model EcountSalesReconBatch {
   id                  String                  @id @default(cuid())
   fileName            String
   fileSha256          String                  @unique
+  periodFrom          String?
+  periodTo            String?
   uploadedBy          String
   uploadedAt          DateTime                @default(now())
   totalErpRows        Int                     @default(0)
+  duplicateErpRows    Int                     @default(0)
   matchedCount        Int                     @default(0)
+  notExportedCount    Int                     @default(0)
   unreflectedCount    Int                     @default(0)
   partialCount        Int                     @default(0)
   overReflectedCount  Int                     @default(0)
   amountMismatchCount Int                     @default(0)
+  reviewRequiredCount Int                     @default(0)
   erpOnlyCount        Int                     @default(0)
   lines               EcountSalesReconLine[]
 }

@@ -41,13 +41,18 @@ interface ReconLine {
 interface ReconBatch {
   id: string;
   fileName: string;
+  periodFrom: string | null;
+  periodTo: string | null;
   uploadedAt: string;
   totalErpRows: number;
+  duplicateErpRows: number;
   matchedCount: number;
+  notExportedCount: number;
   unreflectedCount: number;
   partialCount: number;
   overReflectedCount: number;
   amountMismatchCount: number;
+  reviewRequiredCount: number;
   erpOnlyCount: number;
   lines: ReconLine[];
 }
@@ -57,6 +62,8 @@ export function SalesReconAndSummaryPanel() {
   const [byLot, setByLot] = useState<LotAgg[]>([]);
   const [returnsNote, setReturnsNote] = useState("반품 미반영(수기 대장 참조)");
   const [reconBatches, setReconBatches] = useState<ReconBatch[]>([]);
+  const [periodFrom, setPeriodFrom] = useState("");
+  const [periodTo, setPeriodTo] = useState("");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -88,18 +95,23 @@ export function SalesReconAndSummaryPanel() {
     try {
       const fd = new FormData();
       fd.append("file", file);
+      if (periodFrom) fd.append("from", periodFrom);
+      if (periodTo) fd.append("to", periodTo);
       const res = await fetch("/api/m7/sales-recon", { method: "POST", body: fd });
       const j = await res.json();
       if (!res.ok) throw new Error(j.message || "판매전표 대사 실패");
       const b = j.batch as ReconBatch;
       setNotice({
         type:
-          b.overReflectedCount > 0 || b.amountMismatchCount > 0 || b.unreflectedCount > 0
+          b.overReflectedCount > 0 ||
+          b.amountMismatchCount > 0 ||
+          b.unreflectedCount > 0 ||
+          b.reviewRequiredCount > 0
             ? "err"
             : "ok",
         text: j.duplicate
           ? `동일한 ECOUNT 판매현황 파일이 이미 대사되어 있습니다 (${file.name}).`
-          : `판매전표 대사 완료 — 일치 ${b.matchedCount} · 미반영 ${b.unreflectedCount} · 부분 ${b.partialCount} · 초과차이 ${b.overReflectedCount} · 금액불일치 ${b.amountMismatchCount} · ERP단독 ${b.erpOnlyCount}`,
+          : `판매전표 대사 완료 — 일치 ${b.matchedCount} · 엑셀미생성 ${b.notExportedCount} · 미반영 ${b.unreflectedCount} · 부분 ${b.partialCount} · 초과차이 ${b.overReflectedCount} · 금액불일치 ${b.amountMismatchCount} · 확인대기 ${b.reviewRequiredCount} · ERP단독 ${b.erpOnlyCount}${b.duplicateErpRows > 0 ? ` (중복행 ${b.duplicateErpRows}건 제외)` : ""}`,
       });
       await load();
     } catch (e) {
@@ -232,7 +244,23 @@ export function SalesReconAndSummaryPanel() {
               ECOUNT 판매현황 엑셀(.xlsx)을 올리면 적요 추적 키(SCM:...)로 원출하 행과 자동 대사합니다.
             </p>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={periodFrom}
+              onChange={(e) => setPeriodFrom(e.target.value)}
+              aria-label="대사 시작일"
+              className="rounded-lg border border-slate-300 px-2 py-1 text-xs"
+            />
+            <span className="text-xs text-slate-400">~</span>
+            <input
+              type="date"
+              value={periodTo}
+              onChange={(e) => setPeriodTo(e.target.value)}
+              aria-label="대사 종료일"
+              className="rounded-lg border border-slate-300 px-2 py-1 text-xs"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
             <Upload className="h-3.5 w-3.5" />
             ECOUNT 판매현황 업로드 (.xlsx)
             <input
@@ -247,6 +275,7 @@ export function SalesReconAndSummaryPanel() {
               }}
             />
           </label>
+          </div>
         </div>
 
         {notice && (
@@ -266,8 +295,10 @@ export function SalesReconAndSummaryPanel() {
             <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-xs">
               <span className="font-bold text-slate-800">{b.fileName}</span>
               <span className="font-mono text-[11px] text-slate-600">
-                일치 {b.matchedCount} · 미반영 {b.unreflectedCount} · 부분 {b.partialCount} · 초과차이{" "}
-                {b.overReflectedCount} · 금액불일치 {b.amountMismatchCount} · ERP단독 {b.erpOnlyCount}
+                {b.periodFrom || b.periodTo ? `[${b.periodFrom ?? ""}~${b.periodTo ?? ""}] ` : ""}
+                일치 {b.matchedCount} · 엑셀미생성 {b.notExportedCount} · 미반영 {b.unreflectedCount} · 부분{" "}
+                {b.partialCount} · 초과차이 {b.overReflectedCount} · 금액불일치 {b.amountMismatchCount} · 확인대기{" "}
+                {b.reviewRequiredCount} · ERP단독 {b.erpOnlyCount}
               </span>
             </div>
             <div className="overflow-x-auto">
