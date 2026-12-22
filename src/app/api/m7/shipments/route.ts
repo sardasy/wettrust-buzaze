@@ -265,11 +265,26 @@ export async function POST(req: Request) {
     const memoCol = findCol([/비고|적요|메모/]);
     const slipCol = findCol([/전표번호|출하번호|송장번호|키/]);
 
-    const [items, prodOrders, existingSourceKeys] = await Promise.all([
+    const [items, prodOrders, existingSourceKeys, vendors] = await Promise.all([
       prisma.item.findMany({ where: { ecountCode: { not: null }, isActive: true } }),
       prisma.productionOrder.findMany({ select: { id: true, orderNo: true } }),
       prisma.shipmentLine.findMany({ select: { sourceKey: true } }),
+      prisma.vendor.findMany({
+        select: { ecountVendorCode: true, name: true, legalName: true, aliases: true },
+      }),
     ]);
+
+    const normCust = (s: string) =>
+      s.replace(/㈜|\(주\)|주식회사/g, "").replace(/\s+/g, "").toLowerCase();
+    const vendorCodeByNorm = new Map<string, string>();
+    for (const v of vendors) {
+      const code = v.ecountVendorCode?.trim();
+      if (!code) continue;
+      for (const cand of [v.name, v.legalName ?? "", ...(v.aliases ?? [])]) {
+        const k = normCust(cand);
+        if (k) vendorCodeByNorm.set(k, code);
+      }
+    }
 
     const itemByCode = new Map(items.map((i) => [i.ecountCode!.toUpperCase(), i]));
     const itemByName = new Map(items.map((i) => [i.name.replace(/\s+/g, "").toLowerCase(), i]));
@@ -281,6 +296,7 @@ export async function POST(req: Request) {
       lineNo: number;
       sourceKey: string;
       shipDate: Date;
+      customerCode: string | null;
       customerName: string;
       orderNo: string | null;
       rawItemCode: string | null;
@@ -356,6 +372,7 @@ export async function POST(req: Request) {
         lineNo: parsedLines.length + 1,
         sourceKey,
         shipDate: new Date(`${shipDateStr}T00:00:00.000Z`),
+        customerCode: vendorCodeByNorm.get(normCust(customerName)) ?? null,
         customerName,
         orderNo,
         rawItemCode: rawCode || null,

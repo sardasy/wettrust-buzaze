@@ -132,6 +132,17 @@ async function handleExport(
         effectiveBoms.map((b) => [b.finishedItemId, Number(b.baseQty)])
       );
 
+      const exportMetaByLineId = new Map<
+        string,
+        {
+          customerCode: string;
+          unitPrice: number | null;
+          supplyAmount: number | null;
+          vatAmount: number | null;
+          totalAmount: number | null;
+        }
+      >();
+
       const bytes = await exportSalesShipmentExcel(
         batch.lines.map((l, idx) => {
           const code = l.ecountItemCode!;
@@ -168,6 +179,14 @@ async function handleExport(
             supplyAmount !== null && vatAmount !== null
               ? supplyAmount + vatAmount
               : null;
+
+          exportMetaByLineId.set(l.id, {
+            customerCode,
+            unitPrice,
+            supplyAmount,
+            vatAmount,
+            totalAmount,
+          });
 
           const { ct, pcs } = computeSalesPackMetrics({
             itemCode: code,
@@ -207,7 +226,18 @@ async function handleExport(
       const fileName = `ECOUNT_sales_shipment_${batch.manufacturerCode}_${batch.id.slice(0, 8)}.xlsx`;
       const fileSha256 = createHash("sha256").update(bytes).digest("hex");
 
-      // Record append-only export log & used ReleaseDecision IDs inside the locked transaction
+      // R-1: 확정된 ECOUNT 거래처코드를 원출하 행에 저장
+      for (const l of batch.lines) {
+        const meta = exportMetaByLineId.get(l.id);
+        if (meta && l.customerCode !== meta.customerCode) {
+          await tx.shipmentLine.update({
+            where: { id: l.id },
+            data: { customerCode: meta.customerCode },
+          });
+        }
+      }
+
+      // Record append-only export log & used ReleaseDecision IDs + exact integer amounts inside the locked transaction
       const exportLog = await tx.shipmentExportLog.create({
         data: {
           batchId: batch.id,
@@ -217,12 +247,17 @@ async function handleExport(
           lines: {
             create: batch.lines.map((l) => {
               const passInfo = passedByLineId.get(l.id)!;
+              const meta = exportMetaByLineId.get(l.id);
               return {
                 shipmentLineId: l.id,
                 lotId: passInfo.lotId,
                 releaseDecisionId: passInfo.releaseDecisionId,
                 traceKey: passInfo.traceKey,
                 qty: String(l.qty),
+                unitPrice: meta?.unitPrice != null ? BigInt(meta.unitPrice) : null,
+                supplyAmount: meta?.supplyAmount != null ? BigInt(meta.supplyAmount) : null,
+                vatAmount: meta?.vatAmount != null ? BigInt(meta.vatAmount) : null,
+                totalAmount: meta?.totalAmount != null ? BigInt(meta.totalAmount) : null,
               };
             }),
           },

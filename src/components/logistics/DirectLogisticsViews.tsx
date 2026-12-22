@@ -15,6 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { MarketReleaseWorkbench } from "@/components/quality/MarketReleaseWorkbench";
+import { SalesReconAndSummaryPanel } from "@/components/logistics/SalesReconAndSummaryPanel";
 
 function useEnsureM7Session() {
   useEffect(() => {
@@ -766,6 +767,7 @@ export function ShipmentReportPanel() {
         </div>
         );
       })}
+      <SalesReconAndSummaryPanel />
     </div>
   );
 }

@@ -1208,6 +1208,7 @@ model ShipmentLine {
   lineNo             Int
   sourceKey          String                      @unique
   shipDate           DateTime                    @db.Date
+  customerCode       String?
   customerName       String
   orderNo            String?
   rawItemCode        String?
@@ -1225,6 +1226,8 @@ model ShipmentLine {
   lot                Lot?                        @relation(fields: [lotId], references: [id])
   exportLines        ShipmentExportLine[]
   unreleasedIncident UnreleasedShipmentIncident?
+
+  @@index([customerCode])
 }
 
 model MonthlyStockReconBatch {
@@ -1424,6 +1427,10 @@ model ShipmentExportLine {
   releaseDecisionId String
   traceKey          String
   qty               Decimal           @db.Decimal(18, 3)
+  unitPrice         BigInt?
+  supplyAmount      BigInt?
+  vatAmount         BigInt?
+  totalAmount       BigInt?
   createdAt         DateTime          @default(now())
   exportLog         ShipmentExportLog @relation(fields: [exportLogId], references: [id], onDelete: Restrict)
   shipmentLine      ShipmentLine      @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
@@ -1433,6 +1440,54 @@ model ShipmentExportLine {
   @@index([traceKey])
   @@index([lotId])
   @@index([releaseDecisionId])
+}
+
+// ============================================================================
+// WP-07: ECOUNT 판매전표 대사 (원출하 행 기준 · 초과차이 · 0원 오차 금액대사)
+// ============================================================================
+
+model EcountSalesReconBatch {
+  id                  String                  @id @default(cuid())
+  fileName            String
+  fileSha256          String                  @unique
+  uploadedBy          String
+  uploadedAt          DateTime                @default(now())
+  totalErpRows        Int                     @default(0)
+  matchedCount        Int                     @default(0)
+  unreflectedCount    Int                     @default(0)
+  partialCount        Int                     @default(0)
+  overReflectedCount  Int                     @default(0)
+  amountMismatchCount Int                     @default(0)
+  erpOnlyCount        Int                     @default(0)
+  lines               EcountSalesReconLine[]
+}
+
+model EcountSalesReconLine {
+  id             String                @id @default(cuid())
+  batchId        String
+  shipmentLineId String?
+  traceKey       String?
+  customerCode   String?
+  customerName   String
+  itemCode       String
+  lotNo          String?
+  shipDate       String?
+  shippedQty     Decimal               @db.Decimal(18, 3)
+  erpQty         Decimal               @db.Decimal(18, 3)
+  qtyDiff        Decimal               @db.Decimal(18, 3)
+  expectedSupply BigInt?
+  erpSupply      BigInt?
+  expectedVat    BigInt?
+  erpVat         BigInt?
+  expectedTotal  BigInt?
+  erpTotal       BigInt?
+  amountDiff     BigInt                @default(0)
+  status         String
+  note           String?
+  batch          EcountSalesReconBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@index([batchId, status])
+  @@index([shipmentLineId])
 }
 
 model ShipmentBatchSplitLog {
