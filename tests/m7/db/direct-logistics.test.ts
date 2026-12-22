@@ -217,6 +217,39 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
   });
 
   it("합격 기준 3: 제조소 출하보고 같은 파일 재업로드 시 중복 전표 0건, 미매핑 품목 엑셀 차단, 정상 파일 ECOUNT 판매출고 생성", async () => {
+    // Pre-release LOT-2612A (WP-08A: market release PASS required before ECOUNT sales export)
+    const preLot = await db.lot.create({
+      data: {
+        manufacturerCode: "NEWNNEW",
+        itemCode: "MKRIA00601A0",
+        rawLotNo: "LOT-2612A",
+        normalizedLotNo: "LOT-2612A",
+        totalCompletedQty: "5760",
+        createdBy: "logi-tester",
+      },
+    });
+    await db.lotEvidence.create({
+      data: {
+        lotId: preLot.id,
+        evidenceType: "COA",
+        fileName: "COA_2612A.pdf",
+        fileSha256: "a".repeat(64),
+        fileSize: 128,
+        uploadedBy: "logi-tester",
+      },
+    });
+    await db.releaseDecision.create({
+      data: {
+        lotId: preLot.id,
+        decision: "PASS",
+        reason: "사전 시장출하 승인",
+        decidedBy: "logi-tester",
+        decidedByName: "오혁진",
+        reauthenticated: true,
+        evidenceCount: 1,
+      },
+    });
+
     const goodFile = await makeXlsxFile(
       "출하보고",
       [
@@ -420,7 +453,7 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
     expect(await shipment.json()).toMatchObject({ code: "INVALID_SHIP_DATE" });
   });
 
-  it("품질관리: 제조소 입고확인서·검사결과 수신 기록 등록 및 판정 갱신", async () => {
+  it("품질관리: 제조소 입고확인서·검사결과 수신 기록은 불변 등록(PATCH 제거, M-2)", async () => {
     const r1 = await qualityRoute.POST(
       authed("http://localhost/api/m7/quality-records", {
         method: "POST",
@@ -434,22 +467,14 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
           lotNo: "LOT-2612A",
           qty: 5760,
           inspectedOn: "2026-12-18",
-          result: "PENDING",
+          result: "PASS",
           documentName: "뉴앤뉴_성적서_261218.pdf",
         }),
       })
     );
     expect(r1.status).toBe(201);
     const rec = await r1.json();
-
-    const r2 = await qualityRoute.PATCH(
-      authed("http://localhost/api/m7/quality-records", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: rec.id, result: "PASS", note: "출하 적합" }),
-      })
-    );
-    expect(r2.status).toBe(200);
-    expect((await r2.json()).result).toBe("PASS");
+    expect(rec.result).toBe("PASS");
+    expect("PATCH" in qualityRoute).toBe(false);
   });
 });

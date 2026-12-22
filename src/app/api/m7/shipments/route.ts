@@ -4,6 +4,10 @@ import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import {
+  recordIncidentIfUnreleased,
+  upsertLotFromActivity,
+} from "@/modules/m7/release/infra/service";
 import { kstDate } from "@/modules/m7/shared/time";
 
 function normHeader(v: unknown): string {
@@ -47,7 +51,22 @@ export async function GET() {
       prisma.shipmentReportBatch.findMany({
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         take: 30,
-        include: { lines: { orderBy: { lineNo: "asc" } } },
+        include: {
+          lines: {
+            orderBy: { lineNo: "asc" },
+            include: {
+              lot: {
+                include: {
+                  decisions: { orderBy: [{ decidedAt: "desc" }, { id: "desc" }], take: 1 },
+                },
+              },
+              unreleasedIncident: {
+                select: { id: true, incidentCode: true, status: true },
+              },
+            },
+          },
+          exportLogs: { select: { id: true, exportedAt: true } },
+        },
       }),
       prisma.manufacturer.findMany({
         where: { active: true, code: { not: "SEJONG" } },
@@ -89,25 +108,28 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      batches: batches.map((b) => ({
-        id: b.id,
-        fileName: b.fileName,
-        fileSha256: b.fileSha256,
-        manufacturerCode: b.manufacturerCode,
-        uploadedBy: b.uploadedBy,
-        uploadedAt: b.uploadedAt.toISOString(),
-        totalLines: b.lines.length,
-        unmappedCount: b.lines.filter((l) => !l.matched).length,
-        totalQty: b.lines.reduce((s, l) => s + Number(l.qty), 0),
-        lines: b.lines.map((l) => {
+      batches: batches.map((b) => {
+        const mappedLines = b.lines.map((l) => {
           const po = l.productionOrderId ? poById.get(l.productionOrderId) : undefined;
           const poLine = po?.lines.find((pl) => pl.finishedItemId === l.ecountItemCode);
           const cumulativeShipped =
             l.productionOrderId && l.ecountItemCode
               ? shippedByOrderItem.get(`${l.productionOrderId}\u0001${l.ecountItemCode}`) ?? Number(l.qty)
               : null;
+          const latestDecision = l.lot?.decisions[0]?.decision ?? null;
+          const releaseStatus = !l.matched
+            ? "UNMAPPED"
+            : !l.lotId
+              ? "LOT_UNLINKED"
+              : l.unreleasedIncident?.status === "OPEN"
+                ? "OPEN_INCIDENT"
+                : l.unreleasedIncident?.status === "ESCALATED_RECALL"
+                  ? "ESCALATED_RECALL"
+                  : latestDecision ?? "NOT_RELEASED";
           return {
             ...l,
+            lot: undefined,
+            unreleasedIncident: undefined,
             qty: String(l.qty),
             shipDate: l.shipDate.toISOString().slice(0, 10),
             linkedOrderNo: po?.orderNo ?? l.orderNo ?? null,
@@ -117,9 +139,33 @@ export async function GET() {
               l.ecountItemCode && defaultPriceByCode.has(l.ecountItemCode)
                 ? defaultPriceByCode.get(l.ecountItemCode)!
                 : null,
+            releaseStatus,
+            openIncidentCode:
+              l.unreleasedIncident?.status === "OPEN"
+                ? l.unreleasedIncident.incidentCode
+                : null,
           };
-        }),
-      })),
+        });
+        const blockedCount = mappedLines.filter((l) => l.releaseStatus !== "PASS").length;
+        const passCount = mappedLines.length - blockedCount;
+        return {
+          id: b.id,
+          fileName: b.fileName,
+          fileSha256: b.fileSha256,
+          manufacturerCode: b.manufacturerCode,
+          batchKind: b.batchKind,
+          parentBatchId: b.parentBatchId,
+          uploadedBy: b.uploadedBy,
+          uploadedAt: b.uploadedAt.toISOString(),
+          totalLines: b.lines.length,
+          unmappedCount: b.lines.filter((l) => !l.matched).length,
+          blockedCount,
+          passCount,
+          exportCount: b.exportLogs.length,
+          totalQty: b.lines.reduce((s, l) => s + Number(l.qty), 0),
+          lines: mappedLines,
+        };
+      }),
       manufacturers,
     });
   } catch (e) {
@@ -347,6 +393,68 @@ export async function POST(req: Request) {
 
     // Check if any shipped line exceeds recorded production completion qty (UAT-09 warning)
     const warnings: string[] = [];
+    const createdIncidents: Array<{ id: string; incidentCode: string; lineNo: number }> = [];
+
+    // WP-08A: Link LOTs (M-3), record UNRELEASED_SHIPMENT incidents (G-2), and check LOT qty excess (M-4)
+    for (const l of created.lines) {
+      let linkedLotId: string | null = null;
+      if (l.lotNo && l.ecountItemCode) {
+        const lotRes = await upsertLotFromActivity(prisma, {
+          manufacturerCode: mfr.code,
+          itemCode: l.ecountItemCode,
+          rawLotNo: l.lotNo,
+          actor: user,
+        });
+        linkedLotId = lotRes.lot.id;
+        await prisma.shipmentLine.update({
+          where: { id: l.id },
+          data: { lotId: linkedLotId },
+        });
+        if (lotRes.leadingZeroConflictWith) {
+          warnings.push(
+            `${l.lineNo}행 LOT(${l.lotNo}): 앞자리 0만 다른 유사 LOT(${lotRes.leadingZeroConflictWith})가 존재합니다.`
+          );
+        }
+
+        // M-4: LOT 누적 출하 수량 > LOT 누적 생산완료 수량 경고
+        const totalCompleted = Number(lotRes.lot.totalCompletedQty);
+        if (totalCompleted > 0) {
+          const agg = await prisma.shipmentLine.aggregate({
+            where: { lotId: linkedLotId },
+            _sum: { qty: true },
+          });
+          const totalShipped = Number(agg._sum.qty ?? 0);
+          if (totalShipped > totalCompleted) {
+            warnings.push(
+              `${l.lineNo}행 LOT(${lotRes.lot.normalizedLotNo}): 누적 출하 수량(${totalShipped.toLocaleString()}EA)이 LOT 완료 수량(${totalCompleted.toLocaleString()}EA)을 초과했습니다.`
+            );
+          }
+        }
+      }
+
+      if (l.matched && l.ecountItemCode) {
+        const inc = await recordIncidentIfUnreleased(prisma, {
+          shipmentLineId: l.id,
+          lotId: linkedLotId,
+          lotNoRaw: l.lotNo,
+          manufacturerCode: mfr.code,
+          itemCode: l.ecountItemCode,
+          customerName: l.customerName,
+          qty: Number(l.qty),
+          shipDate: l.shipDate,
+        });
+        if (inc) {
+          createdIncidents.push({
+            id: inc.id,
+            incidentCode: inc.incidentCode,
+            lineNo: l.lineNo,
+          });
+          warnings.push(
+            `${l.lineNo}행 무판정 출하 사건 기록(${inc.incidentCode}): 시장출하 PASS 판정 및 사건 해소 전까지 판매입력 엑셀이 차단됩니다.`
+          );
+        }
+      }
+    }
     const linkedPoIds = Array.from(
       new Set(created.lines.map((l) => l.productionOrderId).filter((x): x is string => Boolean(x)))
     );
@@ -377,6 +485,7 @@ export async function POST(req: Request) {
         duplicate: false,
         skippedDuplicateRows,
         warnings,
+        incidentsCreated: createdIncidents,
         batch: {
           ...created,
           uploadedAt: created.uploadedAt.toISOString(),

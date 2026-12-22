@@ -80,3 +80,28 @@ CREATE TRIGGER posting_append_only BEFORE UPDATE OR DELETE ON "ConsumptionPostin
 -- 완료 수량 범위(A15): 누적 0 이상. 110% 상한은 라인 수량이 필요해 서비스에서 검사
 ALTER TABLE "ProductionCompletion" ADD CONSTRAINT completion_cumulative_nonneg CHECK ("cumulativeQty" >= 0);
 ALTER TABLE "ProductionCompletion" ADD CONSTRAINT completion_qty_nonzero CHECK (qty <> 0);
+
+-- ── WP-08A 시장출하 판정·증빙·내보내기·분리 이력 불변성 (M-2, AC-10) ──
+DO $$
+BEGIN
+  IF to_regclass('"ReleaseDecision"') IS NOT NULL THEN
+    CREATE TRIGGER release_decision_append_only BEFORE UPDATE OR DELETE ON "ReleaseDecision"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"LotEvidence"') IS NOT NULL THEN
+    CREATE TRIGGER lot_evidence_append_only BEFORE UPDATE OR DELETE ON "LotEvidence"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ShipmentExportLog"') IS NOT NULL THEN
+    CREATE TRIGGER shipment_export_log_append_only BEFORE UPDATE OR DELETE ON "ShipmentExportLog"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ShipmentExportLine"') IS NOT NULL THEN
+    CREATE TRIGGER shipment_export_line_append_only BEFORE UPDATE OR DELETE ON "ShipmentExportLine"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ShipmentBatchSplitLog"') IS NOT NULL THEN
+    CREATE TRIGGER shipment_batch_split_log_append_only BEFORE UPDATE OR DELETE ON "ShipmentBatchSplitLog"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+END $$;

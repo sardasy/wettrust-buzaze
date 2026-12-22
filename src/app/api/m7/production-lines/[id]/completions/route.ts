@@ -1,8 +1,10 @@
+import { prisma } from "@/lib/prisma";
 import {
   getM7,
   requireM7User,
   toM7Response,
 } from "@/modules/m7/planning-app/infra/runtime";
+import { upsertLotFromActivity } from "@/modules/m7/release/infra/service";
 
 // POST /api/m7/production-lines/[id]/completions -> 완료 기록 및 사급재고 차감 전기
 export async function POST(
@@ -33,7 +35,35 @@ export async function POST(
       },
       b.cartons !== undefined ? { cartons: b.cartons } : undefined
     );
-    return Response.json(r, { status: r.duplicate ? 200 : 201 });
+
+    // M-3: 생산완료에 LOT가 있으면 Lot 마스터에 누적 수량 반영 및 앞자리 0 경고 반환
+    let lotWarning: string | null = null;
+    if (!r.duplicate && b.lotNo?.trim()) {
+      const poLine = await prisma.productionOrderLine.findUnique({
+        where: { id },
+        include: {
+          order: { include: { manufacturer: { select: { code: true } } } },
+        },
+      });
+      if (poLine) {
+        const addedQty = Math.max(0, Number(r.completion?.qty ?? b.qty ?? 0));
+        const lotRes = await upsertLotFromActivity(prisma, {
+          manufacturerCode: poLine.order.manufacturer.code,
+          itemCode: poLine.finishedItemId,
+          rawLotNo: b.lotNo.trim(),
+          addCompletedQty: addedQty,
+          actor: user,
+        });
+        if (lotRes.leadingZeroConflictWith) {
+          lotWarning = `앞자리 0만 다른 유사 LOT(${lotRes.leadingZeroConflictWith})가 존재합니다. 별개 LOT로 유지됩니다.`;
+        }
+      }
+    }
+
+    return Response.json(
+      { ...r, ...(lotWarning ? { lotWarning } : {}) },
+      { status: r.duplicate ? 200 : 201 }
+    );
   } catch (e) {
     return toM7Response(e);
   }

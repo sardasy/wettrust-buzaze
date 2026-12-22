@@ -10,9 +10,11 @@ import {
   FileSpreadsheet,
   Plus,
   RefreshCw,
+  Scissors,
   Truck,
   Upload,
 } from "lucide-react";
+import { MarketReleaseWorkbench } from "@/components/quality/MarketReleaseWorkbench";
 
 function useEnsureM7Session() {
   useEffect(() => {
@@ -379,10 +381,15 @@ interface ShipmentBatchView {
   id: string;
   fileName: string;
   manufacturerCode: string;
+  batchKind?: string;
+  parentBatchId?: string | null;
   uploadedBy: string;
   uploadedAt: string;
   totalLines: number;
   unmappedCount: number;
+  blockedCount?: number;
+  passCount?: number;
+  exportCount?: number;
   totalQty: number;
   lines: {
     id: string;
@@ -397,6 +404,9 @@ interface ShipmentBatchView {
     qty: string;
     unit: string;
     lotNo: string | null;
+    lotId?: string | null;
+    releaseStatus?: string;
+    openIncidentCode?: string | null;
     orderedQty: number | null;
     cumulativeShippedQty: number | null;
     defaultUnitPrice?: number | null;
@@ -479,6 +489,25 @@ export function ShipmentReportPanel() {
     if (!trimmed) return null;
     const n = Number(trimmed);
     return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+  };
+
+  const handleSplitBatch = async (batchId: string) => {
+    setNotice(null);
+    const res = await fetch(`/api/m7/shipments/${batchId}/split`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const j = await res.json();
+    if (!res.ok) {
+      setNotice({ type: "err", text: j.message || "차단 행 분리 실패" });
+      return;
+    }
+    setNotice({
+      type: "ok",
+      text: `차단 행 ${j.movedLineCount}건을 보류 배치로 분리했습니다. 남은 PASS ${j.remainingPassCount}건으로 ECOUNT 판매출고 엑셀을 생성할 수 있습니다.`,
+    });
+    await load();
   };
 
   const handleExport = async (batch: ShipmentBatchView) => {
@@ -585,9 +614,24 @@ export function ShipmentReportPanel() {
               <span className="ml-2 text-slate-500">
                 {b.manufacturerCode} · {b.totalLines}행 · 합계 {b.totalQty.toLocaleString("ko-KR")}
               </span>
+              {b.batchKind === "HOLD_SPLIT" && (
+                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                  보류 분리 배치
+                </span>
+              )}
               {b.unmappedCount > 0 && (
                 <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
                   미매핑 {b.unmappedCount}건
+                </span>
+              )}
+              {(b.blockedCount ?? 0) > 0 && (
+                <span className="ml-2 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700">
+                  출하판정 차단 {b.blockedCount}건
+                </span>
+              )}
+              {(b.exportCount ?? 0) > 0 && (
+                <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  엑셀 생성 {b.exportCount}회 (ECOUNT 반영 별도)
                 </span>
               )}
               {missingPriceCount > 0 && (
@@ -596,14 +640,26 @@ export function ShipmentReportPanel() {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => void handleExport(b)}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-            >
-              <Download className="h-3.5 w-3.5" />
-              ECOUNT 판매출고 (.xlsx)
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(b.blockedCount ?? 0) > 0 && (b.passCount ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleSplitBatch(b.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                  차단 행 보류 분리 (PASS {b.passCount}건 유지)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleExport(b)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                ECOUNT 판매출고 (.xlsx)
+              </button>
+            </div>
           </div>
           {missingPriceCount > 0 && (
             <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[11px] font-medium text-amber-900">
@@ -620,7 +676,7 @@ export function ShipmentReportPanel() {
                   <th className="px-3 py-2">품목 (ECOUNT 매핑)</th>
                   <th className="px-3 py-2 text-right">출하수량 (누적/발주)</th>
                   <th className="px-3 py-2 text-right">판매단가 (원)</th>
-                  <th className="px-3 py-2">LOT</th>
+                  <th className="px-3 py-2">LOT / 출하판정</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -679,7 +735,28 @@ export function ShipmentReportPanel() {
                         <span className="text-[10px] text-slate-400">-</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 font-mono text-slate-600">{l.lotNo ?? "-"}</td>
+                    <td className="px-3 py-2 font-mono text-slate-600">
+                      <div>{l.lotNo ?? "-"}</div>
+                      <span
+                        className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                          l.releaseStatus === "PASS"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {l.releaseStatus === "PASS"
+                          ? "PASS"
+                          : l.releaseStatus === "HOLD"
+                            ? "HOLD 차단"
+                            : l.releaseStatus === "FAIL"
+                              ? "FAIL 차단"
+                              : l.releaseStatus === "OPEN_INCIDENT"
+                                ? `미해소 사건(${l.openIncidentCode ?? ""})`
+                                : l.releaseStatus === "LOT_UNLINKED"
+                                  ? "LOT 미연결"
+                                  : "미판정 차단"}
+                      </span>
+                    </td>
                   </tr>
                   );
                 })}
@@ -974,17 +1051,9 @@ export function QualityRecordsPanel() {
     await load();
   };
 
-  const handleUpdateResult = async (id: string, nextResult: QaRecordView["result"]) => {
-    const res = await fetch("/api/m7/quality-records", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, result: nextResult }),
-    });
-    if (res.ok) await load();
-  };
-
   return (
     <div className="space-y-4">
+      <MarketReleaseWorkbench />
       <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between">
           <div>
@@ -1115,10 +1184,8 @@ export function QualityRecordsPanel() {
                     </td>
                     <td className="px-3 py-2 text-[11px] text-slate-600">{r.documentName ?? "-"}</td>
                     <td className="px-3 py-2">
-                      <select
-                        value={r.result}
-                        onChange={(e) => void handleUpdateResult(r.id, e.target.value as QaRecordView["result"])}
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      <span
+                        className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                           r.result === "PASS"
                             ? "bg-emerald-100 text-emerald-800"
                             : r.result === "FAIL"
@@ -1128,11 +1195,14 @@ export function QualityRecordsPanel() {
                                 : "bg-slate-100 text-slate-700"
                         }`}
                       >
-                        <option value="PENDING">대기</option>
-                        <option value="PASS">합격</option>
-                        <option value="HOLD">보류</option>
-                        <option value="FAIL">불합격</option>
-                      </select>
+                        {r.result === "PASS"
+                          ? "합격 (제조소)"
+                          : r.result === "FAIL"
+                            ? "불합격"
+                            : r.result === "HOLD"
+                              ? "보류"
+                              : "대기"}
+                      </span>
                     </td>
                   </tr>
                 ))

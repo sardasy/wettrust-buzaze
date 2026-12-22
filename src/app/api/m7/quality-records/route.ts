@@ -148,30 +148,3 @@ export async function POST(req: Request) {
     return toM7Response(e);
   }
 }
-
-export async function PATCH(req: Request) {
-  const user = await requireM7User(req);
-  if (user instanceof Response) return user;
-
-  try {
-    const body = (await req.json()) as {
-      id?: string;
-      result?: "PENDING" | "PASS" | "HOLD" | "FAIL";
-      note?: string | null;
-    };
-    if (!body.id || !body.result) {
-      return NextResponse.json({ code: "INVALID_INPUT", message: "레코드 ID와 판정 결과를 입력하세요." }, { status: 400 });
-    }
-    const updated = await prisma.qualityInspectionRecord.update({
-      where: { id: body.id },
-      data: {
-        result: body.result,
-        ...(body.note !== undefined ? { note: body.note } : {}),
-        recordedBy: user,
-      },
-    });
-    return NextResponse.json(updated);
-  } catch (e) {
-    return toM7Response(e);
-  }
-}

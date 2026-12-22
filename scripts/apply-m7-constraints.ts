@@ -40,6 +40,12 @@ async function main() {
       DROP TRIGGER IF EXISTS posting_append_only ON "ConsumptionPosting";
       DROP FUNCTION IF EXISTS posting_append_only();
 
+      DROP TRIGGER IF EXISTS release_decision_append_only ON "ReleaseDecision";
+      DROP TRIGGER IF EXISTS lot_evidence_append_only ON "LotEvidence";
+      DROP TRIGGER IF EXISTS shipment_export_log_append_only ON "ShipmentExportLog";
+      DROP TRIGGER IF EXISTS shipment_export_line_append_only ON "ShipmentExportLine";
+      DROP TRIGGER IF EXISTS shipment_batch_split_log_append_only ON "ShipmentBatchSplitLog";
+
       ALTER TABLE "ProductionCompletion" DROP CONSTRAINT IF EXISTS completion_cumulative_nonneg;
       ALTER TABLE "ProductionCompletion" DROP CONSTRAINT IF EXISTS completion_qty_nonzero;
     `);
@@ -63,7 +69,12 @@ async function main() {
           'snapshot_immutable',
           'completion_append_only',
           'requirement_line_lock',
-          'posting_append_only'
+          'posting_append_only',
+          'release_decision_append_only',
+          'lot_evidence_append_only',
+          'shipment_export_log_append_only',
+          'shipment_export_line_append_only',
+          'shipment_batch_split_log_append_only'
         )
       ORDER BY tgname;
     `);
@@ -79,9 +90,9 @@ async function main() {
     console.log(
       `[m7-constraints] Applied cleanly to public schema: ${triggers.length} triggers, ${indexes.length} partial unique indexes.`
     );
-    if (triggers.length !== 7 || indexes.length !== 3) {
+    if (triggers.length !== 12 || indexes.length !== 3) {
       throw new Error(
-        `Expected 7 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
+        `Expected 12 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
       );
     }
   } catch (err) {

@@ -1187,34 +1187,41 @@ model WarehouseTransfer {
 }
 
 model ShipmentReportBatch {
-  id               String         @id @default(cuid())
+  id               String              @id @default(cuid())
   fileName         String
-  fileSha256       String         @unique
+  fileSha256       String              @unique
   manufacturerCode String
+  batchKind        String              @default("NORMAL")
+  parentBatchId    String?
   uploadedBy       String
-  uploadedAt       DateTime       @default(now())
+  uploadedAt       DateTime            @default(now())
   lines            ShipmentLine[]
+  exportLogs       ShipmentExportLog[]
 }
 
 model ShipmentLine {
-  id                String              @id @default(cuid())
-  batchId           String
-  lineNo            Int
-  sourceKey         String              @unique
-  shipDate          DateTime            @db.Date
-  customerName      String
-  orderNo           String?
-  rawItemCode       String?
-  rawItemName       String
-  ecountItemCode    String?
-  matched           Boolean             @default(false)
-  qty               Decimal             @db.Decimal(18, 3)
-  unit              String              @default("EA")
-  lotNo             String?
-  warehouseCode     String
-  productionOrderId String?
-  note              String?
-  batch             ShipmentReportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  id                 String                      @id @default(cuid())
+  batchId            String
+  lineNo             Int
+  sourceKey          String                      @unique
+  shipDate           DateTime                    @db.Date
+  customerName       String
+  orderNo            String?
+  rawItemCode        String?
+  rawItemName        String
+  ecountItemCode     String?
+  matched            Boolean                     @default(false)
+  qty                Decimal                     @db.Decimal(18, 3)
+  unit               String                      @default("EA")
+  lotNo              String?
+  lotId              String?
+  warehouseCode      String
+  productionOrderId  String?
+  note               String?
+  batch              ShipmentReportBatch         @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  lot                Lot?                        @relation(fields: [lotId], references: [id])
+  exportLines        ShipmentExportLine[]
+  unreleasedIncident UnreleasedShipmentIncident?
 }
 
 model MonthlyStockReconBatch {
@@ -1270,4 +1277,163 @@ model QualityInspectionRecord {
   note              String?
   recordedBy        String
   recordedAt        DateTime       @default(now())
+}
+
+// ============================================================================
+// WP-08A: 시장출하 판정(Market Release Decision)과 LOT 추적
+// ============================================================================
+
+enum ReleaseDecisionStatus {
+  PASS
+  HOLD
+  FAIL
+}
+
+enum LotEvidenceType {
+  COA
+  INSPECTION_REPORT
+  STABILITY
+  OTHER
+}
+
+enum UnreleasedIncidentStatus {
+  OPEN
+  RESOLVED_PASS
+  ESCALATED_RECALL
+  RESOLVED_EXCEPTION
+}
+
+model Lot {
+  id                 String                       @id @default(cuid())
+  manufacturerCode   String
+  itemCode           String
+  rawLotNo           String
+  normalizedLotNo    String
+  totalCompletedQty  Decimal                      @default(0) @db.Decimal(18, 3)
+  leadingZeroWarning Boolean                      @default(false)
+  createdBy          String
+  createdAt          DateTime                     @default(now())
+  updatedAt          DateTime                     @updatedAt
+  evidences          LotEvidence[]
+  decisions          ReleaseDecision[]
+  shipmentLines      ShipmentLine[]
+  exportLines        ShipmentExportLine[]
+  incidents          UnreleasedShipmentIncident[]
+
+  @@unique([manufacturerCode, itemCode, normalizedLotNo])
+  @@index([normalizedLotNo])
+}
+
+model LotEvidence {
+  id           String          @id @default(cuid())
+  lotId        String
+  evidenceType LotEvidenceType @default(COA)
+  fileName     String
+  fileSha256   String
+  fileSize     Int             @default(0)
+  note         String?
+  uploadedBy   String
+  uploadedAt   DateTime        @default(now())
+  lot          Lot             @relation(fields: [lotId], references: [id], onDelete: Restrict)
+
+  @@index([lotId, uploadedAt])
+}
+
+model ReleaseDecision {
+  id              String                @id @default(cuid())
+  lotId           String
+  decision        ReleaseDecisionStatus
+  reason          String
+  decidedBy       String
+  decidedByName   String
+  reauthenticated Boolean               @default(false)
+  evidenceCount   Int                   @default(0)
+  decidedAt       DateTime              @default(now())
+  lot             Lot                   @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  exportLines     ShipmentExportLine[]
+
+  @@index([lotId, decidedAt])
+}
+
+model ReleaseNotice {
+  id               String    @id @default(cuid())
+  noticeNo         String    @unique
+  manufacturerCode String
+  lotCount         Int
+  lotIdsJson       Json
+  fileName         String
+  fileSha256       String
+  generatedBy      String
+  generatedAt      DateTime  @default(now())
+  sentAt           DateTime?
+  sentBy           String?
+  note             String?
+}
+
+model UnreleasedShipmentIncident {
+  id               String                   @id @default(cuid())
+  incidentCode     String                   @unique
+  shipmentLineId   String                   @unique
+  lotId            String?
+  lotNoRaw         String?
+  manufacturerCode String
+  itemCode         String
+  customerName     String
+  qty              Decimal                  @db.Decimal(18, 3)
+  shipDate         DateTime                 @db.Date
+  releasedAt       DateTime?
+  status           UnreleasedIncidentStatus @default(OPEN)
+  resolutionNote   String?
+  resolvedBy       String?
+  resolvedAt       DateTime?
+  createdAt        DateTime                 @default(now())
+  shipmentLine     ShipmentLine             @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
+  lot              Lot?                     @relation(fields: [lotId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+}
+
+model ShipmentExportLog {
+  id         String               @id @default(cuid())
+  batchId    String
+  fileName   String
+  fileSha256 String
+  exportedBy String
+  exportedAt DateTime             @default(now())
+  batch      ShipmentReportBatch  @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  lines      ShipmentExportLine[]
+
+  @@index([batchId, exportedAt])
+}
+
+model ShipmentExportLine {
+  id                String            @id @default(cuid())
+  exportLogId       String
+  shipmentLineId    String
+  lotId             String
+  releaseDecisionId String
+  traceKey          String
+  qty               Decimal           @db.Decimal(18, 3)
+  createdAt         DateTime          @default(now())
+  exportLog         ShipmentExportLog @relation(fields: [exportLogId], references: [id], onDelete: Restrict)
+  shipmentLine      ShipmentLine      @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
+  lot               Lot               @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  releaseDecision   ReleaseDecision   @relation(fields: [releaseDecisionId], references: [id], onDelete: Restrict)
+
+  @@index([traceKey])
+  @@index([lotId])
+  @@index([releaseDecisionId])
+}
+
+model ShipmentBatchSplitLog {
+  id                 String   @id @default(cuid())
+  sourceBatchId      String
+  holdBatchId        String
+  movedLineCount     Int
+  remainingPassCount Int
+  reason             String
+  splitBy            String
+  splitAt            DateTime @default(now())
+
+  @@index([sourceBatchId])
 }

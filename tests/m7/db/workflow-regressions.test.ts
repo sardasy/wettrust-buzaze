@@ -57,7 +57,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
       data: { name: "Test Vendor", businessRegNo: "000-00-00000", businessRegNoDigits: "0000000000", ecountVendorCode: "V-1" },
     });
     vendorId = vendor.id;
-  });
+  }, 30_000);
 
   afterAll(async () => {
     vi.unstubAllEnvs();
