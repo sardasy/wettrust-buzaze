@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
@@ -15,7 +16,7 @@ const createOrderSchema = z.object({
   lines: z
     .array(
       z.object({
-        lineCode: z.string().min(1),
+        lineCode: z.string().trim().min(1),
         itemId: z.string().optional().nullable(),
         itemName: z.string().min(1),
         spec: z.string().optional().nullable(),
@@ -44,10 +45,27 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const parsed = createOrderSchema.parse(body);
+    const lineCodes = new Set<string>();
+    for (const line of parsed.lines) {
+      if (lineCodes.has(line.lineCode)) {
+        return jsonResponse({ code: "DUPLICATE_LINE_CODE", error: `발주 라인코드가 중복되었습니다: ${line.lineCode}` }, 409);
+      }
+      lineCodes.add(line.lineCode);
+    }
     const order = await createPurchaseOrder(parsed);
     return jsonResponse({ order }, 201);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "발주 등록 오류";
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const target = err.meta?.target;
+      if (Array.isArray(target) && target.includes("lineCode")) {
+        return jsonResponse({ code: "DUPLICATE_LINE_CODE", error: "이미 등록된 발주 라인코드입니다." }, 409);
+      }
+      return jsonResponse({ code: "DUPLICATE_PURCHASE_ORDER", error: "이미 등록된 발주번호입니다." }, 409);
+    }
+    const message = err instanceof z.ZodError
+      ? err.issues.map((issue) => `${issue.path.join(".")} - ${issue.message}`).join(", ")
+      : "발주를 등록하지 못했습니다.";
+    if (!(err instanceof z.ZodError)) console.error("[purchase-order-create]", err);
     return jsonResponse({ error: message }, 400);
   }
 }

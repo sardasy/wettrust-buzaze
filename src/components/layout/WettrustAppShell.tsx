@@ -209,7 +209,7 @@ export function WettrustAppShell({
     demoLoginEnabled: false,
     passwordLoginEnabled: false,
   });
-  const [loginId, setLoginId] = useState("scm-staff");
+  const [loginId, setLoginId] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
@@ -235,14 +235,14 @@ export function WettrustAppShell({
           const demoRes = await fetch("/api/m7/auth/session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: "scm-staff" }),
+            body: JSON.stringify({}),
           });
           if (active && demoRes.ok) {
             const d = await demoRes.json();
             setAuthState({
               checked: true,
               authenticated: true,
-              userId: d.userId ?? "scm-staff",
+              userId: d.userId,
               demoLoginEnabled: true,
               passwordLoginEnabled: Boolean(s.passwordLoginEnabled),
             });
@@ -468,7 +468,7 @@ export function WettrustAppShell({
                   required
                   autoComplete="username"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
-                  placeholder="scm-staff"
+                  placeholder="MASTER 계정 아이디"
                 />
               </div>
               <div>

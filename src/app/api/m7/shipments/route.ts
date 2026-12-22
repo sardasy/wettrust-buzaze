@@ -1,3 +1,4 @@
+import { isValidIsoDate } from "@/lib/date-validation";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
@@ -25,7 +26,7 @@ function unwrapCell(v: unknown): unknown {
   return v;
 }
 
-function parseDateCell(v: unknown, fallback: string): string {
+function parseDateCell(v: unknown, fallback: string): string | null {
   const raw = unwrapCell(v);
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw.toISOString().slice(0, 10);
   // Excel numeric serial date (days since 1899-12-30)
@@ -34,10 +35,10 @@ function parseDateCell(v: unknown, fallback: string): string {
     return new Date(ms).toISOString().slice(0, 10);
   }
   const s = cellText(raw);
-  const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  const m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/);
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
-  return fallback;
+  return s ? null : fallback;
 }
 
 export async function GET() {
@@ -258,6 +259,12 @@ export async function POST(req: Request) {
       if (!Number.isFinite(qtyRaw) || qtyRaw <= 0) continue;
 
       const shipDateStr = dateCol >= 0 ? parseDateCell(r[dateCol], today) : today;
+      if (!shipDateStr || !isValidIsoDate(shipDateStr)) {
+        return NextResponse.json({
+          code: "INVALID_SHIP_DATE",
+          message: `출하보고 ${i + 1}행의 출하일이 유효하지 않습니다.`,
+        }, { status: 400 });
+      }
       const customerName = (custCol >= 0 ? cellText(r[custCol]) : "") || "직출하 고객";
       const orderNo = (orderCol >= 0 ? cellText(r[orderCol]) : "") || null;
       const lotNo = (lotCol >= 0 ? cellText(r[lotCol]) : "") || null;

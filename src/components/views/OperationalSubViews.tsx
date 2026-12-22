@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { OverdueOrderView } from "../procurement/types";
+import { filterProductionScheduleOrders } from "./order-filters";
 
 export interface M7LightOverview {
   bomVersions: {
@@ -99,9 +100,14 @@ export function ProductionScheduleView({
   overdueOrders: OverdueOrderView[];
 }) {
   const data = useM7LightOverview();
+  const [manufacturerId, setManufacturerId] = useState("");
   const today = new Date().toISOString().slice(0, 10);
 
-  const lines = (data?.productionOrders ?? []).flatMap((po) =>
+  const orders = data?.productionOrders ?? [];
+  const manufacturers = [...new Map(orders.map(({ manufacturer }) => [manufacturer.id, manufacturer])).values()]
+    .sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  const scheduleManufacturerId = mode === "schedule" ? manufacturerId : "";
+  const lines = filterProductionScheduleOrders(orders, scheduleManufacturerId).flatMap((po) =>
     po.lines.map((l) => ({
       ...l,
       orderNo: po.orderNo,
@@ -135,11 +141,26 @@ export function ProductionScheduleView({
       )}
 
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-          <Calendar className="h-4 w-4 text-indigo-600" />
-          <h3 className="text-xs font-bold text-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+          <h3 className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <Calendar className="h-4 w-4 text-indigo-600" />
             {mode === "schedule" ? "제조소별 생산 일정 및 진행률" : "납기 지연 · 임박 생산발주"}
           </h3>
+          {mode === "schedule" && (
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              제조소
+              <select
+                value={manufacturerId}
+                onChange={(event) => setManufacturerId(event.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">전체 제조소</option>
+                {manufacturers.map((manufacturer) => (
+                  <option key={manufacturer.id} value={manufacturer.id}>{manufacturer.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -157,7 +178,9 @@ export function ProductionScheduleView({
               {lines.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                    등록된 생산 일정이 없습니다. &quot;생산관리 &gt; 생산발주현황&quot;에서 생산발주를 등록하세요.
+                    {scheduleManufacturerId
+                      ? "선택한 제조소의 생산 일정이 없습니다."
+                      : '등록된 생산 일정이 없습니다. "생산관리 > 생산발주현황"에서 생산발주를 등록하세요.'}
                   </td>
                 </tr>
               ) : (

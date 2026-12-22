@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
 import { BOM_HEADER, MATERIAL_HEADER_REQUIRED, SHEET_BOM, SHEET_MATERIALS } from "@/modules/m7/bom/template";
 import { readWorkbook, writeWorkbook, type Cell } from "@/modules/m7/excel-io";
@@ -48,7 +48,8 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
       import("@/app/api/m7/bom/activate/route"), import("@/app/api/m7/production-orders/route"),
       import("@/app/api/m7/production-lines/[id]/confirm/route"),
     ]);
-    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("regression", "STAFF")}`;
+    vi.stubEnv("M7_USERS", "regression:test-only:MASTER");
+    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("regression", "MASTER")}`;
     manufacturers = await Promise.all(["A", "B"].map((name) => db.manufacturer.create({
       data: { code: name, name: `Test Manufacturer ${name}`, kind: "CONTRACT", ecountWarehouseCode: `W-${name}` },
     })));
@@ -59,6 +60,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
   });
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await db?.$disconnect();
     if (admin) {
       try {
@@ -314,10 +316,10 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     expect(await db.mrpRun.count()).toBe(priorRuns);
 
     // Fail the final write after the order and requirement snapshot have both been created.
-    await db.$executeRaw`ALTER TABLE "MrpRun" ADD CONSTRAINT mrp_test_failure CHECK ("runBy" <> 'force-failure')`;
+    await db.$executeRaw`ALTER TABLE "MrpRun" ADD CONSTRAINT mrp_test_failure CHECK ("runBy" <> 'regression') NOT VALID`;
     try {
-      const session = `${M7_SESSION_COOKIE}=${createM7SessionToken("force-failure", "STAFF")}`;
-      const failedMrp = await create("MRP-ROLLBACK", "CONFIRM", [line("ORDER-FG")], session);
+      const failedMrp = await create("MRP-ROLLBACK", "CONFIRM", [line("ORDER-FG")]);
+      expect(failedMrp.status).not.toBe(401);
       expect(failedMrp.ok).toBe(false);
       expect(await db.productionOrder.findUnique({ where: { orderNo: "MRP-ROLLBACK" } })).toBeNull();
       expect(await db.requirementSnapshot.count({ where: { bomVersionId: bomId } })).toBe(0);

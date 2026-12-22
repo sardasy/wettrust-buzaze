@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
 
 const baseUrl = process.env.DATABASE_URL;
@@ -49,7 +49,8 @@ describe.skipIf(!baseUrl)("M7 고객 발주요청서 접수 → 생산발주 전
       import("@/app/api/m7/customer-orders/[id]/convert/route"),
     ]);
 
-    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("intake-tester", "STAFF")}`;
+    vi.stubEnv("M7_USERS", "intake-tester:test-only:MASTER");
+    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("intake-tester", "MASTER")}`;
 
     // Seed manufacturer + supply rule + stock snapshot + KR VA items & EFFECTIVE BOMs
     const mfr = await db.manufacturer.create({
@@ -131,6 +132,7 @@ describe.skipIf(!baseUrl)("M7 고객 발주요청서 접수 → 생산발주 전
   }, 60_000);
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await db?.$disconnect();
     if (admin) {
       try {

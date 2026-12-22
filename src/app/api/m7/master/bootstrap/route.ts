@@ -15,7 +15,6 @@ export async function POST(req: Request) {
     const summary = {
       manufacturersUpserted: 0,
       ruleSetsEnsured: 0,
-      approverEnsured: false,
       itemsUpserted: 0,
       stockSnapshotEnsured: false,
     };
@@ -54,24 +53,7 @@ export async function POST(req: Request) {
       }
     }
 
-    // 2. Approver Assignment (scope = M7)
-    const existingApprover = await prisma.approverAssignment.findFirst({
-      where: { scope: "M7", validTo: null },
-    });
-    if (!existingApprover) {
-      await prisma.approverAssignment.create({
-        data: {
-          scope: "M7",
-          approverId: "scm-lead",
-          deputyId: "scm-deputy",
-          reviewerId: "ceo",
-          validFrom: new Date("2026-01-01T00:00:00.000Z"),
-        },
-      });
-      summary.approverEnsured = true;
-    }
-
-    // 3. Load real ECOUNT item master fixtures (base TXT + new items XLSX + category changes)
+    // Load real ECOUNT item master fixtures (base TXT + new items XLSX + category changes)
     const fixturesDir = join(process.cwd(), "fixtures", "m7");
     const byCode = new Map<string, ReturnType<typeof parseEcountItems>["items"][number]>();
 

@@ -1,3 +1,4 @@
+import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { parseEcountStockGrid, StockImportError, type GridCell } from "@/modules/m7/consumption/stock-import";
 import { readWorkbook } from "@/modules/m7/excel-io";
@@ -78,15 +79,15 @@ export async function POST(req: Request) {
       ? `${fileNameDateMatch[1]}-${fileNameDateMatch[2]}-${fileNameDateMatch[3]}`
       : undefined;
 
+    const selectedDate = asOfRaw || parsed.detectedAsOfDate || fileNameDate;
     let takenAt: Date | undefined;
-    if (asOfRaw) {
-      const dt = new Date(asOfRaw.length === 10 ? `${asOfRaw}T23:59:59+09:00` : asOfRaw);
-      if (!Number.isNaN(dt.getTime())) takenAt = dt;
-    } else if (parsed.detectedAsOfDate) {
-      takenAt = new Date(`${parsed.detectedAsOfDate}T23:59:59+09:00`);
-    } else if (fileNameDate) {
-      const dt = new Date(`${fileNameDate}T23:59:59+09:00`);
-      if (!Number.isNaN(dt.getTime())) takenAt = dt;
+    if (selectedDate) {
+      takenAt = new Date(selectedDate.length === 10 ? `${selectedDate}T23:59:59+09:00` : selectedDate);
+      const hasTimeZone = selectedDate.length === 10 ||
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(selectedDate);
+      if (!hasTimeZone || !isValidIsoDate(selectedDate.slice(0, 10)) || Number.isNaN(takenAt.getTime())) {
+        return Response.json({ code: "INVALID_STOCK_DATE", message: "유효한 ECOUNT 재고 기준일을 입력하세요." }, { status: 400 });
+      }
     }
 
     const fileWarehouses = [...new Set(parsed.rows.map((row) => row.warehouseCode))];
