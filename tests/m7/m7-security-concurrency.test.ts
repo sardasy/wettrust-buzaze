@@ -3,6 +3,7 @@ import {
   buildM7SessionSetCookieHeader,
   createM7SessionToken,
   M7_SESSION_COOKIE,
+  M7_DEMO_ACCOUNT,
   verifyConfiguredUserPassword,
   verifyM7RequestSession,
 } from "../../src/lib/m7-session";
@@ -18,15 +19,15 @@ describe("M7 보안 및 동시성 회귀 테스트", () => {
     });
     expect(verifyM7RequestSession(spoofedReq)).toBeNull();
 
-    const validToken = createM7SessionToken("scm-lead", "APPROVER");
+    const validToken = createM7SessionToken(M7_DEMO_ACCOUNT.userId, M7_DEMO_ACCOUNT.role);
     const authedReq = new Request("http://localhost:3000/api/m7/bom/versions/1/approve", {
       method: "POST",
       headers: { cookie: `${M7_SESSION_COOKIE}=${encodeURIComponent(validToken)}` },
     });
     const session = verifyM7RequestSession(authedReq);
     expect(session).not.toBeNull();
-    expect(session?.userId).toBe("scm-lead");
-    expect(session?.role).toBe("APPROVER");
+    expect(session?.userId).toBe(M7_DEMO_ACCOUNT.userId);
+    expect(session?.role).toBe("MASTER");
 
     // Tampered token must fail verification
     const tamperedReq = new Request("http://localhost:3000/api/m7/bom/versions/1/approve", {
@@ -93,17 +94,13 @@ describe("M7 보안 및 동시성 회귀 테스트", () => {
     const prevUsers = process.env.M7_USERS;
     const prevSecure = process.env.M7_COOKIE_SECURE;
     try {
-      process.env.M7_USERS = "scm-staff:wt-pass-123:STAFF,admin:wt-admin-999:ADMIN";
-      expect(verifyConfiguredUserPassword("scm-staff", "wt-pass-123")).toEqual({
-        userId: "scm-staff",
-        role: "STAFF",
+      process.env.M7_USERS = "operator:test-pass:MASTER";
+      expect(verifyConfiguredUserPassword("operator", "test-pass")).toEqual({
+        userId: "operator",
+        role: "MASTER",
       });
-      expect(verifyConfiguredUserPassword("admin", "wt-admin-999")).toEqual({
-        userId: "admin",
-        role: "ADMIN",
-      });
-      expect(verifyConfiguredUserPassword("scm-staff", "wrong-pass")).toBeNull();
-      expect(verifyConfiguredUserPassword("unknown", "wt-pass-123")).toBeNull();
+      expect(verifyConfiguredUserPassword("operator", "wrong-pass")).toBeNull();
+      expect(verifyConfiguredUserPassword("unknown", "test-pass")).toBeNull();
 
       process.env.M7_COOKIE_SECURE = "false";
       const cookieHeader = buildM7SessionSetCookieHeader("tok");

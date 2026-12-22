@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import ExcelJS from "exceljs";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
 import { runMrp } from "@/modules/m7/mrp";
 import { dec } from "@/modules/m7/shared/decimal";
@@ -146,7 +146,8 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
       import("@/app/api/m7/quality-records/route"),
     ]);
 
-    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("logi-tester", "STAFF")}`;
+    vi.stubEnv("M7_USERS", "logi-tester:test-only:MASTER");
+    cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("logi-tester", "MASTER")}`;
 
     const nn = await db.manufacturer.create({
       data: { code: "NEWNNEW", name: "뉴앤뉴", kind: "CONTRACT", ecountWarehouseCode: "W-NN", active: true },
@@ -177,6 +178,7 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
   }, 60_000);
 
   afterAll(async () => {
+    vi.unstubAllEnvs();
     await db?.$disconnect();
     if (admin) {
       try {
@@ -271,12 +273,23 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
     expect((await rCopy.json()).code).toBe("ALL_DUPLICATE");
     expect(await db.shipmentLine.count()).toBe(1);
 
-    // Export ECOUNT sales shipment xlsx
-    const expRes = await shipmentsExportRoute.GET(
+    const exportBatch = () => shipmentsExportRoute.GET(
       authed(`http://localhost/api/m7/shipments/${j1.batch.id}/export`),
       { params: Promise.resolve({ id: j1.batch.id }) }
     );
+    const vendor = await db.vendor.create({
+      data: { name: "노블스", businessRegNoDigits: "1234567890", businessRegNo: "123-45-67890", taxType: "TAXABLE" },
+    });
+    const missingCode = await exportBatch();
+    expect(missingCode.status).toBe(400);
+    expect(await missingCode.json()).toMatchObject({ code: "MISSING_ECOUNT_CUSTOMER_CODE" });
+
+    await db.vendor.update({ where: { id: vendor.id }, data: { ecountVendorCode: "C0001" } });
+    const expRes = await exportBatch();
     expect(expRes.status).toBe(200);
+    const exported = new ExcelJS.Workbook();
+    await exported.xlsx.load(Buffer.from(await expRes.arrayBuffer()) as unknown as Parameters<typeof exported.xlsx.load>[0]);
+    expect(exported.worksheets[0].getCell("C2").value).toBe("C0001");
 
     // Unmapped item -> export blocked (400 UNMAPPED_ITEMS)
     const badFile = await makeXlsxFile(
@@ -336,6 +349,75 @@ describe.skipIf(!baseUrl)("직납·직출하 물류 · 창고이동 · 출하보
     const r2 = await monthlyReconRoute.POST(authed("http://localhost/api/m7/stock/monthly-recon", { method: "POST", body: f2 }));
     expect(r2.status).toBe(200);
     expect((await r2.json()).duplicate).toBe(true);
+  });
+
+  it("11월 재고대조는 10월·12월 재고와 대상 창고 없는 11월 파일을 거절한다", async () => {
+    const snapshot = (hash: string, date: string, warehouseCode: string, qty: string) =>
+      db.stockSnapshotImport.create({ data: {
+        fileSha256: hash, asOf: new Date(date), importedBy: "logi-tester",
+        rows: { create: { warehouseCode, itemCode: "WT0001", qty } },
+      } });
+    await snapshot("oct-snapshot", "2026-10-31T12:00:00Z", "W-NN", "300");
+    const file = await makeXlsxFile("월말재고", [["품목코드", "기말재고"], ["WT0001", 950]], "nov-stock.xlsx");
+    const compare = () => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("manufacturerCode", "NEWNNEW");
+      form.append("yearMonth", "2026-11");
+      return monthlyReconRoute.POST(authed("http://localhost/api/m7/stock/monthly-recon", { method: "POST", body: form }));
+    };
+    expect(await (await compare()).json()).toMatchObject({ code: "NO_SNAPSHOT_FOR_MONTH" });
+    await snapshot("nov-other-warehouse", "2026-11-29T12:00:00Z", "W-SJ", "750");
+    expect(await (await compare()).json()).toMatchObject({ code: "NO_SNAPSHOT_FOR_MONTH" });
+    await snapshot("nov-snapshot", "2026-11-30T14:59:59Z", "W-NN", "950");
+    const result = await compare();
+    expect(result.status).toBe(201);
+    expect(await result.json()).toMatchObject({ batch: { lines: [{ ecountQty: "950", diffQty: "0", status: "MATCH" }] } });
+    await snapshot("nov-snapshot-corrected", "2026-11-30T14:59:59.999Z", "W-NN", "900");
+    const corrected = await compare();
+    expect(corrected.status).toBe(201);
+    expect(await corrected.json()).toMatchObject({ batch: { lines: [{ ecountQty: "900", diffQty: "50", status: "SURPLUS" }] } });
+  });
+
+  it("같은 요청 및 이미 등록된 발주 라인코드 충돌을 409로 반환한다", async () => {
+    const { POST } = await import("@/app/api/procurement/orders/route");
+    const vendor = await db.vendor.create({
+      data: { name: "WP-00 테스트 공급사", businessRegNoDigits: "1112223333", businessRegNo: "111-22-23333" },
+    });
+    const line = {
+      lineCode: "NOV-L1", itemName: "용기", orderQty: 10, unitPrice: 50,
+      deliveryLocation: "뉴앤뉴", isConsigned: true,
+    };
+    const create = (poNumber: string, lines: typeof line[]) => POST(authed("http://localhost/api/procurement/orders", {
+      method: "POST", body: JSON.stringify({ poNumber, lines, vendorId: vendor.id, orderDate: "2026-11-30" }),
+    }) as Parameters<typeof POST>[0]);
+
+    const duplicateInBody = await create("NOV-PO1", [line, { ...line, lineCode: " NOV-L1 " }]);
+    expect(duplicateInBody.status).toBe(409);
+    expect(await duplicateInBody.json()).toMatchObject({ code: "DUPLICATE_LINE_CODE" });
+    expect((await create("NOV-PO1", [line])).status).toBe(201);
+    const duplicateInDatabase = await create("NOV-PO2", [line]);
+    expect(duplicateInDatabase.status).toBe(409);
+    expect(await duplicateInDatabase.json()).toMatchObject({ code: "DUPLICATE_LINE_CODE" });
+    expect(await db.purchaseOrder.count({ where: { poNumber: "NOV-PO2" } })).toBe(0);
+  });
+
+  it("유효하지 않은 품질 기록 및 출하보고 날짜를 저장 전에 거절한다", async () => {
+    const quality = await qualityRoute.POST(authed("http://localhost/api/m7/quality-records", {
+      method: "POST", body: JSON.stringify({ manufacturerCode: "NEWNNEW", itemCode: "WT0001", inspectedOn: "2026-02-30" }),
+    }));
+    expect(quality.status).toBe(400);
+
+    const file = await makeXlsxFile("출하보고", [
+      ["출하일", "거래처", "품목코드", "품목명", "수량"],
+      ["2026-11-31", "노블스", "MKRIA00601A0", "INCLEAR VA 6P", 100],
+    ], "invalid-date.xlsx");
+    const form = new FormData();
+    form.append("file", file);
+    form.append("manufacturerCode", "NEWNNEW");
+    const shipment = await shipmentsRoute.POST(authed("http://localhost/api/m7/shipments", { method: "POST", body: form }));
+    expect(shipment.status).toBe(400);
+    expect(await shipment.json()).toMatchObject({ code: "INVALID_SHIP_DATE" });
   });
 
   it("품질관리: 제조소 입고확인서·검사결과 수신 기록 등록 및 판정 갱신", async () => {

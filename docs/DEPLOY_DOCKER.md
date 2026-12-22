@@ -23,7 +23,7 @@ Copy-Item .env.docker.example .env.docker
 주요 항목:
 - `POSTGRES_PASSWORD`: DB 비밀번호 변경
 - `M7_SESSION_SECRET`: 32자 이상 임의 문자열 (세션 쿠키 서명키)
-- `M7_USERS`: 담당자 로그인 계정 (`아이디:비밀번호:역할`, 쉼표로 복수 계정 등록)
+- `M7_USERS`: 개인 MASTER 계정 한 개 (`아이디:비밀번호:MASTER`). 기존 복수 계정 설정을 교체하고 재로그인한다. SSO 사용 시 프록시 사용자 ID도 동일해야 한다.
 - `M7_COOKIE_SECURE`: 사내 HTTP(`http://192.168.x.x:3000`) 접속은 `false`, HTTPS 도메인 적용 시 `true`
 
 ---

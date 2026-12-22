@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { filterCustomerOrders } from "../views/order-filters";
 
 interface CustomerOrderLineView {
   id: string;
@@ -127,6 +128,7 @@ export function CustomerOrderIntakePanel({
   const [manufacturers, setManufacturers] = useState<{ id: string; code: string; name: string }[]>([]);
   const [finishedItems, setFinishedItems] = useState<{ id: string; ecountCode: string | null; name: string; spec: string | null }[]>([]);
   const [statusFilter, setStatusFilter] = useState<"ALL" | "RECEIVED" | "CONVERTED" | "CANCELLED">("ALL");
+  const [orderNumberQuery, setOrderNumberQuery] = useState("");
   const [loading, setLoading] = useState(false);
 
   // Step 1: PDF Intake draft
@@ -149,7 +151,7 @@ export function CustomerOrderIntakePanel({
           void fetch("/api/m7/auth/session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: "scm-staff" }),
+            body: JSON.stringify({}),
           });
         }
       })
@@ -341,7 +343,7 @@ export function CustomerOrderIntakePanel({
     }
   };
 
-  const filteredOrders = orders.filter((o) => statusFilter === "ALL" || o.status === statusFilter);
+  const filteredOrders = filterCustomerOrders(orders, statusFilter, orderNumberQuery);
   const canConvertSelected =
     selectedOrder !== null &&
     selectedOrder.status === "RECEIVED" &&
@@ -636,12 +638,23 @@ export function CustomerOrderIntakePanel({
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
           <h4 className="text-xs font-bold text-slate-800">2. 고객 주문현황 ({filteredOrders.length}건)</h4>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <label className="text-xs text-slate-700">
+              <span className="sr-only">주문번호 검색</span>
+              <input
+                type="search"
+                value={orderNumberQuery}
+                onChange={(event) => setOrderNumberQuery(event.target.value)}
+                placeholder="주문번호 검색"
+                className="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              />
+            </label>
             {(["ALL", "RECEIVED", "CONVERTED", "CANCELLED"] as const).map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
+                aria-pressed={statusFilter === st}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                   statusFilter === st
                     ? "bg-indigo-600 text-white"
@@ -680,7 +693,9 @@ export function CustomerOrderIntakePanel({
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                    접수된 고객 주문이 없습니다. 상단 &quot;발주요청서 업로드 (.pdf)&quot;로 주문을 접수하세요.
+                    {orderNumberQuery.trim() || statusFilter !== "ALL"
+                      ? "조회 조건에 맞는 고객 주문이 없습니다."
+                      : '접수된 고객 주문이 없습니다. 상단 "발주요청서 업로드 (.pdf)"로 주문을 접수하세요.'}
                   </td>
                 </tr>
               ) : (

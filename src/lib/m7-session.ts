@@ -9,7 +9,8 @@ export interface M7SessionPayload {
   exp: number;
 }
 
-export const M7_DEMO_ACCOUNT = { userId: "scm-staff", role: "STAFF" } as const;
+const MASTER_ROLE = "MASTER";
+export const M7_DEMO_ACCOUNT = { userId: "master-demo", role: MASTER_ROLE } as const;
 
 // Ephemeral per-process fallback secret ONLY for non-production local development/test.
 // In production, M7_SESSION_SECRET must be set explicitly (fail-closed if missing).
@@ -25,52 +26,33 @@ function getSessionSecret(): string | null {
   return globalForM7Secret.__m7DevSessionSecret;
 }
 
-export interface M7ConfiguredUser {
-  userId: string;
-  password: string;
-  role: string;
-}
-
-export function getConfiguredM7Users(): M7ConfiguredUser[] {
+function getConfiguredMaster(): { userId: string; password: string; role: typeof MASTER_ROLE } | null {
   const raw = process.env.M7_USERS?.trim();
-  if (!raw) return [];
-  const users: M7ConfiguredUser[] = [];
-  for (const entry of raw.split(",")) {
-    const trimmed = entry.trim();
-    if (!trimmed) continue;
-    const parts = trimmed.split(":");
-    if (parts.length < 2) continue;
-    const userId = parts[0]?.trim() ?? "";
-    const password = parts[1] ?? "";
-    const role = parts[2]?.trim() || "STAFF";
-    if (userId && password) {
-      users.push({ userId, password, role });
-    }
-  }
-  return users;
+  if (!raw || raw.includes(",")) return null;
+  const parts = raw.split(":");
+  const [id, password, role] = parts;
+  const userId = id.trim();
+  if (parts.length !== 3 || !userId || !password || role.trim() !== MASTER_ROLE) return null;
+  return { userId, password, role: MASTER_ROLE };
 }
 
 export function isPasswordLoginEnabled(): boolean {
-  return getConfiguredM7Users().length > 0;
+  return getConfiguredMaster() !== null;
 }
 
 export function verifyConfiguredUserPassword(
   userId: string,
   password: string
 ): { userId: string; role: string } | null {
-  const normalizedId = userId.trim();
-  if (!normalizedId || !password) return null;
-  for (const user of getConfiguredM7Users()) {
-    if (user.userId === normalizedId && safeEqualStr(password, user.password)) {
-      return { userId: user.userId, role: user.role };
-    }
-  }
-  return null;
+  const account = getConfiguredMaster();
+  if (!account || account.userId !== userId.trim() || !safeEqualStr(password, account.password)) return null;
+  return { userId: account.userId, role: account.role };
 }
 
 export function isDemoLoginEnabled(): boolean {
-  if (process.env.M7_ENABLE_DEMO_LOGIN === "true") return true;
-  return process.env.NODE_ENV !== "production";
+  return !process.env.M7_USERS?.trim() &&
+    process.env.NODE_ENV !== "production" &&
+    process.env.M7_ENABLE_DEMO_LOGIN !== "false";
 }
 
 function signPayload(encodedPayload: string, secret: string): string {
@@ -138,29 +120,37 @@ export function readCookieValue(cookieHeader: string | null, name: string): stri
     if (idx < 0) continue;
     const k = part.slice(0, idx).trim();
     if (k === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
     }
   }
   return null;
 }
 
 export function verifyM7RequestSession(req: Request): M7SessionPayload | null {
+  const master = getConfiguredMaster();
+  const account = master ?? (isDemoLoginEnabled() ? M7_DEMO_ACCOUNT : null);
+  if (!account) return null;
+
   // 1. Primary path: server-signed HttpOnly session cookie
   const cookieToken = readCookieValue(req.headers.get("cookie"), M7_SESSION_COOKIE);
   if (cookieToken) {
     const verified = verifyM7SessionToken(cookieToken);
-    if (verified) return verified;
+    if (verified?.userId === account.userId && verified.role === account.role) return verified;
   }
 
   // 2. Optional enterprise SSO proxy path (ONLY when server has explicitly configured M7_SSO_SHARED_SECRET)
   const ssoSecret = process.env.M7_SSO_SHARED_SECRET?.trim();
-  if (ssoSecret && ssoSecret.length >= 16) {
+  if (master && ssoSecret && ssoSecret.length >= 16) {
     const providedSecret = req.headers.get("x-m7-sso-secret")?.trim() ?? "";
     const ssoUser = req.headers.get("x-m7-sso-user")?.trim() ?? "";
-    if (providedSecret && ssoUser && safeEqualStr(providedSecret, ssoSecret)) {
+    if (providedSecret && ssoUser === master.userId && safeEqualStr(providedSecret, ssoSecret)) {
       return {
         userId: ssoUser,
-        role: req.headers.get("x-m7-sso-role")?.trim() || "SSO",
+        role: master.role,
         exp: Math.floor(Date.now() / 1000) + 60,
       };
     }

@@ -1,3 +1,4 @@
+import { isValidIsoDate } from "@/lib/date-validation";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
@@ -109,7 +110,7 @@ export async function POST(req: Request) {
     const result =
       body.result === "PASS" || body.result === "HOLD" || body.result === "FAIL" ? body.result : "PENDING";
 
-    if (!manufacturerCode || !itemCode || !/^\d{4}-\d{2}-\d{2}$/.test(inspectedOn)) {
+    if (!manufacturerCode || !itemCode || !isValidIsoDate(inspectedOn)) {
       return NextResponse.json(
         { code: "INVALID_INPUT", message: "제조소, 품목코드, 유효한 일자(YYYY-MM-DD)를 입력하세요." },
         { status: 400 }

@@ -118,13 +118,34 @@ export async function POST(req: Request) {
       mfrQtyByCode.set(code, { qty: (cur?.qty ?? 0) + qty, name: cur?.name || name });
     }
 
+    const startAt = new Date(`${yearMonth}-01T00:00:00+09:00`);
+    const cutoffAt = endOfKstMonth(yearMonth);
+    const [latestStock, items] = await Promise.all([
+      prisma.stockSnapshotImport.findFirst({
+        where: { asOf: { gte: startAt, lte: cutoffAt } },
+        orderBy: [{ asOf: "desc" }, { id: "desc" }],
+        include: { rows: { where: { warehouseCode: mfr.ecountWarehouseCode } } },
+      }),
+      prisma.item.findMany({ where: { ecountCode: { not: null } }, select: { ecountCode: true, name: true } }),
+    ]);
+
+    if (!latestStock || latestStock.rows.length === 0) {
+      return NextResponse.json(
+        {
+          code: "NO_SNAPSHOT_FOR_MONTH",
+          message: `${yearMonth} ${mfr.ecountWarehouseCode} ECOUNT 재고 자료가 없습니다. ${yearMonth} 기준 ECOUNT 재고를 먼저 업로드하세요.`,
+        },
+        { status: 400 }
+      );
+    }
+
     // Content-based idempotency key (survives re-saved Excel copies whose ZIP bytes differ)
     const canonicalContent = [...mfrQtyByCode.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
       .map(([code, v]) => `${code}=${Number(v.qty.toFixed(6))}`)
       .join("|");
     const fileSha256 = createHash("sha256")
-      .update(`${yearMonth}:${mfr.code}:${canonicalContent}`)
+      .update(`${yearMonth}:${mfr.code}:${latestStock.id}:${canonicalContent}`)
       .digest("hex");
 
     const existingByHash = await prisma.monthlyStockReconBatch.findUnique({
@@ -133,11 +154,11 @@ export async function POST(req: Request) {
     });
 
     // Also detect duplicates against legacy batches (stored with raw file byte hash)
-    // or identical (yearMonth, manufacturerCode, item=mfrQty) uploads.
+    // using the same ECOUNT snapshot; corrected snapshots require a fresh comparison.
     let existing = existingByHash;
     if (!existing) {
       const sameScopeBatches = await prisma.monthlyStockReconBatch.findMany({
-        where: { yearMonth, manufacturerCode: mfr.code },
+        where: { yearMonth, manufacturerCode: mfr.code, ecountSnapshotId: latestStock.id },
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         include: { lines: { orderBy: { itemCode: "asc" } } },
       });
@@ -175,28 +196,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const cutoffAt = endOfKstMonth(yearMonth);
-    const [latestStock, items] = await Promise.all([
-      prisma.stockSnapshotImport.findFirst({
-        where: { asOf: { lte: cutoffAt } },
-        orderBy: [{ asOf: "desc" }, { id: "desc" }],
-        include: { rows: { where: { warehouseCode: mfr.ecountWarehouseCode } } },
-      }),
-      prisma.item.findMany({ where: { ecountCode: { not: null } }, select: { ecountCode: true, name: true } }),
-    ]);
-
-    if (!latestStock) {
-      return NextResponse.json(
-        {
-          code: "NO_SNAPSHOT_FOR_MONTH",
-          message: `${yearMonth} 말일 이전 ECOUNT 재고 스냅숏이 없습니다. ${yearMonth} 기준 ECOUNT 재고를 먼저 업로드하세요.`,
-        },
-        { status: 400 }
-      );
-    }
-
     const ecountQtyByCode = new Map<string, number>();
-    for (const row of latestStock?.rows ?? []) {
+    for (const row of latestStock.rows) {
       ecountQtyByCode.set(row.itemCode, (ecountQtyByCode.get(row.itemCode) ?? 0) + Number(row.qty));
     }
     const itemNameByCode = new Map(items.map((i) => [i.ecountCode!, i.name]));
@@ -232,7 +233,7 @@ export async function POST(req: Request) {
         warehouseCode: mfr.ecountWarehouseCode,
         fileName: file.name,
         fileSha256,
-        ecountSnapshotId: latestStock?.id ?? null,
+        ecountSnapshotId: latestStock.id,
         uploadedBy: user,
         lines: { create: lines },
       },

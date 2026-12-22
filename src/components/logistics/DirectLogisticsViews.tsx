@@ -23,7 +23,7 @@ function useEnsureM7Session() {
           void fetch("/api/m7/auth/session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: "scm-staff" }),
+            body: JSON.stringify({}),
           });
         }
       })

@@ -55,7 +55,6 @@ async function handleExport(
       prisma.vendor.findMany({
         select: {
           ecountVendorCode: true,
-          businessRegNoDigits: true,
           name: true,
           legalName: true,
           aliases: true,
@@ -89,6 +88,16 @@ async function handleExport(
         if (key) vendorByNorm.set(key, v);
       }
     }
+    const missingCustomers = [...new Set(batch.lines
+      .filter((line) => !vendorByNorm.get(normalizeName(line.customerName))?.ecountVendorCode?.trim())
+      .map((line) => line.customerName))];
+    if (missingCustomers.length > 0) {
+      return NextResponse.json({
+        code: "MISSING_ECOUNT_CUSTOMER_CODE",
+        message: `ECOUNT 거래처코드를 등록한 후 다시 내보내세요: ${missingCustomers.join(", ")}`,
+        customers: missingCustomers,
+      }, { status: 400 });
+    }
     const itemInfoByCode = new Map<
       string,
       { defaultUnitPrice: number | null; spec: string | null }
@@ -111,9 +120,7 @@ async function handleExport(
         const code = l.ecountItemCode!;
         const matchedVendor = vendorByNorm.get(normalizeName(l.customerName));
         const customerCode =
-          matchedVendor?.ecountVendorCode ??
-          matchedVendor?.businessRegNoDigits ??
-          "";
+          matchedVendor!.ecountVendorCode!.trim();
         const tradeType =
           matchedVendor && matchedVendor.taxType !== "TAXABLE" ? "12" : "11";
         const qty = Number(l.qty);

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { PrismaClient } from "@prisma/client";
 import ExcelJS from "exceljs";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
 import { BOM_HEADER, MATERIAL_HEADER_REQUIRED, SHEET_BOM, SHEET_MATERIALS } from "@/modules/m7/bom/template";
 import { findBomTransitionImpacts } from "@/modules/m7/bom/transition";
@@ -309,7 +309,8 @@ describe("7. BOM 전환 시 구자재 잔량 표시 및 전환 방식 선택 필
       process.env.DATABASE_URL = url.toString();
       ({ prisma: db } = await import("@/lib/prisma"));
       uploadRoute = await import("@/app/api/m7/bom/upload/route");
-      cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("bom-tester", "STAFF")}`;
+      vi.stubEnv("M7_USERS", "bom-tester:test-only:MASTER");
+      cookie = `${M7_SESSION_COOKIE}=${createM7SessionToken("bom-tester", "MASTER")}`;
 
       await db.item.createMany({
         data: [
@@ -329,6 +330,7 @@ describe("7. BOM 전환 시 구자재 잔량 표시 및 전환 방식 선택 필
     }, 60_000);
 
     afterAll(async () => {
+      vi.unstubAllEnvs();
       await db?.$disconnect();
       if (admin) {
         try {

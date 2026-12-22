@@ -22,14 +22,17 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as {
-    userId?: string;
-    password?: string;
-  };
+  const body: unknown = req.body === null ? {} : await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ code: "INVALID_INPUT", message: "로그인 입력을 확인하세요." }, { status: 400 });
+  }
+  const { userId, password } = body as { userId?: unknown; password?: unknown };
 
-  // 1. Production / configured username+password login (M7_USERS)
-  if (isPasswordLoginEnabled() && (typeof body.password === "string" || !isDemoLoginEnabled())) {
-    const matched = verifyConfiguredUserPassword(body.userId ?? "", body.password ?? "");
+  if (isPasswordLoginEnabled()) {
+    const matched = verifyConfiguredUserPassword(
+      typeof userId === "string" ? userId : "",
+      typeof password === "string" ? password : ""
+    );
     if (!matched) {
       return NextResponse.json(
         {
@@ -54,14 +57,14 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         code: "DEMO_LOGIN_DISABLED",
-        message: "운영 환경에서는 계정 로그인(M7_USERS) 또는 SSO 인증을 통해서만 세션을 발급할 수 있습니다.",
+        message: "M7_USERS에 MASTER 계정 한 개를 설정하세요.",
       },
       { status: 403 }
     );
   }
 
   const account = M7_DEMO_ACCOUNT;
-  if (body.userId !== undefined && body.userId !== account.userId) {
+  if (userId !== undefined && userId !== account.userId) {
     return NextResponse.json(
       {
         code: "INVALID_ACCOUNT",

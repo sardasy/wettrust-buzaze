@@ -17,7 +17,7 @@ const vendorMock = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => ({ prisma: { vendor: vendorMock } }));
 
 import { createVendor, VendorDuplicateError } from "@/modules/master";
-import { createM7SessionToken } from "@/lib/m7-session";
+import { createM7SessionToken, M7_DEMO_ACCOUNT } from "@/lib/m7-session";
 import { POST } from "@/app/api/master/vendors/route";
 
 beforeEach(() => {
@@ -59,7 +59,7 @@ describe("PLN-MST-005 업체 등록 사업자번호 중복", () => {
 
   it("API는 409 VENDOR_DUPLICATE와 기존 업체 정보를 돌려준다", async () => {
     vendorMock.findUnique.mockResolvedValue(existing);
-    const token = createM7SessionToken("scm-staff", "STAFF");
+    const token = createM7SessionToken(M7_DEMO_ACCOUNT.userId, M7_DEMO_ACCOUNT.role);
     const res = await POST(
       new Request("http://localhost/api/master/vendors", {
         method: "POST",
