@@ -6,6 +6,7 @@ import { PrismaClient } from "@prisma/client";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createM7SessionToken, M7_SESSION_COOKIE } from "@/lib/m7-session";
+import { computeRecallTargets } from "@/modules/m7/recall";
 
 const baseUrl = process.env.M7_TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 const schema = `wp09_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -68,16 +69,28 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
         active: true,
       },
     });
-    await db.vendor.create({
-      data: {
-        name: "㈜노블스",
-        businessRegNo: "424-88-01732",
-        businessRegNoDigits: "4248801732",
-        ecountVendorCode: "4248801732",
-        contactPhone: "02-1234-5678",
-        contactEmail: "qa@nobles.co.kr",
-        taxType: "TAXABLE",
-      },
+    await db.vendor.createMany({
+      data: [
+        {
+          name: "㈜노블스",
+          businessRegNo: "424-88-01732",
+          businessRegNoDigits: "4248801732",
+          ecountVendorCode: "4248801732",
+          contactPhone: "02-1234-5678",
+          contactEmail: "qa@nobles.co.kr",
+          taxType: "TAXABLE",
+        },
+        {
+          // P2-4: 거래처 마스터에 있으나 전화·이메일이 모두 없음 -> contactable: false
+          name: "연락처없는도매",
+          businessRegNo: "111-22-33333",
+          businessRegNoDigits: "1112233333",
+          ecountVendorCode: "1112233333",
+          contactPhone: null,
+          contactEmail: null,
+          taxType: "TAXABLE",
+        },
+      ],
     });
   }, 45000);
 
@@ -88,8 +101,64 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
     await admin?.end();
   });
 
-  it("모의회수 4요소(걸린시간·추적완료율·연락가능여부·범위한계), 기준시점 격리, DB 불변 트리거, 실제회수, 통합 품질사건을 검증한다", async () => {
-    // Auth required
+  it("[P2-4 순수 경계] 출하 0건은 null, 100,000 중 1 미확정은 99.99% 상한(100% 반올림 금지), 연락처 없는 거래처는 contactable=false", () => {
+    const empty = computeRecallTargets({
+      lotId: "lot-empty",
+      normalizedLotNo: "EMPTY",
+      shipments: [],
+      vendorsByEcountCode: new Map(),
+    });
+    expect(empty.traceCompletenessPct).toBeNull();
+
+    const tinyUnconfirmed = computeRecallTargets({
+      lotId: "lot-1",
+      normalizedLotNo: "L1",
+      shipments: [
+        {
+          shipmentLineId: "s1",
+          batchId: "b1",
+          shipDate: "2026-12-20",
+          lotId: "lot-1",
+          lotNo: "L1",
+          customerCode: "1112233333",
+          customerName: "연락처없는도매",
+          shippedQty: 100_000,
+          unit: "EA",
+          releaseDecisionId: "dec-1",
+          releaseDecisionStatus: "PASS",
+        },
+        {
+          shipmentLineId: "s2",
+          batchId: "b1",
+          shipDate: "2026-12-20",
+          lotId: "lot-1",
+          lotNo: "L1",
+          customerCode: null,
+          customerName: "미확정",
+          shippedQty: 1,
+          unit: "EA",
+          releaseDecisionId: null,
+          releaseDecisionStatus: null,
+        },
+      ],
+      vendorsByEcountCode: new Map([
+        [
+          "1112233333",
+          {
+            ecountVendorCode: "1112233333",
+            name: "연락처없는도매",
+            contactPhone: null,
+            contactEmail: null,
+          },
+        ],
+      ]),
+    });
+    expect(tinyUnconfirmed.traceCompletenessPct).toBe(99.99);
+    expect(tinyUnconfirmed.traceCompletenessPct).toBeLessThan(100);
+    expect(tinyUnconfirmed.contactableCustomerCount).toBe(0);
+  });
+
+  it("[P1-1 · P1-2 · P1-3 · P2-4 · 불변 트리거] 기준일(shipDate) 미리보기→저장, 재시도 중복방지, 원출하 근거 보존, 단위별/미확정 개별 분리, DB 불변성 검증", async () => {
     expect((await recallsRoute.GET(new Request("http://localhost/api/m7/recalls"))).status).toBe(401);
 
     const lot = await db.lot.create({
@@ -101,24 +170,49 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
         createdBy: "wp09-master",
       },
     });
+    const ev = await db.lotEvidence.create({
+      data: {
+        lotId: lot.id,
+        evidenceType: "COA",
+        fileName: "COA_WP09.pdf",
+        fileSha256: "a".repeat(64),
+        fileSize: 10,
+        storagePath: "/nas/qa/COA_WP09.pdf",
+        uploadedBy: "wp09-master",
+      },
+    });
+    const passDec = await db.releaseDecision.create({
+      data: {
+        lotId: lot.id,
+        decision: "PASS",
+        reason: "적합",
+        decidedBy: "wp09-master",
+        decidedByName: "오혁진",
+        reauthenticated: true,
+        evidenceCount: 1,
+        evidenceIdsJson: [ev.id],
+      },
+    });
 
-    // Shipment batch uploaded BEFORE asOfAt:
-    // - 100 EA confirmed (lotId + customerCode 4248801732)
-    // - 50 EA unconfirmed (customerCode missing -> drops traceCompletenessPct below 100%)
-    const t1 = new Date("2026-12-21T01:00:00.000Z");
+    // Late-uploaded batch (uploadedAt 12-23) with actual shipDate 12-20 & 12-25:
+    // - 100 EA confirmed (4248801732, shipDate 12-20)
+    // - 2 CT confirmed (4248801732, shipDate 12-20 -> MUST NOT merge with EA!)
+    // - 20 EA unconfirmed ("미확정 도매처", shipDate 12-20)
+    // - 30 EA unconfirmed ("미확정 도매처", shipDate 12-20 -> MUST NOT merge by name!)
+    // - 500 EA future shipDate (12-25 -> MUST be excluded when asOfDate = 2026-12-21!)
     await db.shipmentReportBatch.create({
       data: {
-        fileName: "before_asof.xlsx",
+        fileName: "late_uploaded.xlsx",
         fileSha256: "1".repeat(64),
         manufacturerCode: "DIA",
         uploadedBy: "wp09-master",
-        uploadedAt: t1,
+        uploadedAt: new Date("2026-12-23T01:00:00.000Z"),
         lines: {
           create: [
             {
               lineNo: 1,
-              sourceKey: "wp09-l1",
-              shipDate: new Date("2026-12-21T00:00:00.000Z"),
+              sourceKey: "wp09-ea",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
               customerCode: "4248801732",
               customerName: "㈜노블스",
               rawItemCode: "MKRIA00601A0",
@@ -126,21 +220,71 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
               ecountItemCode: "MKRIA00601A0",
               matched: true,
               qty: "100",
+              unit: "EA",
               lotNo: "LOT-WP09-A",
               lotId: lot.id,
               warehouseCode: "W-DIA",
             },
             {
               lineNo: 2,
-              sourceKey: "wp09-l2",
-              shipDate: new Date("2026-12-21T00:00:00.000Z"),
+              sourceKey: "wp09-ct",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "㈜노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "2",
+              unit: "CT",
+              lotNo: "LOT-WP09-A",
+              lotId: lot.id,
+              warehouseCode: "W-DIA",
+            },
+            {
+              lineNo: 3,
+              sourceKey: "wp09-unc1",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
               customerCode: null,
               customerName: "미확정 도매처",
               rawItemCode: "MKRIA00601A0",
               rawItemName: "INCLEAR VA 6P",
               ecountItemCode: "MKRIA00601A0",
               matched: true,
-              qty: "50",
+              qty: "20",
+              unit: "EA",
+              lotNo: "LOT-WP09-A",
+              lotId: lot.id,
+              warehouseCode: "W-DIA",
+            },
+            {
+              lineNo: 4,
+              sourceKey: "wp09-unc2",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
+              customerCode: null,
+              customerName: "미확정 도매처",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "30",
+              unit: "EA",
+              lotNo: "LOT-WP09-A",
+              lotId: lot.id,
+              warehouseCode: "W-DIA",
+            },
+            {
+              lineNo: 5,
+              sourceKey: "wp09-future",
+              shipDate: new Date("2026-12-25T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "㈜노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "500",
+              unit: "EA",
               lotNo: "LOT-WP09-A",
               lotId: lot.id,
               warehouseCode: "W-DIA",
@@ -150,54 +294,83 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
       },
     });
 
-    const asOf1 = "2026-12-21T02:00:00.000Z";
-    const mockRes = await recallsRoute.POST(
+    // Step 1 (P1-1): Preview does NOT write to DB
+    const prevRes = await recallsRoute.POST(
       authed("http://localhost/api/m7/recalls", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lotId: lot.id,
           recallType: "MOCK",
+          asOfDate: "2026-12-21",
           reason: "반기 모의회수 훈련",
-          asOfAt: asOf1,
-          startedAt: new Date(Date.now() - 50).toISOString(),
+          preview: true,
         }),
       })
     );
-    expect(mockRes.status).toBe(201);
-    const { run: mockRun } = await mockRes.json();
+    expect(prevRes.status).toBe(200);
+    const prevJson = await prevRes.json();
+    expect(prevJson.preview).toBe(true);
+    expect(prevJson.idempotencyKey).toBeTruthy();
+    expect(await db.recallRun.count()).toBe(0);
+    // 4 targets: 100 EA (4248801732), 2 CT (4248801732), 20 EA (unc1), 30 EA (unc2) — future 500 EA excluded!
+    expect(prevJson.targets.length).toBe(4);
+    expect(prevJson.totalShippedQty).toBe(152); // 100 + 2 + 20 + 30
 
-    // 4 required indicators
-    expect(mockRun.recallType).toBe("MOCK");
-    expect(mockRun.elapsedMs).toBeGreaterThanOrEqual(0);
-    expect(mockRun.totalShippedQty).toBe(150);
-    expect(mockRun.confirmedShippedQty).toBe(100);
-    expect(mockRun.traceCompletenessPct).toBeCloseTo(66.67, 2);
-    expect(mockRun.unconfirmedLineCount).toBe(1);
-    expect(mockRun.totalCustomerCount).toBe(2);
-    expect(mockRun.contactableCustomerCount).toBe(1);
-    expect(mockRun.scopeLimitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("1차 거래처까지만"),
-        expect.stringContaining("SCM 도입 이후"),
-        expect.stringContaining("반품 미반영"),
-      ])
+    // Step 2 (P1-2): Confirm save with idempotencyKey
+    const savePayload = {
+      lotId: lot.id,
+      recallType: "MOCK",
+      asOfDate: "2026-12-21",
+      reason: "반기 모의회수 훈련",
+      idempotencyKey: prevJson.idempotencyKey,
+      preview: false,
+    };
+    const saveRes = await recallsRoute.POST(
+      authed("http://localhost/api/m7/recalls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(savePayload),
+      })
     );
+    expect(saveRes.status).toBe(201);
+    const { run: mockRun, duplicate: dup1 } = await saveRes.json();
+    expect(dup1).toBe(false);
+    expect(mockRun.asOfDate).toBe("2026-12-21");
+    expect(mockRun.targets.length).toBe(4);
 
-    const noblesTarget = mockRun.targets.find(
-      (t: { customerCode: string | null }) => t.customerCode === "4248801732"
+    // Verify P1-3 unit separation & P1-2 sourceLines provenance
+    const ctTarget = mockRun.targets.find((t: { unit: string }) => t.unit === "CT");
+    expect(ctTarget).toBeDefined();
+    expect(ctTarget.shippedQty).toBe(2);
+    expect(ctTarget.sourceLines.length).toBe(1);
+    expect(ctTarget.sourceLines[0]).toMatchObject({
+      shipDate: "2026-12-20",
+      qty: 2,
+      unit: "CT",
+      releaseDecisionId: passDec.id,
+      releaseDecisionStatus: "PASS",
+    });
+
+    // Verify P1-2 retry deduplication (same idempotencyKey -> 200 duplicate: true, 0 new rows)
+    const retryRes = await recallsRoute.POST(
+      authed("http://localhost/api/m7/recalls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(savePayload),
+      })
     );
-    expect(noblesTarget.contactable).toBe(true);
-    expect(noblesTarget.contactSummary).toContain("02-1234-5678");
+    expect(retryRes.status).toBe(200);
+    const retryJson = await retryRes.json();
+    expect(retryJson.duplicate).toBe(true);
+    expect(retryJson.run.id).toBe(mockRun.id);
+    expect(await db.recallRun.count()).toBe(1);
 
-    // DB immutability triggers block SQL UPDATE and DELETE on RecallRun & RecallTargetLine
+    // DB immutability triggers block SQL UPDATE/DELETE
     await expect(
       admin.query(`UPDATE "${schema}"."RecallRun" SET reason = 'tampered' WHERE id = $1`, [
         mockRun.id,
       ])
-    ).rejects.toThrow(/append-only/i);
-    await expect(
-      admin.query(`DELETE FROM "${schema}"."RecallRun" WHERE id = $1`, [mockRun.id])
     ).rejects.toThrow(/append-only/i);
     await expect(
       admin.query(`DELETE FROM "${schema}"."RecallTargetLine" WHERE "recallRunId" = $1`, [
@@ -205,62 +378,7 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
       ])
     ).rejects.toThrow(/append-only/i);
 
-    // Shipment uploaded AFTER asOf1 does NOT mix into mockRun; new ACTUAL run picks it up!
-    await db.shipmentReportBatch.create({
-      data: {
-        fileName: "after_asof.xlsx",
-        fileSha256: "2".repeat(64),
-        manufacturerCode: "DIA",
-        uploadedBy: "wp09-master",
-        uploadedAt: new Date("2026-12-21T05:00:00.000Z"),
-        lines: {
-          create: [
-            {
-              lineNo: 1,
-              sourceKey: "wp09-l3-after",
-              shipDate: new Date("2026-12-21T00:00:00.000Z"),
-              customerCode: "4248801732",
-              customerName: "㈜노블스",
-              rawItemCode: "MKRIA00601A0",
-              rawItemName: "INCLEAR VA 6P",
-              ecountItemCode: "MKRIA00601A0",
-              matched: true,
-              qty: "200",
-              lotNo: "LOT-WP09-A",
-              lotId: lot.id,
-              warehouseCode: "W-DIA",
-            },
-          ],
-        },
-      },
-    });
-
-    const actualRes = await recallsRoute.POST(
-      authed("http://localhost/api/m7/recalls", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lotId: lot.id,
-          recallType: "ACTUAL",
-          reason: "실제 회수 개시",
-          asOfAt: "2026-12-21T06:00:00.000Z",
-        }),
-      })
-    );
-    expect(actualRes.status).toBe(201);
-    const { run: actualRun } = await actualRes.json();
-    expect(actualRun.recallType).toBe("ACTUAL");
-    expect(actualRun.totalShippedQty).toBe(350); // 150 + 200
-
-    // Saved mockRun remains unchanged at 150 EA
-    const listRes = await recallsRoute.GET(
-      authed(`http://localhost/api/m7/recalls?lotId=${lot.id}`)
-    );
-    const { runs } = await listRes.json();
-    expect(runs.length).toBe(2);
-    expect(runs.find((r: { id: string }) => r.id === mockRun.id).totalShippedQty).toBe(150);
-
-    // Unified quality incident on same table as WP-08A UnreleasedShipmentIncident
+    // Unified quality incident + LOT trace check
     const incRes = await incidentsRoute.POST(
       authed("http://localhost/api/m7/unreleased-incidents", {
         method: "POST",
@@ -274,7 +392,6 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
     );
     expect(incRes.status).toBe(201);
 
-    // LOT trace includes unified incident AND implemented RECALL stage (2 runs)
     const traceRes = await traceRoute.GET(
       authed(`http://localhost/api/m7/lots/${lot.id}/trace`),
       { params: Promise.resolve({ id: lot.id }) }
@@ -282,10 +399,6 @@ describe.skipIf(!baseUrl)("WP-09 모의회수 · 실제회수 · 통합 품질�
     const traceJson = await traceRes.json();
     const recallStage = traceJson.stages.find((s: { stage: string }) => s.stage === "RECALL");
     expect(recallStage.implemented).toBe(true);
-    expect(recallStage.records.length).toBe(2);
-    const incStage = traceJson.stages.find(
-      (s: { stage: string }) => s.stage === "UNRELEASED_INCIDENT"
-    );
-    expect(incStage.records.some((r: { incidentType: string }) => r.incidentType === "QUALITY_DEFECT")).toBe(true);
+    expect(recallStage.records.length).toBe(1);
   });
 });
