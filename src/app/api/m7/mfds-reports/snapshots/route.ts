@@ -13,10 +13,10 @@ import {
 
 /**
  * POST /api/m7/mfds-reports/snapshots
- * WP-09 2차 (AC-07 · AC-08): 식약처 보고 근거 자료 확정본(버전 1, 2, ...) 생성 (append-only)
+ * WP-09 2차 (AC-07 · AC-08 · P1-6): 식약처 보고 근거 자료 확정본(버전 1, 2, ...) 생성 (append-only)
  *
- * - 확정 시점의 사건·LOT·시장출하판정·실제회수(고객/단위별)·조치이력을 payloadJson으로 완전 동결한다.
- * - 원본 회수 수량이 나중에 정정되어도 기존 확정본은 변하지 않으며, 보완 제출은 새 버전으로 기록한다.
+ * - P1-6: 지정한 recallCaseId가 존재하지 않거나 해당 사건 소속이 아니면 404 RECALL_CASE_NOT_FOUND 차단.
+ *         선택한 회수 건과 일치하는 신고 검토를 우선 매핑하고, 사용한 reviewId를 스냅숏에 고정 저장.
  * - 자료 확정(status="CONFIRMED")만으로는 제출 완료가 되지 않는다(submitted=false).
  */
 export async function POST(req: Request) {
@@ -27,11 +27,14 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       incidentId?: string;
       recallCaseId?: string | null;
+      reviewId?: string | null;
       reportKind?: string;
       note?: string | null;
     };
 
     const incidentId = (body.incidentId ?? "").trim();
+    const requestedRecallCaseId = body.recallCaseId?.trim() || null;
+    const requestedReviewId = body.reviewId?.trim() || null;
     const rawKind = (body.reportKind ?? "INTERNAL_REVIEW").trim().toUpperCase();
 
     if (!incidentId) {
@@ -59,7 +62,7 @@ export async function POST(req: Request) {
             },
           },
           events: { orderBy: [{ recordedAt: "asc" }, { id: "asc" }] },
-          mfdsReviews: { orderBy: { reviewedAt: "desc" }, take: 1 },
+          mfdsReviews: { orderBy: { reviewedAt: "desc" } },
           actualRecallCases: {
             orderBy: { initiatedAt: "desc" },
             include: {
@@ -83,9 +86,59 @@ export async function POST(req: Request) {
         };
       }
 
-      const recallCase = body.recallCaseId?.trim()
-        ? incident.actualRecallCases.find((r) => r.id === body.recallCaseId?.trim()) ?? null
-        : incident.actualRecallCases[0] ?? null;
+      // P1-6: 지정된 recallCaseId 소속 검증 (존재하지 않거나 타 사건 회수 건이면 404 차단!)
+      let recallCase = incident.actualRecallCases[0] ?? null;
+      if (requestedRecallCaseId) {
+        const matchedCase = incident.actualRecallCases.find((r) => r.id === requestedRecallCaseId);
+        if (!matchedCase) {
+          return {
+            error: NextResponse.json(
+              {
+                code: "RECALL_CASE_NOT_FOUND",
+                message: "지정한 실제 회수 건이 존재하지 않거나 해당 품질사건에 속하지 않습니다.",
+              },
+              { status: 404 }
+            ),
+          };
+        }
+        recallCase = matchedCase;
+      }
+
+      // P1-6: 선택한 회수 건과 일치하는 신고 검토 매핑 (명시 reviewId 검증 포함)
+      let selectedReview = null as (typeof incident.mfdsReviews)[number] | null;
+      if (requestedReviewId) {
+        const matchedReview = incident.mfdsReviews.find((rv) => rv.id === requestedReviewId);
+        if (!matchedReview) {
+          return {
+            error: NextResponse.json(
+              {
+                code: "REVIEW_NOT_FOUND",
+                message: "지정한 신고 검토 기록이 해당 품질사건에 존재하지 않습니다.",
+              },
+              { status: 404 }
+            ),
+          };
+        }
+        if (recallCase && matchedReview.recallCaseId && matchedReview.recallCaseId !== recallCase.id) {
+          return {
+            error: NextResponse.json(
+              {
+                code: "REVIEW_RECALL_MISMATCH",
+                message: "지정한 신고 검토 기록이 선택한 실제 회수 건과 일치하지 않습니다.",
+              },
+              { status: 400 }
+            ),
+          };
+        }
+        selectedReview = matchedReview;
+      } else if (recallCase) {
+        selectedReview =
+          incident.mfdsReviews.find((rv) => rv.recallCaseId === recallCase.id) ??
+          incident.mfdsReviews.find((rv) => rv.recallCaseId === null) ??
+          null;
+      } else {
+        selectedReview = incident.mfdsReviews.find((rv) => rv.recallCaseId === null) ?? incident.mfdsReviews[0] ?? null;
+      }
 
       let actualRecallSection: MfdsSnapshotPayload["actualRecall"] = null;
       if (recallCase) {
@@ -152,7 +205,6 @@ export async function POST(req: Request) {
 
       const now = new Date();
       const latestDec = incident.lot?.decisions[0] ?? null;
-      const latestReview = incident.mfdsReviews[0] ?? null;
 
       const payload: MfdsSnapshotPayload = {
         schemaVersion: "wp09-mfds-v1",
@@ -183,16 +235,16 @@ export async function POST(req: Request) {
             (ev) => ev.storagePath || ev.fileName
           ),
         },
-        review: latestReview
+        review: selectedReview
           ? {
-              determination: latestReview.determination,
-              productCategory: latestReview.productCategory,
-              formReference: latestReview.formReference,
-              dueDate: latestReview.dueDate,
-              dueDateBasis: latestReview.dueDateBasis,
-              rationale: latestReview.rationale,
-              reviewedBy: latestReview.reviewedBy,
-              reviewedAt: latestReview.reviewedAt.toISOString(),
+              determination: selectedReview.determination,
+              productCategory: selectedReview.productCategory,
+              formReference: selectedReview.formReference,
+              dueDate: selectedReview.dueDate,
+              dueDateBasis: selectedReview.dueDateBasis,
+              rationale: selectedReview.rationale,
+              reviewedBy: selectedReview.reviewedBy,
+              reviewedAt: selectedReview.reviewedAt.toISOString(),
             }
           : null,
         actualRecall: actualRecallSection,
@@ -215,6 +267,7 @@ export async function POST(req: Request) {
         data: {
           incidentId: incident.id,
           recallCaseId: recallCase?.id ?? null,
+          reviewId: selectedReview?.id ?? null,
           versionNo: nextVersionNo,
           reportKind,
           status: "CONFIRMED",
@@ -238,6 +291,7 @@ export async function POST(req: Request) {
           id: created.snap.id,
           incidentId: created.snap.incidentId,
           recallCaseId: created.snap.recallCaseId,
+          reviewId: created.snap.reviewId,
           versionNo: created.snap.versionNo,
           reportKind: created.snap.reportKind,
           status: created.snap.status,

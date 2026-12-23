@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { computeActualRecallSummary } from "@/modules/m7/recall";
 import {
   loadLotRecallTargetsAsOf,
   loadSerializedActualRecallCase,
@@ -9,10 +10,11 @@ import {
 
 /**
  * POST /api/m7/actual-recalls/[id]/scope-changes
- * WP-09 2차 (AC-06): 회수 개시 후 추가 출하 반영(ADD_SHIPMENT) 또는 대상 제외(EXCLUDE_TARGET)
+ * WP-09 2차 (AC-06 · P1-5): 회수 개시 후 추가 출하 반영(ADD_SHIPMENT) 또는 대상 제외(EXCLUDE_TARGET)
  *
+ * - P1-5: 대상 제외 시 해당 회수 건 소속 여부를 검증하여 타 회수 건 대상 수정을 원천 차단.
+ * - P1-5: 범위 변경과 감사 이력(ActualRecallScopeChange)을 단일 트랜잭션(FOR UPDATE)으로 원자 저장.
  * - ActualRecallCase.initialScopeSnapshotJson은 절대 변경하지 않는다.
- * - ActualRecallScopeChange(append-only)에 적용 전후 요약과 근거를 영구 보존한다.
  */
 export async function POST(
   req: Request,
@@ -46,14 +48,6 @@ export async function POST(
       );
     }
 
-    const beforeCase = await loadSerializedActualRecallCase(recallCaseId);
-    if (!beforeCase) {
-      return NextResponse.json(
-        { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
-        { status: 404 }
-      );
-    }
-
     if (changeType === "EXCLUDE_TARGET") {
       const targetId = (body.excludeCustomerTargetId ?? "").trim();
       if (!targetId) {
@@ -63,35 +57,112 @@ export async function POST(
         );
       }
 
-      await prisma.$transaction(async (tx) => {
+      const exRes = await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+          SELECT id, status FROM "ActualRecallCase" WHERE id = ${recallCaseId} FOR UPDATE
+        `;
+        if (locked.length === 0) {
+          return {
+            error: NextResponse.json(
+              { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
+              { status: 404 }
+            ),
+          };
+        }
+
+        // P1-5: 해당 회수 건 소속 활성 고객 대상인지 엄격 검증
+        const target = await tx.actualRecallCustomer.findFirst({
+          where: { id: targetId, recallCaseId, active: true },
+        });
+        if (!target) {
+          return {
+            error: NextResponse.json(
+              {
+                code: "TARGET_NOT_FOUND",
+                message: "해당 회수 건에 속한 활성 고객 대상이 아닙니다.",
+              },
+              { status: 404 }
+            ),
+          };
+        }
+
+        const [beforeCustomers, receipts] = await Promise.all([
+          tx.actualRecallCustomer.findMany({ where: { recallCaseId } }),
+          tx.actualRecallReceipt.findMany({ where: { recallCaseId } }),
+        ]);
+        const mapReceipts = receipts.map((r) => ({
+          id: r.id,
+          customerTargetId: r.customerTargetId,
+          qty: Number(r.qty),
+          unit: r.unit,
+          isException: r.isException,
+        }));
+        const beforeSummary = computeActualRecallSummary(
+          beforeCustomers.map((cu) => ({
+            id: cu.id,
+            customerCode: cu.customerCode,
+            customerName: cu.customerName,
+            unit: cu.unit,
+            shippedQty: Number(cu.shippedQty),
+            confirmedTargetQty: cu.confirmedTargetQty !== null ? Number(cu.confirmedTargetQty) : null,
+            manualReturnRef: cu.manualReturnRef,
+            manualReturnQtyNote: cu.manualReturnQtyNote,
+            contactable: cu.contactable,
+            contactStatus: cu.contactStatus,
+            progressStatus: cu.progressStatus,
+            active: cu.active,
+          })),
+          mapReceipts
+        );
+
         await tx.actualRecallCustomer.update({
-          where: { id: targetId },
+          where: { id: target.id },
           data: { active: false },
         });
-        const afterTargets = await tx.actualRecallCustomer.findMany({
-          where: { recallCaseId, active: true },
-        });
+
+        const afterCustomers = await tx.actualRecallCustomer.findMany({ where: { recallCaseId } });
+        const afterSummary = computeActualRecallSummary(
+          afterCustomers.map((cu) => ({
+            id: cu.id,
+            customerCode: cu.customerCode,
+            customerName: cu.customerName,
+            unit: cu.unit,
+            shippedQty: Number(cu.shippedQty),
+            confirmedTargetQty: cu.confirmedTargetQty !== null ? Number(cu.confirmedTargetQty) : null,
+            manualReturnRef: cu.manualReturnRef,
+            manualReturnQtyNote: cu.manualReturnQtyNote,
+            contactable: cu.contactable,
+            contactStatus: cu.contactStatus,
+            progressStatus: cu.progressStatus,
+            active: cu.active,
+          })),
+          mapReceipts
+        );
+
         await tx.actualRecallScopeChange.create({
           data: {
             recallCaseId,
             changeType,
             reason,
-            beforeSummaryJson: beforeCase.summary.unitSummaries as unknown as object,
+            beforeSummaryJson: beforeSummary.unitSummaries as unknown as object,
             afterSummaryJson: {
-              activeCustomerCount: afterTargets.length,
-              excludedCustomerTargetId: targetId,
-            },
+              unitSummaries: afterSummary.unitSummaries,
+              activeCustomerCount: afterSummary.activeCustomerCount,
+              excludedCustomerTargetId: target.id,
+            } as unknown as object,
             addedSourceLinesJson: [],
             changedBy: user,
           },
         });
+        return { ok: true };
       });
 
+      if ("error" in exRes && exRes.error) return exRes.error;
       const updatedCase = await loadSerializedActualRecallCase(recallCaseId);
       return NextResponse.json({ recallCase: updatedCase }, { status: 201 });
     }
 
-    // ADD_SHIPMENT: re-scan shipments up to newScopeAsOfDate and merge any newly discovered shipment lines
+    // ADD_SHIPMENT: single atomic transaction with FOR UPDATE + scope change audit log
     const newAsOfDate = (body.newScopeAsOfDate ?? new Date().toISOString().slice(0, 10)).trim();
     if (!parseIsoDateStrict(newAsOfDate)) {
       return NextResponse.json(
@@ -100,7 +171,18 @@ export async function POST(
       );
     }
 
-    const loaded = await loadLotRecallTargetsAsOf(beforeCase.lotId, newAsOfDate);
+    const baseCase = await prisma.actualRecallCase.findUnique({
+      where: { id: recallCaseId },
+      select: { id: true, lotId: true },
+    });
+    if (!baseCase) {
+      return NextResponse.json(
+        { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
+        { status: 404 }
+      );
+    }
+
+    const loaded = await loadLotRecallTargetsAsOf(baseCase.lotId, newAsOfDate);
     if (!loaded) {
       return NextResponse.json(
         { code: "LOT_NOT_FOUND", message: "LOT를 찾을 수 없습니다." },
@@ -108,17 +190,58 @@ export async function POST(
       );
     }
 
-    // Collect already tracked shipmentLineIds
-    const existingLineIds = new Set<string>();
-    for (const c of beforeCase.customers) {
-      for (const sl of c.sourceLines as Array<{ shipmentLineId?: string }>) {
-        if (sl?.shipmentLineId) existingLineIds.add(sl.shipmentLineId);
+    const addRes = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "ActualRecallCase" WHERE id = ${recallCaseId} FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        return {
+          error: NextResponse.json(
+            { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
+            { status: 404 }
+          ),
+        };
       }
-    }
 
-    const addedLines: Array<Record<string, unknown>> = [];
+      const [beforeCustomers, receipts] = await Promise.all([
+        tx.actualRecallCustomer.findMany({ where: { recallCaseId } }),
+        tx.actualRecallReceipt.findMany({ where: { recallCaseId } }),
+      ]);
+      const mapReceipts = receipts.map((r) => ({
+        id: r.id,
+        customerTargetId: r.customerTargetId,
+        qty: Number(r.qty),
+        unit: r.unit,
+        isException: r.isException,
+      }));
+      const beforeSummary = computeActualRecallSummary(
+        beforeCustomers.map((cu) => ({
+          id: cu.id,
+          customerCode: cu.customerCode,
+          customerName: cu.customerName,
+          unit: cu.unit,
+          shippedQty: Number(cu.shippedQty),
+          confirmedTargetQty: cu.confirmedTargetQty !== null ? Number(cu.confirmedTargetQty) : null,
+          manualReturnRef: cu.manualReturnRef,
+          manualReturnQtyNote: cu.manualReturnQtyNote,
+          contactable: cu.contactable,
+          contactStatus: cu.contactStatus,
+          progressStatus: cu.progressStatus,
+          active: cu.active,
+        })),
+        mapReceipts
+      );
 
-    await prisma.$transaction(async (tx) => {
+      const existingLineIds = new Set<string>();
+      for (const c of beforeCustomers) {
+        const lines = Array.isArray(c.sourceLinesJson) ? c.sourceLinesJson : [];
+        for (const sl of lines as Array<{ shipmentLineId?: string }>) {
+          if (sl?.shipmentLineId) existingLineIds.add(sl.shipmentLineId);
+        }
+      }
+
+      const addedLines: Array<Record<string, unknown>> = [];
+
       for (const t of loaded.computed.targets) {
         const newLines = t.sourceLines.filter((sl) => !existingLineIds.has(sl.shipmentLineId));
         if (newLines.length === 0) continue;
@@ -175,37 +298,60 @@ export async function POST(
         }
       }
 
-      if (addedLines.length > 0) {
-        await tx.actualRecallCase.update({
-          where: { id: recallCaseId },
-          data: { scopeAsOfDate: newAsOfDate },
-        });
+      if (addedLines.length === 0) {
+        return {
+          error: NextResponse.json(
+            { code: "NO_NEW_SHIPMENTS", message: `${newAsOfDate} 기준 추가된 신규 출하 행이 없습니다.` },
+            { status: 400 }
+          ),
+        };
       }
-    });
 
-    if (addedLines.length === 0) {
-      return NextResponse.json(
-        { code: "NO_NEW_SHIPMENTS", message: `${newAsOfDate} 기준 추가된 신규 출하 행이 없습니다.` },
-        { status: 400 }
+      await tx.actualRecallCase.update({
+        where: { id: recallCaseId },
+        data: { scopeAsOfDate: newAsOfDate },
+      });
+
+      const afterCustomers = await tx.actualRecallCustomer.findMany({ where: { recallCaseId } });
+      const afterSummary = computeActualRecallSummary(
+        afterCustomers.map((cu) => ({
+          id: cu.id,
+          customerCode: cu.customerCode,
+          customerName: cu.customerName,
+          unit: cu.unit,
+          shippedQty: Number(cu.shippedQty),
+          confirmedTargetQty: cu.confirmedTargetQty !== null ? Number(cu.confirmedTargetQty) : null,
+          manualReturnRef: cu.manualReturnRef,
+          manualReturnQtyNote: cu.manualReturnQtyNote,
+          contactable: cu.contactable,
+          contactStatus: cu.contactStatus,
+          progressStatus: cu.progressStatus,
+          active: cu.active,
+        })),
+        mapReceipts
       );
-    }
 
-    const afterCase = await loadSerializedActualRecallCase(recallCaseId);
-    await prisma.actualRecallScopeChange.create({
-      data: {
-        recallCaseId,
-        changeType: "ADD_SHIPMENT",
-        reason,
-        beforeSummaryJson: beforeCase.summary.unitSummaries as unknown as object,
-        afterSummaryJson: (afterCase?.summary.unitSummaries ?? []) as unknown as object,
-        addedSourceLinesJson: addedLines as unknown as object,
-        changedBy: user,
-      },
+      // P1-5: 범위 갱신과 감사 이력 저장을 같은 트랜잭션에서 원자 커밋
+      await tx.actualRecallScopeChange.create({
+        data: {
+          recallCaseId,
+          changeType: "ADD_SHIPMENT",
+          reason,
+          beforeSummaryJson: beforeSummary.unitSummaries as unknown as object,
+          afterSummaryJson: afterSummary.unitSummaries as unknown as object,
+          addedSourceLinesJson: addedLines as unknown as object,
+          changedBy: user,
+        },
+      });
+
+      return { addedLineCount: addedLines.length };
     });
+
+    if ("error" in addRes && addRes.error) return addRes.error;
 
     const finalCase = await loadSerializedActualRecallCase(recallCaseId);
     return NextResponse.json(
-      { addedLineCount: addedLines.length, recallCase: finalCase },
+      { addedLineCount: addRes.addedLineCount, recallCase: finalCase },
       { status: 201 }
     );
   } catch (e) {

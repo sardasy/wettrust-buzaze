@@ -5,7 +5,11 @@ import { parseIsoDateStrict } from "@/app/api/m7/actual-recalls/_shared";
 
 /**
  * POST /api/m7/mfds-reports/snapshots/[id]/submissions
- * WP-09 2차 (AC-08): 식약처 외부 제출 증빙 연결 (append-only)
+ * WP-09 2차 (AC-08 · P2): 식약처 외부 제출 증빙 연결 (append-only)
+ *
+ * - P2: INTERNAL_REVIEW(내부 검토용 자료)에는 외부 제출 완료를 기록할 수 없다 (400 차단).
+ *       최초 제출용(INITIAL_SUBMISSION) 또는 보완 제출용(SUPPLEMENTAL) 확정본만 외부 제출 가능.
+ * - P2: 동일 (snapshotId, receiptNo, evidenceRef) 재전송은 중복 생성하지 않고 200 duplicate: true 반환.
  */
 export async function POST(
   req: Request,
@@ -42,34 +46,64 @@ export async function POST(
       );
     }
 
-    const snap = await prisma.mfdsReportSnapshot.findUnique({ where: { id: snapshotId } });
-    if (!snap) {
-      return NextResponse.json(
-        { code: "SNAPSHOT_NOT_FOUND", message: "확정된 보고 자료 버전을 찾을 수 없습니다." },
-        { status: 404 }
-      );
-    }
+    const result = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string; reportKind: string }[]>`
+        SELECT id, "reportKind" FROM "MfdsReportSnapshot" WHERE id = ${snapshotId} FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        return {
+          error: NextResponse.json(
+            { code: "SNAPSHOT_NOT_FOUND", message: "확정된 보고 자료 버전을 찾을 수 없습니다." },
+            { status: 404 }
+          ),
+        };
+      }
+      if (locked[0].reportKind === "INTERNAL_REVIEW") {
+        return {
+          error: NextResponse.json(
+            {
+              code: "INTERNAL_REVIEW_NOT_SUBMITTABLE",
+              message:
+                "내부 검토용 자료(INTERNAL_REVIEW)는 외부 제출 완료로 기록할 수 없습니다. 최초 제출용(INITIAL_SUBMISSION) 또는 보완 제출용(SUPPLEMENTAL) 확정본을 생성하세요.",
+            },
+            { status: 400 }
+          ),
+        };
+      }
 
-    const submission = await prisma.mfdsSubmissionRecord.create({
-      data: {
-        snapshotId,
-        submittedOn,
-        submittedBy,
-        receiptNo,
-        evidenceRef,
-        note: body.note?.trim() || null,
-        recordedBy: user,
-      },
+      // P2: 동일 접수번호+증빙 재시도 중복 방지
+      const existing = await tx.mfdsSubmissionRecord.findFirst({
+        where: { snapshotId, receiptNo, evidenceRef },
+      });
+      if (existing) {
+        return { duplicate: true, submission: existing };
+      }
+
+      const submission = await tx.mfdsSubmissionRecord.create({
+        data: {
+          snapshotId,
+          submittedOn,
+          submittedBy,
+          receiptNo,
+          evidenceRef,
+          note: body.note?.trim() || null,
+          recordedBy: user,
+        },
+      });
+      return { duplicate: false, submission };
     });
+
+    if ("error" in result && result.error) return result.error;
 
     return NextResponse.json(
       {
+        duplicate: result.duplicate,
         submission: {
-          ...submission,
-          recordedAt: submission.recordedAt.toISOString(),
+          ...result.submission,
+          recordedAt: result.submission.recordedAt.toISOString(),
         },
       },
-      { status: 201 }
+      { status: result.duplicate ? 200 : 201 }
     );
   } catch (e) {
     return toM7Response(e);

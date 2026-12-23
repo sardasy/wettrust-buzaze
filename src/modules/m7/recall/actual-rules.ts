@@ -5,11 +5,11 @@
  * 1. 반품 차감 전 출하량(shippedQty)과 고객 확인 회수 대상량(confirmedTargetQty)을 구분한다.
  *    수기 반품은 참조/근거만 기록하며 절대 자동 차감하지 않는다.
  *    고객 확인 전에는 confirmedTargetQty === null (미확정).
- * 2. 회수 입고 누계(effectiveRecoveredQty)는 실제 입고 확인 기록(ActualRecallReceipt)만 집계한다.
- *    연락 완료·회수 예정·운송 중은 누계에 포함하지 않는다.
+ * 2. 유효 회수 입고 누계(effectiveRecoveredQty)는 원출하가 검증되고 예외가 아닌 입고 확인 기록만 집계한다.
+ *    예외 입고(isException=true: 원출하 미확인/불일치, 대상량 초과 등)는 exceptionReceiptQty로 별도 분리하여
+ *    유효 회수나 전량 회수(fullyRecovered) 판정에 포함하지 않는다 (P1-1).
  * 3. 대상량이 확정된 고객은 단위별로 `unrecoveredQty = max(0, confirmedTargetQty - effectiveRecoveredQty)`를 계산한다.
- * 4. 대상량 초과 입고 또는 원출하 미확인 입고는 예외(isException)로 표시한다.
- * 5. 연락처 미등록 거래처는 contactStatus = "UNREGISTERED", contactable = false로 유지한다.
+ * 4. 연락처 미등록 거래처는 contactStatus = "UNREGISTERED", contactable = false로 유지한다.
  */
 
 export const ACTUAL_RECALL_CASE_STATUSES = ["OPEN", "IN_PROGRESS", "CLOSED"] as const;
@@ -82,6 +82,7 @@ export interface ActualRecallCustomerMetrics {
   confirmedTargetQty: number | null;
   targetQtyConfirmed: boolean;
   effectiveRecoveredQty: number;
+  exceptionReceiptQty: number;
   unrecoveredQty: number | null;
   overRecoveredQty: number;
   exceptionReceiptCount: number;
@@ -95,6 +96,7 @@ export interface ActualRecallUnitSummary {
   unconfirmedTargetCustomerCount: number;
   confirmedTargetQty: number;
   effectiveRecoveredQty: number;
+  exceptionReceiptQty: number;
   unrecoveredQty: number;
   overRecoveredQty: number;
   exceptionReceiptCount: number;
@@ -137,8 +139,13 @@ export function computeActualRecallSummary(
     const cReceipts = (receiptsByCustomer.get(c.id) ?? []).filter(
       (r) => r.unit.trim().toUpperCase() === c.unit.trim().toUpperCase()
     );
-    const effectiveRecoveredQty = round3(cReceipts.reduce((s, r) => s + r.qty, 0));
-    const exceptionReceiptCount = cReceipts.filter((r) => r.isException).length;
+    // P1-1: 예외 입고(isException=true)는 유효 회수 수량에서 제외하고 별도 exceptionReceiptQty로 집계
+    const validReceipts = cReceipts.filter((r) => !r.isException);
+    const exceptionReceipts = cReceipts.filter((r) => r.isException);
+
+    const effectiveRecoveredQty = round3(validReceipts.reduce((s, r) => s + r.qty, 0));
+    const exceptionReceiptQty = round3(exceptionReceipts.reduce((s, r) => s + r.qty, 0));
+    const exceptionReceiptCount = exceptionReceipts.length;
     const confirmed = c.confirmedTargetQty !== null && Number.isFinite(c.confirmedTargetQty);
     const unrecoveredQty = confirmed
       ? round3(Math.max(0, (c.confirmedTargetQty as number) - effectiveRecoveredQty))
@@ -157,6 +164,7 @@ export function computeActualRecallSummary(
       confirmedTargetQty: confirmed ? round3(c.confirmedTargetQty as number) : null,
       targetQtyConfirmed: confirmed,
       effectiveRecoveredQty,
+      exceptionReceiptQty,
       unrecoveredQty,
       overRecoveredQty,
       exceptionReceiptCount,
@@ -174,6 +182,7 @@ export function computeActualRecallSummary(
       unconfirmedTargetCustomerCount: 0,
       confirmedTargetQty: 0,
       effectiveRecoveredQty: 0,
+      exceptionReceiptQty: 0,
       unrecoveredQty: 0,
       overRecoveredQty: 0,
       exceptionReceiptCount: 0,
@@ -188,6 +197,7 @@ export function computeActualRecallSummary(
       cur.unconfirmedTargetCustomerCount += 1;
     }
     cur.effectiveRecoveredQty = round3(cur.effectiveRecoveredQty + m.effectiveRecoveredQty);
+    cur.exceptionReceiptQty = round3(cur.exceptionReceiptQty + m.exceptionReceiptQty);
     cur.exceptionReceiptCount += m.exceptionReceiptCount;
     byUnit.set(unit, cur);
   }
@@ -201,12 +211,17 @@ export function computeActualRecallSummary(
       unconfirmedTargetCustomerCount: 0,
       confirmedTargetQty: 0,
       effectiveRecoveredQty: 0,
+      exceptionReceiptQty: 0,
       unrecoveredQty: 0,
       overRecoveredQty: 0,
       exceptionReceiptCount: 0,
     };
-    cur.effectiveRecoveredQty = round3(cur.effectiveRecoveredQty + r.qty);
-    if (r.isException) cur.exceptionReceiptCount += 1;
+    if (r.isException) {
+      cur.exceptionReceiptQty = round3(cur.exceptionReceiptQty + r.qty);
+      cur.exceptionReceiptCount += 1;
+    } else {
+      cur.effectiveRecoveredQty = round3(cur.effectiveRecoveredQty + r.qty);
+    }
     byUnit.set(unit, cur);
   }
 
@@ -240,6 +255,7 @@ export function evaluateReceiptException(params: {
   priorRecoveredQty: number;
   confirmedTargetQty: number | null;
   hasSourceShipmentLine: boolean;
+  sourceShipmentMismatchReason?: string | null;
   isCorrection: boolean;
 }): { isException: boolean; exceptionReason: string | null } {
   if (params.isCorrection || params.qty < 0) {
@@ -247,7 +263,7 @@ export function evaluateReceiptException(params: {
   }
   const reasons: string[] = [];
   if (!params.hasSourceShipmentLine) {
-    reasons.push("원출하 행 미확인 입고");
+    reasons.push(params.sourceShipmentMismatchReason || "원출하 행 미확인 입고");
   }
   if (
     params.confirmedTargetQty !== null &&

@@ -208,7 +208,12 @@ export function Wp09Phase2Workbench() {
   const [initAsOfDate, setInitAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [initReason, setInitReason] = useState("");
 
-  // Split receipt form
+  // Split receipt form (P1-3: persist idempotencyKey until save succeeds)
+  const [rcptIdempotencyKey, setRcptIdempotencyKey] = useState(() =>
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `rcpt-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
   const [rcptCustomerId, setRcptCustomerId] = useState("");
   const [rcptDate, setRcptDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [rcptQty, setRcptQty] = useState("");
@@ -340,6 +345,7 @@ export function Wp09Phase2Workbench() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          idempotencyKey: rcptIdempotencyKey,
           customerTargetId: rcptCustomerId || undefined,
           receivedOn: rcptDate,
           qty: Number(rcptQty),
@@ -347,18 +353,30 @@ export function Wp09Phase2Workbench() {
           evidenceRef: rcptEvidence || undefined,
         }),
       });
-      const json = (await res.json()) as { message?: string; receipt?: { isException?: boolean; exceptionReason?: string } };
+      const json = (await res.json()) as {
+        message?: string;
+        duplicate?: boolean;
+        receipt?: { isException?: boolean; exceptionReason?: string };
+      };
       if (!res.ok) {
         setNotice({ ok: false, text: json.message ?? "회수 입고 기록 실패" });
         return;
       }
+      // Rotate idempotencyKey ONLY after confirmed save success (P1-3)
+      setRcptIdempotencyKey(
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `rcpt-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      );
       setRcptQty("");
       setRcptEvidence("");
       setNotice({
         ok: true,
-        text: json.receipt?.isException
-          ? `입고 기록 완료 (예외 감지: ${json.receipt.exceptionReason})`
-          : "분할 회수 입고가 정상 기록되었습니다.",
+        text: json.duplicate
+          ? "동일 입고 요청이 이미 반영되어 중복 저장하지 않았습니다."
+          : json.receipt?.isException
+            ? `입고 기록 완료 (예외 수량 분리: ${json.receipt.exceptionReason})`
+            : "분할 회수 입고가 정상 기록되었습니다.",
       });
       await loadAll();
     } finally {
@@ -921,8 +939,9 @@ export function Wp09Phase2Workbench() {
               >
                 <option value="">제출 연결할 버전 선택</option>
                 {mfdsSnapshots.map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <option key={s.id} value={s.id} disabled={s.reportKind === "INTERNAL_REVIEW"}>
                     {s.incidentCode} v{s.versionNo}
+                    {s.reportKind === "INTERNAL_REVIEW" ? " (내부검토·제출불가)" : ""}
                   </option>
                 ))}
               </select>

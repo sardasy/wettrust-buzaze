@@ -307,6 +307,7 @@ export function serializeActualRecallCase(c: {
         confirmedTargetQty: cu.confirmedTargetQty !== null ? Number(cu.confirmedTargetQty) : null,
         targetQtyConfirmed: m?.targetQtyConfirmed ?? false,
         effectiveRecoveredQty: m?.effectiveRecoveredQty ?? 0,
+        exceptionReceiptQty: m?.exceptionReceiptQty ?? 0,
         unrecoveredQty: m?.unrecoveredQty ?? null,
         overRecoveredQty: m?.overRecoveredQty ?? 0,
         exceptionReceiptCount: m?.exceptionReceiptCount ?? 0,

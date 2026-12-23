@@ -720,4 +720,392 @@ describe.skipIf(!baseUrl)("WP-09 2차 — 품질사건 처리·실제 회수 추
       admin.query(`DELETE FROM "${schema}"."ActualRecallReceipt" WHERE id = $1`, [r1Json.receipt.id])
     ).rejects.toThrow(/append-only/i);
   });
+
+  it("[리뷰 P1-1~P1-6 · P2 회귀] 예외입고 분리, 종결후 정정·메모 차단, 동시 중복키 200/충돌 409, 타회수건 제외 차단, 식약처 검증·내부검토 제출 차단", async () => {
+    const lotA = await db.lot.create({
+      data: {
+        manufacturerCode: "DIA",
+        itemCode: "MKRIA00601A0",
+        rawLotNo: "REV-LOT-A",
+        normalizedLotNo: "REV-LOT-A",
+        createdBy: "wp09p2-master",
+      },
+    });
+    const lotB = await db.lot.create({
+      data: {
+        manufacturerCode: "DIA",
+        itemCode: "MKRIA00601A0",
+        rawLotNo: "REV-LOT-B",
+        normalizedLotNo: "REV-LOT-B",
+        createdBy: "wp09p2-master",
+      },
+    });
+
+    const batch = await db.shipmentReportBatch.create({
+      data: {
+        fileName: "rev_p1_p2.xlsx",
+        fileSha256: "7".repeat(64),
+        manufacturerCode: "DIA",
+        uploadedBy: "wp09p2-master",
+        lines: {
+          create: [
+            {
+              lineNo: 1,
+              sourceKey: "rev-lotA-60",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "60",
+              unit: "EA",
+              lotNo: "REV-LOT-A",
+              lotId: lotA.id,
+              warehouseCode: "W-DIA",
+            },
+            {
+              lineNo: 2,
+              sourceKey: "rev-lotB-50",
+              shipDate: new Date("2026-12-20T00:00:00.000Z"),
+              customerCode: "4248801732",
+              customerName: "노블스",
+              rawItemCode: "MKRIA00601A0",
+              rawItemName: "INCLEAR VA 6P",
+              ecountItemCode: "MKRIA00601A0",
+              matched: true,
+              qty: "50",
+              unit: "EA",
+              lotNo: "REV-LOT-B",
+              lotId: lotB.id,
+              warehouseCode: "W-DIA",
+            },
+          ],
+        },
+      },
+      include: { lines: true },
+    });
+    const lotBLine = batch.lines.find((l) => l.sourceKey === "rev-lotB-50")!;
+
+    // 사건 A + 사건 B 생성
+    const { incident: incA } = await (
+      await incidentsRoute.POST(
+        authed("http://localhost/api/m7/unreleased-incidents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lotId: lotA.id, incidentType: "QUALITY_DEFECT", description: "리뷰 회귀 사건 A" }),
+        })
+      )
+    ).json();
+    const { incident: incB } = await (
+      await incidentsRoute.POST(
+        authed("http://localhost/api/m7/unreleased-incidents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lotId: lotB.id, incidentType: "QUALITY_DEFECT", description: "리뷰 회귀 사건 B" }),
+        })
+      )
+    ).json();
+
+    // P1-4: 종결 후 일반 메모가 closureReason을 덮어쓰지 않음!
+    await incidentEventsRoute.POST(
+      authed(`http://localhost/api/m7/unreleased-incidents/${incB.id}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "CLOSED",
+          title: "최초 종결",
+          content: "종결 완료",
+          impactScopeSummary: "LOT B 한정",
+          investigationSummary: "단순 오인",
+          actionSummary: "이상 없음 확인",
+          unresolvedDisposition: "미완료 없음",
+          closureReason: "최초 종결 사유 고정",
+        }),
+      }),
+      { params: Promise.resolve({ id: incB.id }) }
+    );
+    const postMemoRes = await incidentEventsRoute.POST(
+      authed(`http://localhost/api/m7/unreleased-incidents/${incB.id}/events`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "INVESTIGATION_NOTE",
+          title: "후속 참고 메모",
+          content: "후속 메모가 종결 사유를 덮어쓰면 안됨",
+        }),
+      }),
+      { params: Promise.resolve({ id: incB.id }) }
+    );
+    expect(postMemoRes.status).toBe(201);
+    expect((await postMemoRes.json()).incident.closureReason).toBe("최초 종결 사유 고정");
+
+    // 실제 회수 A (lotA 60 EA) & 실제 회수 B (lotB 50 EA) 개시
+    const { recallCase: caseA } = await (
+      await actualRecallsRoute.POST(
+        authed("http://localhost/api/m7/actual-recalls", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            incidentId: incA.id,
+            lotId: lotA.id,
+            initiatedOn: "2026-12-23",
+            scopeAsOfDate: "2026-12-23",
+            initiationReason: "회귀 A",
+          }),
+        })
+      )
+    ).json();
+    const { recallCase: caseB } = await (
+      await actualRecallsRoute.POST(
+        authed("http://localhost/api/m7/actual-recalls", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            incidentId: incB.id,
+            lotId: lotB.id,
+            initiatedOn: "2026-12-23",
+            scopeAsOfDate: "2026-12-23",
+            initiationReason: "회귀 B",
+          }),
+        })
+      )
+    ).json();
+
+    const custA = caseA.customers[0];
+    const custB = caseB.customers[0];
+
+    // P1-5: caseA에서 타 회수 건(caseB)의 custB 제외 시도 -> 404 차단!
+    const crossExclude = await actualScopeRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/scope-changes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          changeType: "EXCLUDE_TARGET",
+          excludeCustomerTargetId: custB.id,
+          reason: "타 회수건 제외 시도",
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(crossExclude.status).toBe(404);
+
+    // custA 대상량 60 EA 확정
+    await actualCustomerRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/customers/${custA.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventType: "QTY_CONFIRMED", confirmedTargetQty: 60, note: "60 EA 확정" }),
+      }),
+      { params: Promise.resolve({ id: caseA.id, customerId: custA.id }) }
+    );
+
+    // P1-1: 다른 LOT(lotBLine)의 sourceShipmentLineId로 60 EA 입고 -> isException=true, 유효 회수 0 EA, fullyRecovered=false!
+    const badSrcRes = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: "p1-1-bad-src",
+          customerTargetId: custA.id,
+          receivedOn: "2026-12-23",
+          qty: 60,
+          unit: "EA",
+          warehouseName: "세종 창고",
+          sourceShipmentLineId: lotBLine.id,
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    const badSrcJson = await badSrcRes.json();
+    expect(badSrcJson.receipt.isException).toBe(true);
+    expect(badSrcJson.recallCase.customers[0].effectiveRecoveredQty).toBe(0);
+    expect(badSrcJson.recallCase.customers[0].exceptionReceiptQty).toBe(60);
+    expect(badSrcJson.recallCase.fullyRecovered).toBe(false);
+
+    // P1-3: 동일 idempotencyKey 동시 요청 -> 201 1건 + 200 duplicate 1건 (409 에러 금지!), 다른 페이로드는 409!
+    const concurrentPayload = {
+      idempotencyKey: "p1-3-concurrent-key",
+      customerTargetId: custA.id,
+      receivedOn: "2026-12-23",
+      qty: 20,
+      unit: "EA",
+      warehouseName: "세종 창고",
+    };
+    const [c1, c2] = await Promise.all([
+      actualReceiptsRoute.POST(
+        authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(concurrentPayload),
+        }),
+        { params: Promise.resolve({ id: caseA.id }) }
+      ),
+      actualReceiptsRoute.POST(
+        authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(concurrentPayload),
+        }),
+        { params: Promise.resolve({ id: caseA.id }) }
+      ),
+    ]);
+    expect([c1.status, c2.status].sort()).toEqual([200, 201]);
+
+    const mismatchKeyRes = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...concurrentPayload, qty: 25 }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(mismatchKeyRes.status).toBe(409);
+
+    // P1-2: 존재하지 않는 원본 ID 정정 -> 404, 원본(20 EA) 초과 음수 정정(-100 EA) -> 400, 종결 후 정정 -> 409!
+    const badOrigRes = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: "p1-2-bad-orig",
+          customerTargetId: custA.id,
+          receivedOn: "2026-12-23",
+          qty: -10,
+          unit: "EA",
+          warehouseName: "세종 창고",
+          correctionOfId: "non-existent-id",
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(badOrigRes.status).toBe(404);
+
+    const validRcptId = (await (c1.status === 201 ? c1 : c2).json()).receipt.id;
+    const exceedCorrRes = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: "p1-2-exceed-corr",
+          customerTargetId: custA.id,
+          receivedOn: "2026-12-23",
+          qty: -100,
+          unit: "EA",
+          warehouseName: "세종 창고",
+          correctionOfId: validRcptId,
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(exceedCorrRes.status).toBe(400);
+
+    // caseA 종결 후 정정 시도 -> 409 RECALL_CASE_CLOSED!
+    await actualCloseRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/close`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ closureReason: "종결", unrecoveredDisposition: "미회수 사유 기록" }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    const afterCloseCorr = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: "p1-2-after-close",
+          customerTargetId: custA.id,
+          receivedOn: "2026-12-24",
+          qty: -5,
+          unit: "EA",
+          warehouseName: "세종 창고",
+          correctionOfId: validRcptId,
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(afterCloseCorr.status).toBe(409);
+
+    // P1-6: 존재하지 않는 recallCaseId로 식약처 확정본 생성 -> 404 차단!
+    const badSnapRes = await mfdsSnapshotsRoute.POST(
+      authed("http://localhost/api/m7/mfds-reports/snapshots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          incidentId: incA.id,
+          recallCaseId: "non-existent-case-id",
+          reportKind: "INITIAL_SUBMISSION",
+        }),
+      })
+    );
+    expect(badSnapRes.status).toBe(404);
+
+    // P2: INTERNAL_REVIEW 확정본에 외부 제출 등록 -> 400 차단! INITIAL_SUBMISSION 동일 접수 증빙 재시도 -> 200 duplicate!
+    const internalSnap = await (
+      await mfdsSnapshotsRoute.POST(
+        authed("http://localhost/api/m7/mfds-reports/snapshots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            incidentId: incA.id,
+            recallCaseId: caseA.id,
+            reportKind: "INTERNAL_REVIEW",
+          }),
+        })
+      )
+    ).json();
+    const internalSubRes = await mfdsSubmissionsRoute.POST(
+      authed(`http://localhost/api/m7/mfds-reports/snapshots/${internalSnap.snapshot.id}/submissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          submittedOn: "2026-12-25",
+          receiptNo: "MFDS-INT-001",
+          evidenceRef: "/nas/ra/int.pdf",
+        }),
+      }),
+      { params: Promise.resolve({ id: internalSnap.snapshot.id }) }
+    );
+    expect(internalSubRes.status).toBe(400);
+
+    const officialSnap = await (
+      await mfdsSnapshotsRoute.POST(
+        authed("http://localhost/api/m7/mfds-reports/snapshots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            incidentId: incA.id,
+            recallCaseId: caseA.id,
+            reportKind: "INITIAL_SUBMISSION",
+          }),
+        })
+      )
+    ).json();
+    const subPayload = {
+      submittedOn: "2026-12-25",
+      receiptNo: "MFDS-OFF-001",
+      evidenceRef: "/nas/ra/off_001.pdf",
+    };
+    const sub1 = await mfdsSubmissionsRoute.POST(
+      authed(`http://localhost/api/m7/mfds-reports/snapshots/${officialSnap.snapshot.id}/submissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subPayload),
+      }),
+      { params: Promise.resolve({ id: officialSnap.snapshot.id }) }
+    );
+    expect(sub1.status).toBe(201);
+    const sub2 = await mfdsSubmissionsRoute.POST(
+      authed(`http://localhost/api/m7/mfds-reports/snapshots/${officialSnap.snapshot.id}/submissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(subPayload),
+      }),
+      { params: Promise.resolve({ id: officialSnap.snapshot.id }) }
+    );
+    expect(sub2.status).toBe(200);
+    expect((await sub2.json()).duplicate).toBe(true);
+  });
 });

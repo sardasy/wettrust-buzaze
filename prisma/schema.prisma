@@ -1700,6 +1700,7 @@ model ActualRecallReceipt {
   recallCaseId         String
   customerTargetId     String?
   idempotencyKey       String                @unique
+  requestPayloadHash   String?
   receivedOn           String
   customerCode         String?
   customerName         String
@@ -1760,6 +1761,7 @@ model MfdsReportSnapshot {
   id           String                     @id @default(cuid())
   incidentId   String
   recallCaseId String?
+  reviewId     String?
   versionNo    Int
   reportKind   String                     @default("INTERNAL_REVIEW")
   status       String                     @default("CONFIRMED")
