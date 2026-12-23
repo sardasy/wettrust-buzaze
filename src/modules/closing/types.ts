@@ -60,7 +60,10 @@ export interface VendorReconciliationRow {
   exceptions: ReconcileExceptionDraft[];
 }
 
+export type ReconciliationMode = "TWO_WAY" | "THREE_WAY";
+
 export interface ReconciliationSummary {
+  mode: ReconciliationMode;
   vendorCount: number;
   matchedCount: number;
   exceptionVendorCount: number;

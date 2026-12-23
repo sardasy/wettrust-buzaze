@@ -29,6 +29,7 @@ export type {
   ExclusionLogInput,
   ReconcileExceptionDraft,
   ReconcileLineInput,
+  ReconciliationMode,
   ReconciliationSummary,
   VendorReconciliationRow,
 } from "./types";

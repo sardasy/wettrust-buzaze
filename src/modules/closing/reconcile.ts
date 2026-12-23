@@ -10,6 +10,7 @@ import type {
   EvidenceApprovalInput,
   ReconcileExceptionDraft,
   ReconcileLineInput,
+  ReconciliationMode,
   ReconciliationSummary,
   VendorReconciliationRow,
 } from "./types";
@@ -64,11 +65,20 @@ export function reconcileThreeWay(params: {
   hometaxInvoices: ReconcileLineInput[];
   evidenceInvoices?: EvidenceApprovalInput[];
   targetYearMonth?: string | null;
+  mode?: "AUTO" | ReconciliationMode;
   companyProfile?: Pick<
     CompanyProfile,
     "currentAddress" | "previousAddresses" | "legacyAddressKeywords"
   > | null;
 }): ReconciliationSummary {
+  const effectiveMode: ReconciliationMode =
+    params.mode && params.mode !== "AUTO"
+      ? params.mode
+      : params.ecountLines.length === 0
+      ? "TWO_WAY"
+      : "THREE_WAY";
+  const isTwoWay = effectiveMode === "TWO_WAY";
+
   const matcher = createVendorMatcher(params.vendors);
   const buckets = new Map<string, MutableVendorBucket>();
 
@@ -236,7 +246,7 @@ export function reconcileThreeWay(params: {
       }
     }
 
-    if (b.ecountCount === 0 && (b.internalCount > 0 || b.hometaxCount > 0)) {
+    if (!isTwoWay && b.ecountCount === 0 && (b.internalCount > 0 || b.hometaxCount > 0)) {
       exceptions.push({
         vendorKey: b.vendorKey,
         vendorName: b.vendorName,
@@ -255,8 +265,10 @@ export function reconcileThreeWay(params: {
         businessRegNo: b.businessRegNo,
         code: "MISSING_IN_HOMETAX",
         severity: "ERROR",
-        message: `홈택스 매입 세금계산서가 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 내부 ${formatWon(b.internalTotal)}).`,
-        amountDiff: b.ecountTotal || b.internalTotal,
+        message: isTwoWay
+          ? `홈택스 매입 세금계산서가 누락되었습니다 (내부 ${formatWon(b.internalTotal)}).`
+          : `홈택스 매입 세금계산서가 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 내부 ${formatWon(b.internalTotal)}).`,
+        amountDiff: isTwoWay ? b.internalTotal : b.ecountTotal || b.internalTotal,
       });
     }
 
@@ -267,8 +279,10 @@ export function reconcileThreeWay(params: {
         businessRegNo: b.businessRegNo,
         code: "MISSING_IN_INTERNAL",
         severity: "ERROR",
-        message: `내부 매입 부자재 명세에 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 홈택스 ${formatWon(b.hometaxTotal)}).`,
-        amountDiff: -(b.hometaxTotal || b.ecountTotal),
+        message: isTwoWay
+          ? `내부 매입 부자재 명세에 누락되었습니다 (홈택스 ${formatWon(b.hometaxTotal)}).`
+          : `내부 매입 부자재 명세에 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 홈택스 ${formatWon(b.hometaxTotal)}).`,
+        amountDiff: isTwoWay ? -b.hometaxTotal : -(b.hometaxTotal || b.ecountTotal),
       });
     }
 
@@ -467,6 +481,7 @@ export function reconcileThreeWay(params: {
   const exceptionVendorCount = vendorRows.length - matchedCount;
 
   return {
+    mode: effectiveMode,
     vendorCount: vendorRows.length,
     matchedCount,
     exceptionVendorCount,

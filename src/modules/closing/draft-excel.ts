@@ -262,9 +262,10 @@ export async function buildDraftClosingWorkbook(params: {
   grandRow.getCell(9).numFmt = INT_FMT;
   grandRow.getCell(10).numFmt = INT_FMT;
 
-  // Sheet 2: 3자 대사 요약
+  // Sheet 2: 대사 요약 (2자/3자)
   if (params.reconciliation) {
-    const summaryWs = wb.addWorksheet("3자 대사 요약");
+    const isTwoWay = params.reconciliation.mode === "TWO_WAY";
+    const summaryWs = wb.addWorksheet(isTwoWay ? "2자 대사 요약" : "3자 대사 요약");
     summaryWs.columns = [
       { width: 22 },
       { width: 16 },
@@ -276,22 +277,28 @@ export async function buildDraftClosingWorkbook(params: {
       { width: 12 },
     ];
 
-    summaryWs.getCell("A1").value = `■${year}년 ${monthNum}월 업체별 3자 대사 요약`;
+    summaryWs.getCell("A1").value = isTwoWay
+      ? `■${year}년 ${monthNum}월 업체별 2자 대사 요약 (내부·홈택스 / ECOUNT 구매 미연동)`
+      : `■${year}년 ${monthNum}월 업체별 3자 대사 요약`;
     summaryWs.getCell("A1").font = { name: "맑은 고딕", size: 12, bold: true };
-    summaryWs.getCell("A2").value = `ECOUNT 기준일시: ${
-      params.ecountAsOf ? params.ecountAsOf.toISOString().replace("T", " ").slice(0, 19) : "-"
-    } | 홈택스 기준일시: ${
-      params.hometaxAsOf ? params.hometaxAsOf.toISOString().replace("T", " ").slice(0, 19) : "-"
-    }`;
+    summaryWs.getCell("A2").value = isTwoWay
+      ? `대사 기준: 2자 대사 (내부 명세 vs 홈택스) | 홈택스 기준일시: ${
+          params.hometaxAsOf ? params.hometaxAsOf.toISOString().replace("T", " ").slice(0, 19) : "-"
+        }`
+      : `ECOUNT 기준일시: ${
+          params.ecountAsOf ? params.ecountAsOf.toISOString().replace("T", " ").slice(0, 19) : "-"
+        } | 홈택스 기준일시: ${
+          params.hometaxAsOf ? params.hometaxAsOf.toISOString().replace("T", " ").slice(0, 19) : "-"
+        }`;
 
     const sHeaders = [
       "업체명",
       "사업자번호",
       "과세구분",
       "내부명세 합계",
-      "ECOUNT 합계",
+      isTwoWay ? "ECOUNT 합계 (미연동)" : "ECOUNT 합계",
       "홈택스 합계",
-      "ECOUNT-홈택스",
+      isTwoWay ? "내부-홈택스" : "ECOUNT-홈택스",
       "대사상태",
     ];
     const shRow = summaryWs.getRow(4);
@@ -317,7 +324,7 @@ export async function buildDraftClosingWorkbook(params: {
       r.getCell(4).value = Number(v.internalTotal);
       r.getCell(5).value = Number(v.ecountTotal);
       r.getCell(6).value = Number(v.hometaxTotal);
-      r.getCell(7).value = Number(v.diffEcountVsHometax);
+      r.getCell(7).value = Number(isTwoWay ? v.diffInternalVsHometax : v.diffEcountVsHometax);
       r.getCell(8).value = v.status === "MATCHED" ? "일치" : "예외";
 
       for (let col = 1; col <= 8; col++) {
@@ -340,7 +347,9 @@ export async function buildDraftClosingWorkbook(params: {
     totalRow.getCell(5).value = Number(params.reconciliation.ecountGrandTotal);
     totalRow.getCell(6).value = Number(params.reconciliation.hometaxGrandTotal);
     totalRow.getCell(7).value = Number(
-      params.reconciliation.ecountGrandTotal - params.reconciliation.hometaxGrandTotal
+      isTwoWay
+        ? params.reconciliation.internalGrandTotal - params.reconciliation.hometaxGrandTotal
+        : params.reconciliation.ecountGrandTotal - params.reconciliation.hometaxGrandTotal
     );
     totalRow.getCell(8).value =
       params.reconciliation.exceptionVendorCount === 0

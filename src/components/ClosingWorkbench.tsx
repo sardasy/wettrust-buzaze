@@ -426,11 +426,15 @@ export function ClosingWorkbench() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setMessage({ type: "err", text: data.error || "3자 대사 실패" });
+        setMessage({ type: "err", text: data.error || "대사 실행 실패" });
       } else {
+        const modeLabel =
+          data.summary?.mode === "TWO_WAY"
+            ? "2자 대사 완료 (내부·홈택스)"
+            : "3자 대사 완료";
         setMessage({
           type: "ok",
-          text: `3자 대사 완료 — 업체 ${data.summary.vendorCount}곳 중 ${data.summary.matchedCount}곳 일치, 예외 ${data.summary.totalExceptions}건`,
+          text: `${modeLabel} — 업체 ${data.summary.vendorCount}곳 중 ${data.summary.matchedCount}곳 일치, 예외 ${data.summary.totalExceptions}건`,
         });
         await Promise.all([loadPeriods(), loadDetail(selectedId)]);
       }
@@ -716,8 +720,10 @@ export function ClosingWorkbench() {
       {/* 8. 문서검색 */}
       {activeNav === "docs-search" && <DocumentSearchView />}
 
-      {/* 4. 구매관리 > 매입마감 (기존 3자 대사 · 배분 · 마감확인서 · 기안 전체) */}
-      {activeNav === "purch-closing" && (
+      {/* 4. 구매관리 > 매입마감 (자동 2자/3자 대사 · 배분 · 마감확인서 · 기안 전체) */}
+      {activeNav === "purch-closing" && (() => {
+        const isTwoWay = (detail?.ecountLines.length ?? 0) === 0;
+        return (
         <>
 
       {/* Upload Cards */}
@@ -749,14 +755,16 @@ export function ClosingWorkbench() {
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-800">2. ECOUNT 월 구매현황</h2>
             <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700">
-              {detail?.ecountLines.length ?? 0}행
+              {isTwoWay ? "선택 · 미연동" : `${detail?.ecountLines.length ?? 0}행`}
             </span>
           </div>
           <p className="mt-1 truncate text-xs text-slate-500">
-            기준일시: {fmtDate(detail?.ecountAsOf ?? null)}
+            {isTwoWay
+              ? "미업로드 시 내부명세·홈택스 2자 대사로 자동 전환"
+              : `기준일시: ${fmtDate(detail?.ecountAsOf ?? null)}`}
           </p>
           <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:border-indigo-400 hover:bg-indigo-50/40">
             <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -801,6 +809,37 @@ export function ClosingWorkbench() {
         </div>
       </section>
 
+      {/* Reconciliation Mode Banner */}
+      <div
+        className={`mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
+          isTwoWay
+            ? "border-amber-200 bg-amber-50/70 text-amber-900"
+            : "border-indigo-200 bg-indigo-50/70 text-indigo-900"
+        }`}
+      >
+        <div className="flex items-center gap-2 font-semibold">
+          <span
+            className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              isTwoWay
+                ? "bg-amber-200/80 text-amber-900"
+                : "bg-indigo-200/80 text-indigo-900"
+            }`}
+          >
+            {isTwoWay ? "2자 대사 모드" : "3자 대사 모드"}
+          </span>
+          <span>
+            {isTwoWay
+              ? "ECOUNT 구매 미연동 — 내부 매입 명세 vs 홈택스 세금계산서 기준으로 대사합니다."
+              : "내부 매입 명세 · ECOUNT 구매현황 · 홈택스 세금계산서 3자 대사 기준입니다."}
+          </span>
+        </div>
+        {isTwoWay && (
+          <span className="text-[11px] text-amber-700">
+            추후 ECOUNT 구매현황을 업로드하면 자동으로 3자 대사로 전환됩니다.
+          </span>
+        )}
+      </div>
+
       {/* Action Bar & KPIs */}
       <section className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs xl:flex-row xl:items-center xl:justify-between">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -823,8 +862,12 @@ export function ClosingWorkbench() {
             </p>
           </div>
           <div className="whitespace-nowrap">
-            <p className="text-xs text-slate-500">ECOUNT 합계 (VAT포함)</p>
-            <p className="text-lg font-bold text-slate-900">{fmtWon(totalEcount)}</p>
+            <p className="text-xs text-slate-500">
+              {isTwoWay ? "내부명세 합계 (VAT포함)" : "ECOUNT 합계 (VAT포함)"}
+            </p>
+            <p className="text-lg font-bold text-slate-900">
+              {fmtWon(isTwoWay ? totalInternal : totalEcount)}
+            </p>
           </div>
           <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">홈택스 합계 (VAT포함)</p>
@@ -844,7 +887,7 @@ export function ClosingWorkbench() {
             ) : (
               <Play className="h-4 w-4" />
             )}
-            업체별 3자 대사 실행
+            {isTwoWay ? "업체별 2자 대사 실행 (내부·홈택스)" : "업체별 3자 대사 실행"}
           </button>
 
           <a
@@ -880,7 +923,7 @@ export function ClosingWorkbench() {
       <div className="mb-4 flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xs">
         {(
           [
-            ["reconcile", `3자 대사 (${results.length})`],
+            ["reconcile", `${isTwoWay ? "2자 대사" : "3자 대사"} (${results.length})`],
             ["allocations", `배분 원장·역기입 (${allocations.length})`],
             ["confirmations", `마감확인서 (${confirmations.length})`],
             ["exceptions", `예외·알림 (${exceptions.length})`],
@@ -953,9 +996,13 @@ export function ClosingWorkbench() {
                 <th className="px-4 py-3 text-left">사업자번호</th>
                 <th className="px-4 py-3 text-center">과세</th>
                 <th className="px-4 py-3 text-right">내부명세 합계</th>
-                <th className="px-4 py-3 text-right">ECOUNT 합계</th>
+                <th className="px-4 py-3 text-right">
+                  {isTwoWay ? "ECOUNT (미연동)" : "ECOUNT 합계"}
+                </th>
                 <th className="px-4 py-3 text-right">홈택스 합계</th>
-                <th className="px-4 py-3 text-right">차이 (E-H)</th>
+                <th className="px-4 py-3 text-right">
+                  {isTwoWay ? "차이 (내부-홈택스)" : "차이 (E-H)"}
+                </th>
                 <th className="px-4 py-3 text-center">상태</th>
               </tr>
             </thead>
@@ -963,11 +1010,15 @@ export function ClosingWorkbench() {
               {results.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
-                    엑셀을 업로드한 뒤 &ldquo;업체별 3자 대사 실행&rdquo;을 클릭해 주세요.
+                    엑셀을 업로드한 뒤 &ldquo;{isTwoWay ? "업체별 2자 대사 실행" : "업체별 3자 대사 실행"}&rdquo;을 클릭해 주세요.
                   </td>
                 </tr>
               ) : (
-                results.map((r) => (
+                results.map((r) => {
+                  const activeDiff = isTwoWay
+                    ? r.diffInternalVsHometax
+                    : r.diffEcountVsHometax;
+                  return (
                   <tr key={r.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-medium text-slate-900">{r.vendorName}</td>
                     <td className="px-4 py-3 text-slate-500">{r.businessRegNo ?? "-"}</td>
@@ -983,14 +1034,20 @@ export function ClosingWorkbench() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums">{fmtWon(r.internalTotal)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums">{fmtWon(r.ecountTotal)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {isTwoWay ? (
+                        <span className="text-xs text-slate-400">미연동</span>
+                      ) : (
+                        fmtWon(r.ecountTotal)
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right tabular-nums">{fmtWon(r.hometaxTotal)}</td>
                     <td
                       className={`px-4 py-3 text-right font-medium tabular-nums ${
-                        r.diffEcountVsHometax !== 0 ? "text-rose-600" : "text-slate-400"
+                        activeDiff !== 0 ? "text-rose-600" : "text-slate-400"
                       }`}
                     >
-                      {fmtWon(r.diffEcountVsHometax)}
+                      {fmtWon(activeDiff)}
                     </td>
                     <td className="px-4 py-3 text-center">
                       {r.status === "MATCHED" ? (
@@ -1004,7 +1061,8 @@ export function ClosingWorkbench() {
                       )}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
             {results.length > 0 && (
@@ -1014,10 +1072,16 @@ export function ClosingWorkbench() {
                     합계 ({results.length}개 업체)
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{fmtWon(totalInternal)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{fmtWon(totalEcount)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">
+                    {isTwoWay ? (
+                      <span className="text-xs font-normal text-slate-400">미연동</span>
+                    ) : (
+                      fmtWon(totalEcount)
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-right tabular-nums">{fmtWon(totalHometax)}</td>
                   <td className="px-4 py-3 text-right tabular-nums">
-                    {fmtWon(totalEcount - totalHometax)}
+                    {fmtWon(isTwoWay ? totalInternal - totalHometax : totalEcount - totalHometax)}
                   </td>
                   <td className="px-4 py-3 text-center text-xs">
                     {exceptions.length === 0 ? "전체 일치" : `예외 ${exceptions.length}건`}
@@ -1359,7 +1423,8 @@ export function ClosingWorkbench() {
         </div>
       )}
         </>
-      )}
+        );
+      })()}
     </WettrustAppShell>
   );
 }

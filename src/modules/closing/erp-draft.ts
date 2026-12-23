@@ -137,6 +137,7 @@ function fmtNum(n: number | bigint): string {
  */
 export function buildErpDraftDocument(params: {
   yearMonth: string;
+  reconciliationMode?: "TWO_WAY" | "THREE_WAY";
   prevDraftRef?: string;
   defaultPaymentDate?: string;
   lines: ErpDraftLineInput[];
@@ -270,7 +271,11 @@ export function buildErpDraftDocument(params: {
       summaryBullets.push(`확인/안내: ${warnings.join(" / ")}`);
     }
     if (summaryBullets.length === 0) {
-      summaryBullets.push("특이사항 없음 (3자 대사 일치)");
+      summaryBullets.push(
+        params.reconciliationMode === "TWO_WAY"
+          ? "특이사항 없음 (2자 대사 일치 · 내부명세·홈택스 기준)"
+          : "특이사항 없음 (3자 대사 일치)"
+      );
     }
 
     return {
