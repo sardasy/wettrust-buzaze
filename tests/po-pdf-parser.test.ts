@@ -342,4 +342,56 @@ describe("발주요청서 PDF 자동 파싱 (po-pdf-parser)", () => {
     expect(parsed.lines[1].finishedItemCode).toBe("MKRIA01201A0");
     expect(parsed.lines[1].orderQty).toBe(4608);
   });
+
+  it("실파일 회귀(novels-26-1106-N): 단가(PCS)가 PCS에 합쳐지지 않고, '상 호' 공백 라벨과 월 단위 납기(YYYY년 MM월)를 정확히 추출한다", () => {
+    const layout: PdfRow[] = [
+      { y: 753, cells: [makeCell("NO. novels-26-1106-N", 489, 753)] },
+      {
+        y: 672,
+        cells: [
+          makeCell("주식회사 웨트러스트", 134, 672),
+          makeCell("상 호", 351, 672),
+          makeCell("㈜노블스", 407, 672),
+        ],
+      },
+      {
+        y: 560,
+        cells: [
+          makeCell("순번", 69, 560),
+          makeCell("품명", 150, 560),
+          makeCell("규격", 230, 560),
+          makeCell("PCS", 269, 560),
+          makeCell("EA", 308, 560),
+          makeCell("단가(PCS)", 351, 560),
+          makeCell("합계", 406, 560),
+          makeCell("비고", 485, 560),
+        ],
+      },
+      {
+        y: 540,
+        cells: [
+          makeCell("1", 68, 540),
+          makeCell("라엘 이너케어 젤_질세정기", 149, 540),
+          makeCell("3", 229, 540),
+          makeCell("70,560", 274, 540),
+          makeCell("23,520", 310, 540),
+          makeCell("470", 364, 540),
+          makeCell("33,163,200", 414, 540),
+          makeCell("98CT", 487, 540),
+        ],
+      },
+      { y: 314, cells: [makeCell("1차: 2026년 12월 (일정 확인)", 222, 314)] },
+      { y: 292, cells: [makeCell("납기요청일자", 103, 292), makeCell("3차: 2027년 6월 예정", 223, 292)] },
+    ];
+
+    const parsed = parsePoPdfLayout(layout, SAMPLE_CATALOG);
+    expect(parsed.orderNo).toBe("novels-26-1106-N");
+    expect(parsed.customerName).toBe("㈜노블스");
+    expect(parsed.dueDate).toBe("2026-12-31");
+    expect(parsed.warnings.some((w) => w.includes("2026년 12월"))).toBe(true);
+    expect(parsed.lines).toHaveLength(1);
+    expect(parsed.lines[0].orderQty).toBe(23520);
+    expect(parsed.lines[0].pcs).toBe(70560); // 단가 470이 합쳐져 70,560,470이 되면 안 됨!
+    expect(parsed.lines[0].needsQtyReview).toBe(false);
+  });
 });

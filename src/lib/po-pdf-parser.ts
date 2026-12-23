@@ -243,6 +243,9 @@ function classifyHeaderCell(text: string): ColumnRole {
   if (/품명|제품명/.test(t)) return "name";
   if (/규격/.test(t)) return "spec";
 
+  // Price/amount columns MUST be excluded BEFORE unit checks so "단가(PCS)" is NEVER classified as PCS!
+  if (/단가|금액|합계|공급가|부가세|비고|price|amount/i.test(t)) return "other";
+
   // Unit-priority check FIRST: e.g. "수량(PCS)", "발주수량 (PCS)" MUST be classified as PCS, NEVER EA!
   if (/(?:^|[^a-z])pcs(?:$|[^a-z])|낱개|개입수/i.test(t)) return "pcs";
   if (/(?:^|[^a-z])(?:ct|ctn)(?:$|[^a-z])|카톤|박스/i.test(t)) return "ct";
@@ -355,7 +358,7 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
     }
 
     if (!customerName) {
-      const sanghoIdx = row.findIndex((c) => /^상호$/.test(c));
+      const sanghoIdx = row.findIndex((c) => /^상\s*호$/.test(c.trim()));
       if (sanghoIdx >= 0 && row[sanghoIdx + 1]) {
         customerName = row[sanghoIdx + 1].trim();
       }
@@ -363,7 +366,36 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
 
     if (!dueDate && /납기(?:요청)?일자|납기일/.test(joined)) {
       const d = parseKoreanDate(joined);
-      if (d) dueDate = d;
+      if (d) {
+        dueDate = d;
+      } else {
+        // Vertically centered label (e.g. 1차/2차/3차 above/below "납기요청일자") or YYYY년 MM월 month-only due date
+        const windowRows = rawRows.slice(Math.max(0, i - 2), Math.min(rawRows.length, i + 3));
+        for (const wr of windowRows) {
+          const wj = wr.join(" ");
+          const exact = parseKoreanDate(wj);
+          if (exact) {
+            dueDate = exact;
+            break;
+          }
+        }
+        if (!dueDate) {
+          for (const wr of windowRows) {
+            const wj = wr.join(" ");
+            const ym = wj.match(/(20\d{2})\s*년\s*(\d{1,2})\s*월/);
+            if (ym) {
+              const year = Number(ym[1]);
+              const month = Number(ym[2]);
+              const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+              dueDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+              warnings.push(
+                `납기일이 월 단위('${year}년 ${month}월')로만 표기되어 말일(${dueDate})로 임시 입력했습니다. 실제 납기일을 확인·수정하세요.`
+              );
+              break;
+            }
+          }
+        }
+      }
     }
 
     if (!deliveryLocation) {
