@@ -138,7 +138,10 @@ export function RecallWorkbench() {
   const [runs, setRuns] = useState<RecallRunView[]>([]);
   const [selectedLotId, setSelectedLotId] = useState("");
   const [recallType, setRecallType] = useState<"MOCK" | "ACTUAL">("MOCK");
-  const [asOfDate, setAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [asOfDate, setAsOfDate] = useState("");
+  useEffect(() => {
+    setAsOfDate((v) => v || new Date().toISOString().slice(0, 10));
+  }, []);
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<RecallPreviewView | null>(null);
   const [incidentType, setIncidentType] = useState("QUALITY_DEFECT");

@@ -187,9 +187,10 @@ export function ClosingWorkbench() {
   const [allocations, setAllocations] = useState<AllocationItemView[]>([]);
   const [confirmations, setConfirmations] = useState<ConfirmationView[]>([]);
   const [overdueOrders, setOverdueOrders] = useState<OverdueOrderView[]>([]);
-  const [overdueRefDate, setOverdueRefDate] = useState<string>(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [overdueRefDate, setOverdueRefDate] = useState<string>("");
+  useEffect(() => {
+    setOverdueRefDate((prev) => prev || new Date().toISOString().slice(0, 10));
+  }, []);
   const [exceptionReceipts, setExceptionReceipts] = useState<ExceptionReceiptView[]>([]);
   const [activeNav, setActiveNav] = useState<NavKey>("executive");
   const [activeTab, setActiveTab] = useState<TabKey>("reconcile");

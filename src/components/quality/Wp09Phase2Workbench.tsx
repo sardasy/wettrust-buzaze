@@ -205,17 +205,13 @@ export function Wp09Phase2Workbench() {
   const [unresDisp, setUnresDisp] = useState("");
 
   // Actual recall initiation form
-  const [initAsOfDate, setInitAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [initAsOfDate, setInitAsOfDate] = useState("");
   const [initReason, setInitReason] = useState("");
 
   // Split receipt form (P1-3: persist idempotencyKey until save succeeds)
-  const [rcptIdempotencyKey, setRcptIdempotencyKey] = useState(() =>
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `rcpt-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  );
+  const [rcptIdempotencyKey, setRcptIdempotencyKey] = useState("");
   const [rcptCustomerId, setRcptCustomerId] = useState("");
-  const [rcptDate, setRcptDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [rcptDate, setRcptDate] = useState("");
   const [rcptQty, setRcptQty] = useState("");
   const [rcptWarehouse, setRcptWarehouse] = useState("세종 창고 (W-SJ)");
   const [rcptEvidence, setRcptEvidence] = useState("");
@@ -227,7 +223,21 @@ export function Wp09Phase2Workbench() {
   const [mfdsDueBasis, setMfdsDueBasis] = useState("");
   const [mfdsKind, setMfdsKind] = useState("INTERNAL_REVIEW");
   const [subSnapshotId, setSubSnapshotId] = useState("");
-  const [subDate, setSubDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [subDate, setSubDate] = useState("");
+
+  useEffect(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    setInitAsOfDate((v) => v || today);
+    setRcptDate((v) => v || today);
+    setSubDate((v) => v || today);
+    setRcptIdempotencyKey(
+      (v) =>
+        v ||
+        (typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `rcpt-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+    );
+  }, []);
   const [subReceiptNo, setSubReceiptNo] = useState("");
   const [subEvidence, setSubEvidence] = useState("");
 
