@@ -59,6 +59,7 @@ export async function POST(req: Request) {
                 include: { lines: { select: { materialItemId: true } } },
               }),
               prisma.stockSnapshotImport.findFirst({
+                where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
                 orderBy: [{ asOf: "desc" }, { id: "desc" }],
                 include: { rows: true },
               }),
@@ -106,6 +107,7 @@ export async function POST(req: Request) {
       // If immediate switch or dispose, mark removed old materials as non-usable (구버전/보류) in latest stock snapshot
       if (impacts.length > 0 && (transitionMode === "IMMEDIATE_SWITCH" || transitionMode === "DISPOSE_OLD")) {
         const latestStock = await tx.stockSnapshotImport.findFirst({
+          where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
           orderBy: [{ asOf: "desc" }, { id: "desc" }],
           select: { id: true },
         });

@@ -68,10 +68,18 @@ function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: tru
 }
 
 async function readLatestStock(db: Prisma.TransactionClient) {
-  const snapshot = await db.stockSnapshotImport.findFirst({
-    include: { rows: true }, orderBy: [{ asOf: "desc" }, { id: "desc" }],
+  const realSnapshot = await db.stockSnapshotImport.findFirst({
+    where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+    include: { rows: true },
+    orderBy: [{ asOf: "desc" }, { id: "desc" }],
   });
-  return snapshot ? mapStock(snapshot) : null;
+  if (realSnapshot) return mapStock(realSnapshot);
+
+  const fallback = await db.stockSnapshotImport.findFirst({
+    include: { rows: true },
+    orderBy: [{ asOf: "desc" }, { id: "desc" }],
+  });
+  return fallback ? mapStock(fallback) : null;
 }
 
 export class PrismaPlanningStore implements PlanningStore {

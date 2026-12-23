@@ -13,6 +13,7 @@ export interface StockImportWarehouse {
 export interface StockImportResult {
   rows: StockRow[];
   skipped: { rowNumber: number; reason: string }[];
+  omittedRows?: { rowNumber: number; itemCode: string; reason: string }[];
   headerRowNumber: number;
   usedDefaultWarehouse: boolean;
   detectedAsOfDate?: string;
@@ -148,6 +149,11 @@ export function parseEcountStockGrid(
     if (mappedCols.length > 0) {
       const sums = new Map<string, StockRow>();
       const skipped: StockImportResult["skipped"] = [];
+      const omittedRows: { rowNumber: number; itemCode: string; reason: string }[] = [];
+      const unmappedIdxList = unmappedCols.map((h) => ({
+        header: h,
+        idx: rawHeader.indexOf(h),
+      }));
 
       for (let i = headerIdx + 1; i < grid.length; i++) {
         const r = grid[i];
@@ -158,11 +164,13 @@ export function parseEcountStockGrid(
         const statusText = statusCol >= 0 ? String(r[statusCol] ?? "").trim() : "";
         const isHoldOrOld = /구버전|보류|불량|폐기|단종|HOLD|OLD|OBSOLETE/i.test(statusText);
 
+        let matchedAnyWh = false;
         for (const mc of mappedCols) {
           const rawVal = r[mc.idx];
           if (rawVal === null || rawVal === undefined || String(rawVal).trim() === "") continue;
           const qty = toQtyString(rawVal);
           if (qty === null) continue;
+          matchedAnyWh = true;
           const k = `${mc.warehouseCode}\u0001${code}`;
           const cur = sums.get(k);
           const usable = cur ? cur.usable !== false && !isHoldOrOld : !isHoldOrOld;
@@ -175,6 +183,24 @@ export function parseEcountStockGrid(
             holdReason,
           });
         }
+
+        if (!matchedAnyWh) {
+          const otherWhNames = unmappedIdxList
+            .filter((u) => {
+              if (u.idx < 0) return false;
+              const q = toQtyString(r[u.idx]);
+              return q !== null && !dec(q).isZero();
+            })
+            .map((u) => u.header);
+          omittedRows.push({
+            rowNumber: i + 1,
+            itemCode: code,
+            reason:
+              otherWhNames.length > 0
+                ? `미매핑 창고(${otherWhNames.join(", ")})에만 재고 존재`
+                : `매핑된 창고(${mappedCols.map((m) => m.warehouseCode).join("·")}) 수량 없음`,
+          });
+        }
       }
 
       if (sums.size === 0) {
@@ -184,6 +210,7 @@ export function parseEcountStockGrid(
       return {
         rows: [...sums.values()],
         skipped,
+        omittedRows,
         headerRowNumber: headerIdx + 1,
         usedDefaultWarehouse: false,
         detectedAsOfDate,

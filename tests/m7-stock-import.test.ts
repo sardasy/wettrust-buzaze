@@ -74,7 +74,8 @@ describe("ECOUNT 재고현황 엑셀 파싱 (stock-import)", () => {
       ["품목코드", "품목명", "규격", "합계", "WT-3층", "세종 R&D센터", "파이온텍(3PL)", "뉴앤뉴"],
       ["CKRIE06001AC", "Inner感 Multicare Essence Gel", "60PCS", 2452, null, 86, "1,102", null],
       ["MKRI000301A0", "INCLEAR 3p", "3PCS", 86187, 12, null, "86,171", 500],
-      ["합계", null, null, 88639, 12, 86, 87273, 500],
+      ["ONLY-UNMAPPED-01", "본사전용품목", "EA", 50, 50, null, null, null],
+      ["합계", null, null, 88689, 62, 86, 87273, 500],
       ["2026/12/18 오후 4:41:03"],
     ];
 
@@ -86,6 +87,9 @@ describe("ECOUNT 재고현황 엑셀 파싱 (stock-import)", () => {
       ["W-NN", "MKRI000301A0", "500"],
     ]);
     expect(r.unmappedWarehouseColumns).toContain("WT-3층");
+    expect(r.omittedRows).toHaveLength(1);
+    expect(r.omittedRows?.[0]?.itemCode).toBe("ONLY-UNMAPPED-01");
+    expect(r.omittedRows?.[0]?.reason).toContain("WT-3층");
   });
 });
 

@@ -172,7 +172,8 @@ export async function POST(req: Request) {
       await prisma.stockSnapshotImport.create({
         data: {
           fileSha256: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT",
-          asOf: now,
+          // Keep epoch timestamp so any real ECOUNT stock upload (even historical) always wins as latest
+          asOf: new Date("1970-01-01T00:00:00.000Z"),
           importedBy: user,
         },
       });

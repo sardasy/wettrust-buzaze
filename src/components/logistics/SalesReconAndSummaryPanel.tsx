@@ -33,6 +33,12 @@ interface ReconLine {
   shippedQty: number;
   erpQty: number;
   qtyDiff: number;
+  expectedSupply: number | null;
+  erpSupply: number | null;
+  expectedVat: number | null;
+  erpVat: number | null;
+  expectedTotal: number | null;
+  erpTotal: number | null;
   amountDiff: number;
   status: string;
   note: string | null;
@@ -66,21 +72,26 @@ export function SalesReconAndSummaryPanel() {
   const [periodTo, setPeriodTo] = useState("");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const load = useCallback(async () => {
-    const [sumRes, reconRes] = await Promise.all([
-      fetch("/api/m7/shipments/summary", { cache: "no-store" }),
-      fetch("/api/m7/sales-recon", { cache: "no-store" }),
-    ]);
-    if (sumRes.ok) {
-      const j = await sumRes.json();
-      setByCustomer(j.byCustomer ?? []);
-      setByLot(j.byLot ?? []);
-      if (j.returnsExcludedNote) setReturnsNote(j.returnsExcludedNote);
-    }
-    if (reconRes.ok) {
-      const j = await reconRes.json();
-      setReconBatches(j.batches ?? []);
+    try {
+      const [sumRes, reconRes] = await Promise.all([
+        fetch("/api/m7/shipments/summary", { cache: "no-store" }),
+        fetch("/api/m7/sales-recon", { cache: "no-store" }),
+      ]);
+      if (sumRes.ok) {
+        const j = await sumRes.json();
+        setByCustomer(j.byCustomer ?? []);
+        setByLot(j.byLot ?? []);
+        if (j.returnsExcludedNote) setReturnsNote(j.returnsExcludedNote);
+      }
+      if (reconRes.ok) {
+        const j = await reconRes.json();
+        setReconBatches(j.batches ?? []);
+      }
+    } finally {
+      setInitialLoading(false);
     }
   }, []);
 
@@ -160,7 +171,13 @@ export function SalesReconAndSummaryPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {byCustomer.length === 0 ? (
+                {initialLoading ? (
+                  <tr>
+                    <td colSpan={4} className="px-2.5 py-3 text-center text-slate-400">
+                      출하 집계 불러오는 중...
+                    </td>
+                  </tr>
+                ) : byCustomer.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-2.5 py-3 text-center text-slate-400">
                       출하 내역 없음
@@ -205,7 +222,13 @@ export function SalesReconAndSummaryPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {byLot.length === 0 ? (
+                {initialLoading ? (
+                  <tr>
+                    <td colSpan={4} className="px-2.5 py-3 text-center text-slate-400">
+                      LOT별 출하량 불러오는 중...
+                    </td>
+                  </tr>
+                ) : byLot.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="px-2.5 py-3 text-center text-slate-400">
                       출하 내역 없음
@@ -290,7 +313,13 @@ export function SalesReconAndSummaryPanel() {
           </div>
         )}
 
-        {reconBatches.map((b) => (
+        {reconBatches.map((b) => {
+          const totalErpQty = b.lines.reduce((s, l) => s + l.erpQty, 0);
+          const totalShippedQty = b.lines.reduce((s, l) => s + l.shippedQty, 0);
+          const totalErpSupply = b.lines.reduce((s, l) => s + (l.erpSupply ?? 0), 0);
+          const totalErpVat = b.lines.reduce((s, l) => s + (l.erpVat ?? 0), 0);
+          const totalErpGrand = b.lines.reduce((s, l) => s + (l.erpTotal ?? 0), 0);
+          return (
           <div key={b.id} className="mt-3 overflow-hidden rounded-lg border border-slate-200">
             <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-xs">
               <span className="font-bold text-slate-800">{b.fileName}</span>
@@ -301,6 +330,35 @@ export function SalesReconAndSummaryPanel() {
                 {b.reviewRequiredCount} · ERP단독 {b.erpOnlyCount}
               </span>
             </div>
+            <div className="grid grid-cols-2 gap-2 border-b border-slate-100 bg-indigo-50/40 px-3 py-2 text-[11px] sm:grid-cols-4">
+              <div>
+                <span className="text-slate-500">ERP 수량 (출하)</span>
+                <div className="font-mono font-bold text-slate-900">
+                  {totalErpQty.toLocaleString("ko-KR")} Pack{" "}
+                  <span className="font-normal text-slate-500">
+                    ({totalShippedQty.toLocaleString("ko-KR")})
+                  </span>
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-500">ERP 공급가액 합계</span>
+                <div className="font-mono font-bold text-slate-900">
+                  {totalErpSupply.toLocaleString("ko-KR")}원
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-500">ERP 부가세 합계</span>
+                <div className="font-mono font-bold text-slate-900">
+                  {totalErpVat.toLocaleString("ko-KR")}원
+                </div>
+              </div>
+              <div>
+                <span className="text-slate-500">ERP 합계 (VAT 포함)</span>
+                <div className="font-mono font-bold text-indigo-700">
+                  {totalErpGrand.toLocaleString("ko-KR")}원
+                </div>
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-white text-[11px] font-semibold text-slate-600">
@@ -308,6 +366,7 @@ export function SalesReconAndSummaryPanel() {
                     <th className="px-2.5 py-1.5">거래처</th>
                     <th className="px-2.5 py-1.5">품목 / LOT</th>
                     <th className="px-2.5 py-1.5 text-right">출하 / ERP</th>
+                    <th className="px-2.5 py-1.5 text-right">ERP 합계</th>
                     <th className="px-2.5 py-1.5 text-right">차이</th>
                     <th className="px-2.5 py-1.5">판정</th>
                     <th className="px-2.5 py-1.5">비고</th>
@@ -327,6 +386,9 @@ export function SalesReconAndSummaryPanel() {
                       </td>
                       <td className="px-2.5 py-1.5 text-right font-mono">
                         {l.shippedQty.toLocaleString()} / {l.erpQty.toLocaleString()}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono text-slate-700">
+                        {l.erpTotal !== null ? `${l.erpTotal.toLocaleString("ko-KR")}원` : "-"}
                       </td>
                       <td className="px-2.5 py-1.5 text-right font-mono font-bold">
                         {l.qtyDiff > 0 ? `+${l.qtyDiff.toLocaleString()}` : l.qtyDiff.toLocaleString()}
@@ -351,7 +413,8 @@ export function SalesReconAndSummaryPanel() {
               </table>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

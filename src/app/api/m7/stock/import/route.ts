@@ -13,7 +13,8 @@ export async function GET(req: Request) {
 
   try {
     const latest = await prisma.stockSnapshotImport.findFirst({
-      orderBy: { asOf: "desc" },
+      where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+      orderBy: [{ asOf: "desc" }, { id: "desc" }],
       include: { _count: { select: { rows: true } } },
     });
     return Response.json({
@@ -108,6 +109,10 @@ export async function POST(req: Request) {
       importedRows: parsed.rows.length,
       carriedRows: result.carriedRows,
       warehouses: fileWarehouses,
+      mappedWarehouseColumns: parsed.mappedWarehouseColumns ?? [],
+      unmappedWarehouseColumns: parsed.unmappedWarehouseColumns ?? [],
+      omittedCount: parsed.omittedRows?.length ?? 0,
+      omittedRows: (parsed.omittedRows ?? []).slice(0, 30),
       skipped: parsed.skipped.slice(0, 50),
       skippedCount: parsed.skipped.length,
     });

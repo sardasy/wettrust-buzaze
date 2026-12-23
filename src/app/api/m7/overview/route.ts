@@ -110,7 +110,8 @@ export async function GET(req: Request) {
         take: 50,
       }),
       prisma.stockSnapshotImport.findFirst({
-        orderBy: { asOf: "desc" },
+        where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+        orderBy: [{ asOf: "desc" }, { id: "desc" }],
         include: { _count: { select: { rows: true } } },
       }),
       prisma.vendor.findMany({

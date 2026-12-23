@@ -203,6 +203,7 @@ export function ClosingWorkbench() {
     openIssues: 0,
   });
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [showErpDraft, setShowErpDraft] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -302,15 +303,11 @@ export function ClosingWorkbench() {
   }, [loadVendors, loadOrders, loadOverdue, overdueRefDate, loadExceptionReceipts, detail?.yearMonth, loadConfirmations, loadAllocations]);
 
   useEffect(() => {
-    loadPeriods();
-    loadVendors();
-    loadItems();
-    loadOrders();
-    loadExceptionReceipts();
-    fetch("/api/m7/overview", { cache: "no-store" })
+    let active = true;
+    const overviewPromise = fetch("/api/m7/overview", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!d) return;
+        if (!d || !active) return;
         const bomVersions = d.bomVersions ?? [];
         const postings = d.postings ?? [];
         const issues = d.issues ?? [];
@@ -323,6 +320,21 @@ export function ClosingWorkbench() {
         });
       })
       .catch(() => {});
+
+    Promise.allSettled([
+      loadPeriods(),
+      loadVendors(),
+      loadItems(),
+      loadOrders(),
+      loadExceptionReceipts(),
+      overviewPromise,
+    ]).finally(() => {
+      if (active) setInitialLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
   }, [loadPeriods, loadVendors, loadItems, loadOrders, loadExceptionReceipts]);
 
   useEffect(() => {
@@ -560,6 +572,13 @@ export function ClosingWorkbench() {
             <AlertTriangle className="h-4 w-4 shrink-0" />
           )}
           <span>{message.text}</span>
+        </div>
+      )}
+
+      {initialLoading && (
+        <div className="mb-4 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs font-medium text-indigo-800">
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          <span>운영 데이터를 불러오는 중입니다... (조회 완료 전 수치가 0으로 표시될 수 있습니다)</span>
         </div>
       )}
 

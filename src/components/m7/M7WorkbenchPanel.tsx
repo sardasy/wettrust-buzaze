@@ -417,6 +417,23 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   // BOM 소요량 미리보기 / 현재고 업로드 / MRP → 부자재 발주 전환
   const [preview, setPreview] = useState<RequirementPreview | null>(null);
   const [stockWarehouse, setStockWarehouse] = useState("");
+  const [stockUploadReport, setStockUploadReport] = useState<{
+    fileName: string;
+    duplicate: boolean;
+    importedRows: number;
+    carriedRows: number;
+    warehouses: string[];
+    unmappedWarehouseColumns: string[];
+    omittedCount: number;
+    omittedRows: { rowNumber: number; itemCode: string; reason: string }[];
+  } | null>(null);
+  const [pendingCompletionWarn, setPendingCompletionWarn] = useState<{
+    lineId: string;
+    manufacturerName: string;
+    qty: number;
+    lotNo: string;
+    unreceivedItems: { materialItemId: string; openPurchase: number }[];
+  } | null>(null);
   const [mrpSelected, setMrpSelected] = useState<Set<string>>(() => new Set());
   const [mrpNotice, setMrpNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [vendorPick, setVendorPick] = useState<Record<string, string>>({});
@@ -712,12 +729,48 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleRegisterCompletion = async (lineId: string) => {
+  const handleRegisterCompletion = async (lineId: string, force = false) => {
     const qty = Number(compQtyMap[lineId] || "0");
     if (!Number.isInteger(qty) || qty === 0) {
       onNotify({ type: "err", text: "완료 수량(0이 아닌 정수)을 입력하세요." });
       return;
     }
+    const lotNo =
+      compLotMap[lineId]?.trim() ||
+      `LOT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+
+    // 미입고 사급 자재가 남아 있는 상태에서 생산완료 등록 시 1회 경고 확인
+    if (!force && qty > 0) {
+      const parentOrder = (data?.productionOrders ?? []).find((o) =>
+        o.lines.some((ln) => ln.id === lineId)
+      );
+      const mfrIdForLine = parentOrder?.manufacturer.id;
+      const unreceivedItems = (data?.latestMrpRun?.lines ?? [])
+        .filter(
+          (ml) =>
+            (!mfrIdForLine || ml.manufacturerId === mfrIdForLine) &&
+            Number(ml.openPurchase) > 0
+        )
+        .map((ml) => ({
+          materialItemId: ml.materialItemCode,
+          openPurchase: Number(ml.openPurchase),
+        }));
+      if (unreceivedItems.length > 0) {
+        const mfrName =
+          (data?.manufacturers ?? []).find((m) => m.id === mfrIdForLine)?.name ??
+          "해당 제조소";
+        setPendingCompletionWarn({
+          lineId,
+          manufacturerName: mfrName,
+          qty,
+          lotNo,
+          unreceivedItems,
+        });
+        return;
+      }
+    }
+
+    setPendingCompletionWarn(null);
     setLoading(true);
     onNotify(null);
     try {
@@ -728,9 +781,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
           qty,
           completedOn: new Date().toISOString().slice(0, 10),
           sourceKey: `UI-${lineId.slice(-6)}-${Date.now()}`,
-          lotNo:
-            compLotMap[lineId]?.trim() ||
-            `LOT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`,
+          lotNo,
         }),
       });
       const json = await res.json();
@@ -843,13 +894,26 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "현재고 업로드 실패");
+      setStockUploadReport({
+        fileName: file.name,
+        duplicate: Boolean(json.duplicate),
+        importedRows: Number(json.importedRows ?? 0),
+        carriedRows: Number(json.carriedRows ?? 0),
+        warehouses: Array.isArray(json.warehouses) ? json.warehouses : [],
+        unmappedWarehouseColumns: Array.isArray(json.unmappedWarehouseColumns)
+          ? json.unmappedWarehouseColumns
+          : [],
+        omittedCount: Number(json.omittedCount ?? 0),
+        omittedRows: Array.isArray(json.omittedRows) ? json.omittedRows : [],
+      });
       onNotify({
         type: json.skippedCount > 0 ? "err" : "ok",
         text: json.duplicate
           ? `이미 반영된 재고 파일입니다 (${file.name}). 새 파일을 올리거나 바로 MRP를 실행하세요.`
           : `ECOUNT 현재고 반영 완료 — ${json.importedRows}행 (창고 ${json.warehouses.join(", ")})` +
             (json.carriedRows > 0 ? `, 다른 창고 ${json.carriedRows}행은 직전 값 유지` : "") +
-            (json.skippedCount > 0 ? ` · 제외 ${json.skippedCount}행(${json.skipped[0]?.reason ?? ""})` : "") +
+            (json.omittedCount > 0 ? ` · 창고 미매핑/수량없음 제외 ${json.omittedCount}행` : "") +
+            (json.skippedCount > 0 ? ` · 오류 제외 ${json.skippedCount}행(${json.skipped[0]?.reason ?? ""})` : "") +
             ". 이제 MRP를 다시 실행하세요.",
       });
       await loadOverview();
@@ -1702,11 +1766,52 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                   />
                 </label>
                 <span className="text-[10px] text-slate-500">
-                  {data?.latestStock && data.latestStock.rowCount > 0
-                    ? `최근 ${data.latestStock.asOf.slice(0, 16).replace("T", " ")} · ${data.latestStock.rowCount}행`
-                    : "아직 없음 — 예상 재고가 0에서 시작해 음수로 보입니다"}
+                  {!data
+                    ? "현재고 불러오는 중..."
+                    : data.latestStock && data.latestStock.rowCount > 0
+                      ? `최근 ${data.latestStock.asOf.slice(0, 16).replace("T", " ")} · ${data.latestStock.rowCount}행`
+                      : "아직 없음 — 예상 재고가 0에서 시작해 음수로 보입니다"}
                 </span>
               </div>
+
+              {stockUploadReport && (
+                <div className="w-full rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {stockUploadReport.duplicate
+                        ? `기존 반영 재고 파일 확인: ${stockUploadReport.fileName}`
+                        : `현재고 반영 결과 (${stockUploadReport.fileName}): ${stockUploadReport.importedRows}행 반영 (창고 ${stockUploadReport.warehouses.join(", ") || "-"})`}
+                      {stockUploadReport.omittedCount > 0
+                        ? ` · 제외 ${stockUploadReport.omittedCount}행`
+                        : ""}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStockUploadReport(null)}
+                      className="text-[10px] text-sky-700 underline hover:text-sky-900"
+                    >
+                      닫기
+                    </button>
+                  </div>
+                  {stockUploadReport.unmappedWarehouseColumns.length > 0 && (
+                    <p className="mt-1 text-[10px] text-sky-800">
+                      미매핑 창고 열(SCM 3창고 외): {stockUploadReport.unmappedWarehouseColumns.join(", ")}
+                    </p>
+                  )}
+                  {stockUploadReport.omittedRows.length > 0 && (
+                    <p className="mt-1 text-[10px] text-amber-900">
+                      제외 사유 예시:{" "}
+                      {stockUploadReport.omittedRows
+                        .slice(0, 5)
+                        .map((r) => `${r.itemCode}(${r.reason})`)
+                        .join(" / ")}
+                      {stockUploadReport.omittedCount > 5
+                        ? ` 외 ${stockUploadReport.omittedCount - 5}행`
+                        : ""}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
@@ -2430,6 +2535,46 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 </tbody>
               </table>
             </div>
+            {pendingCompletionWarn && (
+              <div className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-bold">
+                      미입고 사급 자재 {pendingCompletionWarn.unreceivedItems.length}건 존재 — 완료 등록 확인
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-amber-900">
+                      {pendingCompletionWarn.manufacturerName}에 미입고 사급 자재(
+                      {pendingCompletionWarn.unreceivedItems
+                        .slice(0, 4)
+                        .map((i) => `${i.materialItemId} ${i.openPurchase.toLocaleString("ko-KR")}`)
+                        .join(", ")}
+                      {pendingCompletionWarn.unreceivedItems.length > 4
+                        ? ` 외 ${pendingCompletionWarn.unreceivedItems.length - 4}건`
+                        : ""}
+                      )가 남아 있습니다. 입고 확인 없이 {pendingCompletionWarn.qty.toLocaleString("ko-KR")} EA (LOT{" "}
+                      {pendingCompletionWarn.lotNo})를 완료 등록하면 음수 재고 예외가 발생할 수 있습니다.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => void handleRegisterCompletion(pendingCompletionWarn.lineId, true)}
+                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      그래도 완료 등록
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingCompletionWarn(null)}
+                      className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      취소
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Latest MRP Result Table */}
