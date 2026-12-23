@@ -2,12 +2,18 @@ import { normalizeLotNo } from "@/modules/m7/release";
 
 /**
  * WP-09: 모의회수(MOCK) · 실제회수(ACTUAL) 순수 계산 규칙 (Prisma/pg import 금지)
- * - P1-2: 원출하 근거 행(shipmentLineId·shipDate·qty·unit·판정 근거) 보존
- * - P1-3: 거래처코드 없는 행 이름 합산 금지(개별 분리) + 단위(unit)별 분리 집계
- * - P2-4: 출하 0건 완료율 null, 미확정 존재 시 100% 반올림 금지(최대 99.99%), 전화/이메일 실제 보유 시에만 연락 가능
+ * - 단위(unit)별 총량·추적 완료율 산출 (EA + CT 혼산 금지)
+ * - 회사 수(totalCustomerCount / contactableCustomerCount)는 확정 customerCode 기준 중복 제거
+ * - 원출하 근거에 판정 출처(EXPORT_AT_SHIPMENT vs CURRENT_LOT_DECISION vs NONE)와 시점 구분
+ * - 출하 0건 완료율 null, 미확정 1건 이상 시 내림 + 99.99% 상한
  */
 
 export type RecallType = "MOCK" | "ACTUAL";
+
+export type ReleaseDecisionSource =
+  | "EXPORT_AT_SHIPMENT"
+  | "CURRENT_LOT_DECISION"
+  | "NONE";
 
 export const RECALL_SCOPE_LIMITATIONS = [
   "1차 거래처까지만 추적 (도매처 2차 유통 미포함)",
@@ -27,6 +33,9 @@ export interface RecallShipmentInput {
   unit: string;
   releaseDecisionId: string | null;
   releaseDecisionStatus: string | null;
+  releaseDecisionSource: ReleaseDecisionSource;
+  releaseDecisionDecidedAt: string | null;
+  exportedAt: string | null;
 }
 
 export interface EcountVendorContact {
@@ -48,6 +57,9 @@ export interface RecallSourceLineEvidence {
   lotNo: string | null;
   releaseDecisionId: string | null;
   releaseDecisionStatus: string | null;
+  releaseDecisionSource: ReleaseDecisionSource;
+  releaseDecisionDecidedAt: string | null;
+  exportedAt: string | null;
   confirmed: boolean;
   unconfirmedReason: string | null;
 }
@@ -66,16 +78,40 @@ export interface RecallTargetComputed {
   sourceLines: RecallSourceLineEvidence[];
 }
 
-export interface RecallComputationResult {
+export interface RecallUnitSummary {
+  unit: string;
   totalShippedQty: number;
   confirmedShippedQty: number;
-  /** 출하 0건이면 null (100% 과대표시 금지), 미확정 1건 이상이면 최대 99.99 */
-  traceCompletenessPct: number | null;
+  traceCompletenessPct: number;
   unconfirmedLineCount: number;
+}
+
+export interface RecallComputationResult {
+  /** 단일 단위일 때만 합산 총량, 다중 단위는 단위별 unitSummaries 참조 (하위 호환용 첫 단위 또는 0) */
+  totalShippedQty: number;
+  confirmedShippedQty: number;
+  /** 출하 0건이면 null, 다중 단위면 단위별 완료율의 보수적 최솟값 */
+  traceCompletenessPct: number | null;
+  unitSummaries: RecallUnitSummary[];
+  unconfirmedLineCount: number;
+  /** 거래처코드 기준 중복 제거된 회사 수 + 미확정 개별 행 수 */
   totalCustomerCount: number;
   contactableCustomerCount: number;
   scopeLimitations: string[];
   targets: RecallTargetComputed[];
+}
+
+function calcUnitCompletenessPct(
+  confirmedQty: number,
+  totalQty: number,
+  unconfirmedLines: number
+): number {
+  if (totalQty <= 0) return 0;
+  if (unconfirmedLines > 0 || confirmedQty < totalQty) {
+    const floored = Math.floor((confirmedQty / totalQty) * 10000) / 100;
+    return Math.min(99.99, Math.max(0, floored));
+  }
+  return 100;
 }
 
 export function computeRecallTargets(params: {
@@ -84,7 +120,7 @@ export function computeRecallTargets(params: {
   shipments: RecallShipmentInput[];
   vendorsByEcountCode: Map<string, EcountVendorContact>;
 }): RecallComputationResult {
-  // Exact LOT filter only (prevents A-1 matching A-10)
+  // Exact normalized LOT match (handles "A  B" vs "A B", rejects "A-10" for "A-1")
   const matched = params.shipments.filter((s) => {
     if (s.lotId === params.lotId) return true;
     if (!s.lotId && s.lotNo && normalizeLotNo(s.lotNo) === params.normalizedLotNo) {
@@ -93,9 +129,12 @@ export function computeRecallTargets(params: {
     return false;
   });
 
-  let totalShippedQty = 0;
-  let confirmedShippedQty = 0;
   let unconfirmedLineCount = 0;
+
+  const unitBuckets = new Map<
+    string,
+    { totalQty: number; confirmedQty: number; unconfirmedLines: number }
+  >();
 
   const buckets = new Map<
     string,
@@ -120,15 +159,21 @@ export function computeRecallTargets(params: {
     if (!lotConfirmed) reasons.push("LOT 미연결");
     if (!code) reasons.push("ECOUNT 거래처코드 미확정");
 
-    totalShippedQty += s.shippedQty;
+    const ub = unitBuckets.get(unit) ?? {
+      totalQty: 0,
+      confirmedQty: 0,
+      unconfirmedLines: 0,
+    };
+    ub.totalQty += s.shippedQty;
     if (lineConfirmed) {
-      confirmedShippedQty += s.shippedQty;
+      ub.confirmedQty += s.shippedQty;
     } else {
+      ub.unconfirmedLines += 1;
       unconfirmedLineCount += 1;
     }
+    unitBuckets.set(unit, ub);
 
-    // P1-3: 거래처코드가 확정된 행만 (customerCode, unit)으로 합산.
-    // 거래처코드가 없는 미확정 행은 이름으로 합치지 않고 원출하 행 단위로 개별 분리한다.
+    // 거래처코드 확정 행만 (customerCode, unit) 합산; 미확정 행은 이름 합산 금지(원출하 행 단위 분리)
     const key = code
       ? `CODE:${code}|UNIT:${unit}`
       : `UNCONFIRMED:${s.shipmentLineId}`;
@@ -158,6 +203,9 @@ export function computeRecallTargets(params: {
       lotNo: s.lotNo,
       releaseDecisionId: s.releaseDecisionId,
       releaseDecisionStatus: s.releaseDecisionStatus,
+      releaseDecisionSource: s.releaseDecisionSource,
+      releaseDecisionDecidedAt: s.releaseDecisionDecidedAt,
+      exportedAt: s.exportedAt,
       confirmed: lineConfirmed,
       unconfirmedReason: reasons.length > 0 ? reasons.join(", ") : null,
     });
@@ -169,7 +217,6 @@ export function computeRecallTargets(params: {
       ? params.vendorsByEcountCode.get(b.customerCode)
       : undefined;
 
-    // P2-4: 전화번호 또는 이메일이 실제로 등록된 경우에만 연락 가능(contactable: true)
     const phone = vendor?.contactPhone?.trim() || null;
     const email = vendor?.contactEmail?.trim() || null;
     const hasDirectContact = Boolean(phone || email);
@@ -209,25 +256,69 @@ export function computeRecallTargets(params: {
 
   targets.sort((a, b) => b.shippedQty - a.shippedQty);
 
-  // P2-4: 출하 0건은 null, 미확정이 1건이라도 있으면 내림 + 상한 99.99% (절대 100% 과대표시 금지)
-  let traceCompletenessPct: number | null;
-  if (totalShippedQty <= 0) {
-    traceCompletenessPct = null;
-  } else if (unconfirmedLineCount > 0 || confirmedShippedQty < totalShippedQty) {
-    const floored = Math.floor((confirmedShippedQty / totalShippedQty) * 10000) / 100;
-    traceCompletenessPct = Math.min(99.99, Math.max(0, floored));
-  } else {
-    traceCompletenessPct = 100;
+  const unitSummaries: RecallUnitSummary[] = [...unitBuckets.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([unit, ub]) => ({
+      unit,
+      totalShippedQty: Number(ub.totalQty.toFixed(3)),
+      confirmedShippedQty: Number(ub.confirmedQty.toFixed(3)),
+      traceCompletenessPct: calcUnitCompletenessPct(
+        ub.confirmedQty,
+        ub.totalQty,
+        ub.unconfirmedLines
+      ),
+      unconfirmedLineCount: ub.unconfirmedLines,
+    }));
+
+  // Top-level completeness: null if 0 shipments; single unit exact; multi-unit conservative min
+  const traceCompletenessPct =
+    unitSummaries.length === 0
+      ? null
+      : Math.min(...unitSummaries.map((u) => u.traceCompletenessPct));
+
+  // Deduplicate companies by customerCode (so 100 EA + 2 CT for same customerCode = 1 company!)
+  const distinctCompanyKeys = new Set<string>();
+  const contactableCompanyKeys = new Set<string>();
+  for (const t of targets) {
+    const companyKey = t.customerCode
+      ? `CODE:${t.customerCode}`
+      : `UNCONFIRMED:${t.sourceLines[0]?.shipmentLineId ?? t.customerName}`;
+    distinctCompanyKeys.add(companyKey);
+    if (t.contactable) {
+      contactableCompanyKeys.add(companyKey);
+    }
   }
 
+  // Only populate scalar totalShippedQty when single unit (or 0); if multi-unit, use unitSummaries
+  const singleUnit = unitSummaries.length === 1 ? unitSummaries[0] : null;
+
   return {
-    totalShippedQty: Number(totalShippedQty.toFixed(3)),
-    confirmedShippedQty: Number(confirmedShippedQty.toFixed(3)),
+    totalShippedQty: singleUnit ? singleUnit.totalShippedQty : 0,
+    confirmedShippedQty: singleUnit ? singleUnit.confirmedShippedQty : 0,
     traceCompletenessPct,
+    unitSummaries,
     unconfirmedLineCount,
-    totalCustomerCount: targets.length,
-    contactableCustomerCount: targets.filter((t) => t.contactable).length,
+    totalCustomerCount: distinctCompanyKeys.size,
+    contactableCustomerCount: contactableCompanyKeys.size,
     scopeLimitations: [...RECALL_SCOPE_LIMITATIONS],
     targets,
   };
+}
+
+/**
+ * 미리보기와 저장 시점의 원출하 근거가 100% 동일한지 판별하기 위한 정규화 직렬화 문자열
+ */
+export function buildRecallPreviewCanonicalString(
+  computed: RecallComputationResult
+): string {
+  const allSources = computed.targets
+    .flatMap((t) => t.sourceLines)
+    .sort((a, b) => a.shipmentLineId.localeCompare(b.shipmentLineId));
+
+  return allSources
+    .map(
+      (s) =>
+        `${s.shipmentLineId}|${s.shipDate}|${s.qty}|${s.unit}|${s.customerCode ?? ""}|${s.lotId ?? ""}|${s.releaseDecisionId ?? ""}|${s.releaseDecisionSource}`
+    )
+    .join("\n");
 }

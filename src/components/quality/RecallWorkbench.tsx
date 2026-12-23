@@ -30,8 +30,19 @@ interface RecallSourceLine {
   lotNo: string | null;
   releaseDecisionId: string | null;
   releaseDecisionStatus: string | null;
+  releaseDecisionSource?: "EXPORT_AT_SHIPMENT" | "CURRENT_LOT_DECISION" | "NONE";
+  releaseDecisionDecidedAt?: string | null;
+  exportedAt?: string | null;
   confirmed: boolean;
   unconfirmedReason: string | null;
+}
+
+interface RecallUnitSummary {
+  unit: string;
+  totalShippedQty: number;
+  confirmedShippedQty: number;
+  traceCompletenessPct: number;
+  unconfirmedLineCount: number;
 }
 
 interface RecallTarget {
@@ -50,6 +61,7 @@ interface RecallTarget {
 
 interface RecallPreviewView {
   idempotencyKey: string;
+  previewHash: string;
   lotId: string;
   manufacturerCode: string;
   itemCode: string;
@@ -62,6 +74,7 @@ interface RecallPreviewView {
   totalShippedQty: number;
   confirmedShippedQty: number;
   traceCompletenessPct: number | null;
+  unitSummaries: RecallUnitSummary[];
   unconfirmedLineCount: number;
   totalCustomerCount: number;
   contactableCustomerCount: number;
@@ -85,6 +98,7 @@ interface RecallRunView {
   totalShippedQty: number;
   confirmedShippedQty: number;
   traceCompletenessPct: number | null;
+  unitSummaries: RecallUnitSummary[];
   unconfirmedLineCount: number;
   totalCustomerCount: number;
   contactableCustomerCount: number;
@@ -96,6 +110,26 @@ interface RecallRunView {
 
 function formatCompleteness(pct: number | null): string {
   return pct === null ? "대상 없음" : `${pct}%`;
+}
+
+function formatUnitSummaries(units: RecallUnitSummary[]): string {
+  if (!units || units.length === 0) return "출하 0건";
+  return units
+    .map(
+      (u) =>
+        `${u.totalShippedQty.toLocaleString("ko-KR")} ${u.unit} (완료율 ${u.traceCompletenessPct}%)`
+    )
+    .join(" · ");
+}
+
+function formatDecisionBadge(sl: RecallSourceLine): string {
+  if (sl.releaseDecisionSource === "EXPORT_AT_SHIPMENT") {
+    return `출고당시 ${sl.releaseDecisionStatus ?? ""}`;
+  }
+  if (sl.releaseDecisionSource === "CURRENT_LOT_DECISION") {
+    return `현재LOT ${sl.releaseDecisionStatus ?? ""}(사후)`;
+  }
+  return "미판정";
 }
 
 export function RecallWorkbench() {
@@ -181,10 +215,19 @@ export function RecallWorkbench() {
           reason: preview.reason,
           startedAt: preview.startedAt,
           idempotencyKey: preview.idempotencyKey,
+          previewHash: preview.previewHash,
           preview: false,
         }),
       });
       const j = await res.json();
+      if (res.status === 409 && j.code === "PREVIEW_STALE" && j.preview) {
+        setPreview(j.preview as RecallPreviewView);
+        setNotice({
+          type: "err",
+          text: j.message || "미리보기 이후 출하 데이터가 변경되었습니다. 갱신된 미리보기를 다시 확인하세요.",
+        });
+        return;
+      }
       if (!res.ok) throw new Error(j.message || "회수 저장 실패");
       setPreview(null);
       setReason("");
@@ -267,7 +310,7 @@ export function RecallWorkbench() {
                       {t.sourceLines
                         .map(
                           (sl) =>
-                            `${sl.shipDate} ${sl.qty.toLocaleString("ko-KR")}${sl.unit}(${sl.releaseDecisionStatus ?? "미판정"})`
+                            `${sl.shipDate} ${sl.qty.toLocaleString("ko-KR")}${sl.unit}(${formatDecisionBadge(sl)})`
                         )
                         .join(", ")}
                     </div>
@@ -411,7 +454,7 @@ export function RecallWorkbench() {
                 [저장 전 미리보기] 기준일 {preview.asOfDate} · {preview.normalizedLotNo}
               </span>
               <span className="ml-2 font-mono text-[11px] text-slate-700">
-                추적 완료율 {formatCompleteness(preview.traceCompletenessPct)} · 연락가능{" "}
+                {formatUnitSummaries(preview.unitSummaries)} · 연락가능{" "}
                 {preview.contactableCustomerCount}/{preview.totalCustomerCount}개사
               </span>
             </div>
@@ -513,7 +556,7 @@ export function RecallWorkbench() {
                         : "text-rose-700"
                   }`}
                 >
-                  추적 완료율 {formatCompleteness(r.traceCompletenessPct)}
+                  {formatUnitSummaries(r.unitSummaries)}
                   {r.unconfirmedLineCount > 0 ? ` (미확정 ${r.unconfirmedLineCount}행)` : ""}
                 </span>
                 <span className="inline-flex items-center gap-1 text-indigo-700">

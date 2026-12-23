@@ -1,4 +1,5 @@
 export {
+  buildRecallPreviewCanonicalString,
   computeRecallTargets,
   RECALL_SCOPE_LIMITATIONS,
   type EcountVendorContact,
@@ -7,4 +8,6 @@ export {
   type RecallSourceLineEvidence,
   type RecallTargetComputed,
   type RecallType,
+  type RecallUnitSummary,
+  type ReleaseDecisionSource,
 } from "./rules";

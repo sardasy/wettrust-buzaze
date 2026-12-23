@@ -6,16 +6,20 @@ import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { kstDate } from "@/modules/m7/shared/time";
 import {
+  buildRecallPreviewCanonicalString,
   computeRecallTargets,
   type EcountVendorContact,
   type RecallSourceLineEvidence,
   type RecallType,
+  type RecallUnitSummary,
+  type ReleaseDecisionSource,
 } from "@/modules/m7/recall";
 
 function serializeRun(r: {
   id: string;
   recallNo: string;
   idempotencyKey: string | null;
+  previewHash: string | null;
   recallType: string;
   lotId: string;
   manufacturerCode: string;
@@ -29,6 +33,7 @@ function serializeRun(r: {
   totalShippedQty: { toString(): string } | number;
   confirmedShippedQty: { toString(): string } | number;
   traceCompletenessPct: { toString(): string } | number | null;
+  unitSummariesJson: unknown;
   unconfirmedLineCount: number;
   totalCustomerCount: number;
   contactableCustomerCount: number;
@@ -55,6 +60,7 @@ function serializeRun(r: {
     id: r.id,
     recallNo: r.recallNo,
     idempotencyKey: r.idempotencyKey,
+    previewHash: r.previewHash,
     recallType: r.recallType,
     lotId: r.lotId,
     manufacturerCode: r.manufacturerCode,
@@ -69,6 +75,9 @@ function serializeRun(r: {
     confirmedShippedQty: Number(r.confirmedShippedQty),
     traceCompletenessPct:
       r.traceCompletenessPct !== null ? Number(r.traceCompletenessPct) : null,
+    unitSummaries: Array.isArray(r.unitSummariesJson)
+      ? (r.unitSummariesJson as RecallUnitSummary[])
+      : [],
     unconfirmedLineCount: r.unconfirmedLineCount,
     totalCustomerCount: r.totalCustomerCount,
     contactableCustomerCount: r.contactableCustomerCount,
@@ -141,6 +150,7 @@ export async function POST(req: Request) {
       asOfAt?: string;
       startedAt?: string;
       preview?: boolean;
+      previewHash?: string;
       idempotencyKey?: string;
     };
 
@@ -152,6 +162,7 @@ export async function POST(req: Request) {
       (recallType === "MOCK" ? "정기 모의회수 훈련" : "실제 회수 개시");
     const isPreview = Boolean(body.preview);
     const idempotencyKey = body.idempotencyKey?.trim() || null;
+    const submittedPreviewHash = body.previewHash?.trim() || null;
 
     if (!lotId) {
       return NextResponse.json(
@@ -160,7 +171,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // P1-1: 기준일(asOfDate, 실제 출하일 shipDate 기준) 검증
     const asOfDate = (body.asOfDate ?? "").trim() || kstDate(new Date());
     if (!isValidIsoDate(asOfDate)) {
       return NextResponse.json(
@@ -169,7 +179,18 @@ export async function POST(req: Request) {
       );
     }
 
-    // P1-2: 저장 재시도 중복 방지 (동일 idempotencyKey 재요청 시 기존 저장 결과 반환)
+    // 저장 시 미리보기 해시 필수 (미리보기 없이 바로 저장 차단)
+    if (!isPreview && !submittedPreviewHash) {
+      return NextResponse.json(
+        {
+          code: "PREVIEW_REQUIRED",
+          message: "저장 전 미리보기를 먼저 실행해 대상 목록을 확인하세요.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 저장 재시도 중복 방지 (동일 idempotencyKey 재요청 시 기존 저장 결과 반환)
     if (!isPreview && idempotencyKey) {
       const existing = await prisma.recallRun.findUnique({
         where: { idempotencyKey },
@@ -208,9 +229,8 @@ export async function POST(req: Request) {
       );
     }
 
-    // P1-1: 실제 출하일(shipDate <= asOfDate)을 범위 기준으로 조회!
-    // (늦게 업로드된 출하보고도 실제 출하일이 기준일 이전이면 정확히 포함되고,
-    //  저장 시점 이후 출하는 불변 스냅숏으로 격리된다.)
+    // P1-2: 미연결 후보(lotId: null)는 SQL 문자열 일치 대신 동일 제조소·품목의 모든 lotNo 후보를 조회한 뒤
+    // normalizeLotNo()로 정확히 정규화 비교해 "A  B" vs "A B" 누락을 원천 차단한다.
     const shipDateCutoff = new Date(`${asOfDate}T23:59:59.999Z`);
     const [shipmentLines, vendors] = await Promise.all([
       prisma.shipmentLine.findMany({
@@ -224,17 +244,18 @@ export async function POST(req: Request) {
             {
               lotId: null,
               ecountItemCode: lot.itemCode,
-              lotNo: { equals: lot.normalizedLotNo, mode: "insensitive" },
+              lotNo: { not: null },
             },
           ],
         },
         orderBy: [{ shipDate: "asc" }, { id: "asc" }],
         include: {
           exportLines: {
-            orderBy: { createdAt: "desc" },
+            orderBy: { createdAt: "asc" },
             take: 1,
             include: {
-              releaseDecision: { select: { id: true, decision: true } },
+              exportLog: { select: { exportedAt: true } },
+              releaseDecision: { select: { id: true, decision: true, decidedAt: true } },
             },
           },
         },
@@ -268,7 +289,29 @@ export async function POST(req: Request) {
       lotId: lot.id,
       normalizedLotNo: lot.normalizedLotNo,
       shipments: shipmentLines.map((s) => {
-        const expDec = s.exportLines[0]?.releaseDecision ?? null;
+        const expLine = s.exportLines[0] ?? null;
+        const expDec = expLine?.releaseDecision ?? null;
+
+        // 판정 근거의 출처와 시점을 명시 구분 (출고 엑셀 당시 판정 vs 현재 LOT 사후 판정 vs 없음)
+        let releaseDecisionId: string | null = null;
+        let releaseDecisionStatus: string | null = null;
+        let releaseDecisionSource: ReleaseDecisionSource = "NONE";
+        let releaseDecisionDecidedAt: string | null = null;
+        let exportedAt: string | null = null;
+
+        if (expDec) {
+          releaseDecisionId = expDec.id;
+          releaseDecisionStatus = expDec.decision;
+          releaseDecisionSource = "EXPORT_AT_SHIPMENT";
+          releaseDecisionDecidedAt = expDec.decidedAt.toISOString();
+          exportedAt = expLine.exportLog.exportedAt.toISOString();
+        } else if (latestLotDecision) {
+          releaseDecisionId = latestLotDecision.id;
+          releaseDecisionStatus = latestLotDecision.decision;
+          releaseDecisionSource = "CURRENT_LOT_DECISION";
+          releaseDecisionDecidedAt = latestLotDecision.decidedAt.toISOString();
+        }
+
         return {
           shipmentLineId: s.id,
           batchId: s.batchId,
@@ -279,33 +322,57 @@ export async function POST(req: Request) {
           customerName: s.customerName,
           shippedQty: Number(s.qty),
           unit: s.unit || "EA",
-          releaseDecisionId: expDec?.id ?? latestLotDecision?.id ?? null,
-          releaseDecisionStatus:
-            expDec?.decision ?? latestLotDecision?.decision ?? null,
+          releaseDecisionId,
+          releaseDecisionStatus,
+          releaseDecisionSource,
+          releaseDecisionDecidedAt,
+          exportedAt,
         };
       }),
       vendorsByEcountCode,
     });
 
+    const currentPreviewHash = createHash("sha256")
+      .update(`${lot.id}|${asOfDate}|${buildRecallPreviewCanonicalString(computed)}`)
+      .digest("hex");
+
     const completedAt = new Date();
     const elapsedMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
 
-    // P1-1: 저장 전 미리보기 응답 (DB 쓰기 없음, 저장 재시도용 idempotencyKey 발급)
+    const previewPayload = {
+      preview: true,
+      previewHash: currentPreviewHash,
+      idempotencyKey: idempotencyKey ?? randomUUID(),
+      lotId: lot.id,
+      manufacturerCode: lot.manufacturerCode,
+      itemCode: lot.itemCode,
+      normalizedLotNo: lot.normalizedLotNo,
+      recallType,
+      asOfDate,
+      startedAt: startedAt.toISOString(),
+      elapsedMs,
+      reason,
+      ...computed,
+    };
+
     if (isPreview) {
-      return NextResponse.json({
-        preview: true,
-        idempotencyKey: idempotencyKey ?? randomUUID(),
-        lotId: lot.id,
-        manufacturerCode: lot.manufacturerCode,
-        itemCode: lot.itemCode,
-        normalizedLotNo: lot.normalizedLotNo,
-        recallType,
-        asOfDate,
-        startedAt: startedAt.toISOString(),
-        elapsedMs,
-        reason,
-        ...computed,
-      });
+      return NextResponse.json(previewPayload);
+    }
+
+    // P1-1: 미리보기 이후 원출하 행·수량·판정이 바뀌었으면 409 PREVIEW_STALE로 차단하고 재확인 요구!
+    if (submittedPreviewHash !== currentPreviewHash) {
+      return NextResponse.json(
+        {
+          code: "PREVIEW_STALE",
+          message:
+            "미리보기 이후 기준일 이내 출하 또는 판정 데이터가 변경되었습니다. 최신 미리보기를 다시 확인한 뒤 저장하세요.",
+          preview: {
+            ...previewPayload,
+            idempotencyKey: randomUUID(),
+          },
+        },
+        { status: 409 }
+      );
     }
 
     const dateTag = completedAt.toISOString().slice(0, 10).replace(/-/g, "");
@@ -321,6 +388,7 @@ export async function POST(req: Request) {
         data: {
           recallNo,
           idempotencyKey,
+          previewHash: currentPreviewHash,
           recallType,
           lotId: lot.id,
           manufacturerCode: lot.manufacturerCode,
@@ -337,6 +405,7 @@ export async function POST(req: Request) {
             computed.traceCompletenessPct !== null
               ? String(computed.traceCompletenessPct)
               : null,
+          unitSummariesJson: computed.unitSummaries as unknown as Prisma.InputJsonValue,
           unconfirmedLineCount: computed.unconfirmedLineCount,
           totalCustomerCount: computed.totalCustomerCount,
           contactableCustomerCount: computed.contactableCustomerCount,

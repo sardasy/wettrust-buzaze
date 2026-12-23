@@ -1509,6 +1509,7 @@ model RecallRun {
   id                       String             @id @default(cuid())
   recallNo                 String             @unique
   idempotencyKey           String?            @unique
+  previewHash              String?
   recallType               String             @default("MOCK")
   lotId                    String
   manufacturerCode         String
@@ -1522,6 +1523,7 @@ model RecallRun {
   totalShippedQty          Decimal            @db.Decimal(18, 3)
   confirmedShippedQty      Decimal            @db.Decimal(18, 3)
   traceCompletenessPct     Decimal?           @db.Decimal(6, 2)
+  unitSummariesJson        Json               @default("[]")
   unconfirmedLineCount     Int                @default(0)
   totalCustomerCount       Int                @default(0)
   contactableCustomerCount Int                @default(0)
