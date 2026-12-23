@@ -800,6 +800,12 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
   useEnsureM7Session();
   const [batches, setBatches] = useState<ReconBatchView[]>([]);
   const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
+  const [latestEcountStock, setLatestEcountStock] = useState<{
+    id: string;
+    asOf: string;
+    rowCount: number;
+    importedAt: string;
+  } | null>(null);
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [yearMonth, setYearMonth] = useState(
     () => defaultYearMonth || new Date().toISOString().slice(0, 7)
@@ -816,11 +822,34 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
     const j = await res.json();
     setBatches(j.batches ?? []);
     setMfrs(j.manufacturers ?? []);
+    setLatestEcountStock(j.latestEcountStock ?? null);
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleUploadEcountStock = async (file: File | undefined) => {
+    if (!file) return;
+    setLoading(true);
+    setNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/m7/stock/import", { method: "POST", body: fd });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.message || "ECOUNT 재고현황 업로드 실패");
+      setNotice({
+        type: "ok",
+        text: `ECOUNT 창고별 재고현황 업로드 완료 — 기준일 ${String(j.asOf ?? "").slice(0, 10)} · ${j.rowCount ?? 0}행 반영. 이제 제조소 월말 재고표를 업로드하세요.`,
+      });
+      await load();
+    } catch (e) {
+      setNotice({ type: "err", text: e instanceof Error ? e.message : "ECOUNT 재고 업로드 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -858,10 +887,36 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
               ECOUNT vs 제조소 월말 재고표 대조
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              3PL 일일대조 대신 뉴앤뉴·다이아제약 월말 재고표(.xlsx)를 최신 ECOUNT 창고 재고 스냅숏과 자동 대조합니다.
+              1단계로 ECOUNT 창고별 재고현황(.xlsx)을 올린 뒤, 2단계로 뉴앤뉴·다이아제약 월말 재고표(.xlsx)를 업로드하면 자동 대조됩니다.
             </p>
+            <div className="mt-1.5 text-[11px]">
+              {latestEcountStock ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">
+                  ECOUNT 재고 스냅숏 준비됨: 기준일 {latestEcountStock.asOf} ({latestEcountStock.rowCount}행)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
+                  ECOUNT 재고 스냅숏 없음 — 먼저 &quot;1. ECOUNT 재고현황 업로드&quot;를 진행하세요
+                </span>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100">
+              <Upload className="h-3.5 w-3.5" />
+              1. ECOUNT 재고현황 업로드 (.xlsx)
+              <input
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                disabled={loading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  void handleUploadEcountStock(f);
+                }}
+              />
+            </label>
             <input
               type="month"
               value={yearMonth}
@@ -881,7 +936,7 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
             </select>
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
               <Upload className="h-3.5 w-3.5" />
-              제조소 월말 재고표 업로드 (.xlsx)
+              2. 제조소 월말 재고표 업로드 (.xlsx)
               <input
                 type="file"
                 accept=".xlsx,.xls"

@@ -22,7 +22,7 @@ export async function GET(req: Request) {
   if (user instanceof Response) return user;
 
   try {
-    const [batches, manufacturers] = await Promise.all([
+    const [batches, manufacturers, latestStock] = await Promise.all([
       prisma.monthlyStockReconBatch.findMany({
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         take: 20,
@@ -32,6 +32,11 @@ export async function GET(req: Request) {
         where: { active: true, code: { not: "SEJONG" } },
         orderBy: { code: "asc" },
         select: { id: true, code: true, name: true, ecountWarehouseCode: true },
+      }),
+      prisma.stockSnapshotImport.findFirst({
+        where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+        orderBy: [{ asOf: "desc" }, { id: "desc" }],
+        include: { _count: { select: { rows: true } } },
       }),
     ]);
 
@@ -54,6 +59,14 @@ export async function GET(req: Request) {
         })),
       })),
       manufacturers,
+      latestEcountStock: latestStock
+        ? {
+            id: latestStock.id,
+            asOf: latestStock.asOf.toISOString().slice(0, 10),
+            rowCount: latestStock._count.rows,
+            importedAt: latestStock.asOf.toISOString(),
+          }
+        : null,
     });
   } catch (e) {
     return toM7Response(e);
