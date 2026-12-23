@@ -201,4 +201,28 @@ describe("WP-07 판매전표 파서·대사·집계 경계 사례 표 테스트"
     expect(recon.summary.matchedCount).toBe(1);
     expect(recon.summary.amountMismatchCount).toBe(0);
   });
+
+  it("실파일 검증: 실제 ECOUNT 판매현황내역(16열·MM/DD·판매처·합계·100행 반복헤더·동일일자 별도전표 2건·월계/총합계)을 오차 없이 파싱한다", () => {
+    const grid = [
+      ["회사명 : (주)웨트러스트 / 2026/11/01  ~ 2026/11/30"],
+      ["일자", "구분", "판매처", "품목코드", "품목", "규격", "PCS", "Pack", "단가", "공급가액", "부가세", "합계", "신규여부", "관리항목", "기타", "쇼핑몰"],
+      ["11/02", "도매", "(주)경안에프앤씨", "CKRIE06001A0", "Inner感", "60PCS", 960, 16, 34545, 552727, 55273, 608000, "", "", "문자", "세금계산서"],
+      ["11/02", "도매", "(주)경안에프앤씨", "CKRIE06001A0", "Inner感", "60PCS", 960, 16, 34545, 552727, 55273, 608000, "", "", "문자", "세금계산서"],
+      ["2026/12/23 (수) 오후 3:01:02"],
+      ["회사명 : (주)웨트러스트 / 2026/11/01  ~ 2026/11/30"],
+      ["일자", "구분", "판매처", "품목코드", "품목", "규격", "PCS", "Pack", "단가", "공급가액", "부가세", "합계", "신규여부", "관리항목", "기타", "쇼핑몰"],
+      ["11/03", "도매", "주식회사 노블스", "MKRI001001A0", "INCLEAR", "10PCS", 7680, 768, 4850, 3724800, 372480, 4097280, "", "", "", ""],
+      ["11 계", "", "", "", "", "", "", 800, "", 4830254, 483026, 5313280],
+      ["총합계", "", "", "", "", "", 9600, 800, "", 4830254, 483026, 5313280],
+    ];
+    const parsed = parseEcountSalesGridWithMeta(grid);
+    expect(parsed.rows.length).toBe(3);
+    expect(parsed.rows[0].shipDate).toBe("2026-11-02");
+    expect(parsed.rows[0].customerName).toBe("(주)경안에프앤씨");
+    expect(parsed.rows[0].qty).toBe(16); // Pack (NOT PCS 960!)
+    expect(parsed.rows[0].totalAmount).toBe(608_000n);
+    expect(parsed.rows[2].shipDate).toBe("2026-11-03");
+    expect(parsed.rows[2].customerName).toBe("주식회사 노블스");
+    expect(parsed.rows[2].qty).toBe(768);
+  });
 });

@@ -101,13 +101,30 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
-function parseDateStr(v: unknown): string {
+function parseDateStr(v: unknown, fallbackYear?: number | null): string {
   const s = cellText(v);
   const m = s.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
   if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   const compact = s.match(/^(\d{4})(\d{2})(\d{2})/);
   if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
+  // 실제 ECOUNT 판매현황내역의 '11/01' (MM/DD) 형식: 상단 기간 헤더의 연도와 결합
+  if (fallbackYear) {
+    const md = s.match(/^(\d{1,2})[-./](\d{1,2})$/);
+    if (md) {
+      return `${fallbackYear}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")}`;
+    }
+  }
   return "";
+}
+
+function extractReportYear(grid: unknown[][], headerIdx: number): number | null {
+  for (let i = 0; i < headerIdx; i++) {
+    for (const cell of grid[i] ?? []) {
+      const m = cellText(cell).match(/(20\d{2})[-./]\d{1,2}[-./]\d{1,2}/);
+      if (m) return Number(m[1]);
+    }
+  }
+  return null;
 }
 
 function parseNum(v: unknown): number | null {
@@ -131,6 +148,7 @@ export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesPars
   }
 
   const header = grid[headerIdx].map(normHeader);
+  const reportYear = extractReportYear(grid, headerIdx);
 
   // P1-3: 일자-No.를 전표 식별자(slipCol)로 명시 인식
   const dateNoCol = header.findIndex((h) => /^일자-?no\.?$|^전표일자-?no\.?$/.test(h));
@@ -147,7 +165,8 @@ export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesPars
   const seqCol = header.findIndex((h) => /^순번$|^행번$|^no\.?$/.test(h));
 
   const custCodeCol = header.findIndex((h) => /^거래처$|^거래처코드$/.test(h));
-  const custNameCol = header.findIndex((h) => /거래처명|고객명/.test(h));
+  // 실제 ECOUNT 판매현황내역은 '판매처' 열을 사용
+  const custNameCol = header.findIndex((h) => /거래처명|고객명|판매처/.test(h));
   const itemCodeCol = header.findIndex((h) => /품목코드|품번/.test(h));
   const qtyCol = header.findIndex((h) => /^수량$|^pack$/.test(h) || /수량|pack/.test(h));
   const unitPriceCol = header.findIndex((h) => /^단가$/.test(h) || (/단가/.test(h) && !/외화/.test(h)));
@@ -160,7 +179,7 @@ export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesPars
       : header.findIndex((h) => /공급가액/.test(h) && !/외화/.test(h));
 
   const vatCol = header.findIndex((h) => /^부가세$|^세액$/.test(h) || (/부가세|세액/.test(h) && !/외화/.test(h)));
-  const totalCol = header.findIndex((h) => /금액합계|합계금액|총액/.test(h) && !/외화/.test(h));
+  const totalCol = header.findIndex((h) => (/^합계$|금액합계|합계금액|총액/.test(h)) && !/외화/.test(h));
   const lotCol = header.findIndex((h) => /udi코드|로트|lot|시리얼/.test(h));
   const remarkCol = header.findIndex((h) => /비고|적요/.test(h));
 
@@ -170,16 +189,23 @@ export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesPars
 
   for (let i = headerIdx + 1; i < grid.length; i++) {
     const r = grid[i];
+    const firstCell = cellText(r[0]);
+    // 100행마다 반복되는 ECOUNT 페이지 헤더·출력시각·회사명·월계('11 계')·총합계 행 스킵
+    if (
+      /합계|소계|총계|^\d{1,2}\s*계$|^회사명|^일자$/.test(firstCell)
+    ) {
+      continue;
+    }
     const itemCode = itemCodeCol >= 0 ? cellText(r[itemCodeCol]) : "";
-    if (!itemCode || /합계|소계|총계/.test(itemCode)) continue;
+    if (!itemCode || /^품목코드$|^품번$|합계|소계|총계/.test(itemCode)) continue;
     const qty = qtyCol >= 0 ? parseNum(r[qtyCol]) : null;
     if (qty === null || qty === 0) continue;
 
     const slipNo = slipCol >= 0 ? cellText(r[slipCol]) : "";
     const seqNo = seqCol >= 0 ? cellText(r[seqCol]) : "";
     const shipDate =
-      (dateCol >= 0 ? parseDateStr(r[dateCol]) : "") ||
-      (slipNo ? parseDateStr(slipNo) : "");
+      (dateCol >= 0 ? parseDateStr(r[dateCol], reportYear) : "") ||
+      (slipNo ? parseDateStr(slipNo, reportYear) : "");
     const customerCode = custCodeCol >= 0 ? cellText(r[custCodeCol]) || null : null;
     const customerName =
       (custNameCol >= 0 ? cellText(r[custNameCol]) : "") || customerCode || "미상";
@@ -210,18 +236,16 @@ export function parseEcountSalesGridWithMeta(grid: unknown[][]): EcountSalesPars
           ? supplyAmount + vatAmount
           : null;
 
-    // P1-3: 전표 행 단위 중복 판별 키
-    // 1) 일자-No./전표번호가 있으면 (slipNo, seqNo, itemCode, qty, traceKey)로 중복 행 검출
-    // 2) 전표번호가 없으면 전체 내용 키로 동일 행 중복 검출
-    const dedupKey = slipNo
-      ? `SLIP:${slipNo}|${seqNo}|${itemCode.toUpperCase()}|${qty}|${parsedTrace?.raw ?? ""}`
-      : `CONTENT:${shipDate}|${customerCode ?? customerName}|${itemCode.toUpperCase()}|${lotNo ?? ""}|${qty}|${supplyAmount?.toString() ?? ""}|${vatAmount?.toString() ?? ""}|${parsedTrace?.raw ?? ""}`;
-
-    if (seenRowKeys.has(dedupKey)) {
-      duplicateRowsSkipped += 1;
-      continue;
+    // P1-3: 전표 식별자(일자-No./전표번호)가 있을 때만 동일 전표 행 중복을 제거한다.
+    // (기본 판매현황내역처럼 일자-No.가 없는 양식에서는 같은 날 동일 고객·품목 2건이 별개 전표일 수 있으므로 유지)
+    if (slipNo) {
+      const dedupKey = `SLIP:${slipNo}|${seqNo}|${itemCode.toUpperCase()}|${qty}|${parsedTrace?.raw ?? ""}`;
+      if (seenRowKeys.has(dedupKey)) {
+        duplicateRowsSkipped += 1;
+        continue;
+      }
+      seenRowKeys.add(dedupKey);
     }
-    seenRowKeys.add(dedupKey);
 
     rows.push({
       rowIndex: i + 1,
