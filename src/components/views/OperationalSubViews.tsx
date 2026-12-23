@@ -185,7 +185,15 @@ export function ProductionScheduleView({
                 </tr>
               ) : (
                 lines
-                  .filter((l) => (mode === "delays" ? l.isDelayed || l.status !== "COMPLETED" : true))
+                  .filter((l) => {
+                    if (mode !== "delays") return true;
+                    if (l.isDelayed) return true;
+                    if (l.status === "COMPLETED") return false;
+                    const dueMs = Date.parse(`${l.dueDate}T00:00:00Z`);
+                    if (Number.isNaN(dueMs)) return false;
+                    const daysUntilDue = Math.ceil((dueMs - Date.now()) / 86_400_000);
+                    return daysUntilDue <= 7;
+                  })
                   .map((l) => (
                     <tr key={l.id} className="hover:bg-slate-50/60">
                       <td className="px-3 py-2 font-mono font-semibold">{l.orderNo}-{l.lineNo}</td>

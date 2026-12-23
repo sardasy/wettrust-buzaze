@@ -35,14 +35,15 @@ interface LotSummary {
 interface IncidentSummary {
   id: string;
   incidentCode: string;
+  incidentType?: string;
   lotId: string | null;
   lotNoRaw: string | null;
   normalizedLotNo: string | null;
   manufacturerCode: string;
   itemCode: string;
-  customerName: string;
-  qty: number;
-  shipDate: string;
+  customerName: string | null;
+  qty: number | null;
+  shipDate: string | null;
   sameDayRelease?: boolean;
   latestDecision: string | null;
   status: string;
@@ -543,14 +544,30 @@ export function MarketReleaseWorkbench() {
       </div>
 
       {/* G-2 / G-3: 무판정 출하 사건 */}
-      {incidents.length > 0 && (
+      {incidents.filter((i) => !i.incidentType || i.incidentType === "UNRELEASED_SHIPMENT").length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-white p-4 shadow-xs">
           <h4 className="flex items-center gap-2 text-xs font-bold text-amber-900">
             <AlertTriangle className="h-4 w-4 text-amber-600" />
-            무판정 출하 사건 ({incidents.filter((i) => i.status === "OPEN").length}건 미해소 / 전체 {incidents.length}건)
+            무판정 출하 사건 (
+            {
+              incidents.filter(
+                (i) =>
+                  (!i.incidentType || i.incidentType === "UNRELEASED_SHIPMENT") &&
+                  i.status === "OPEN"
+              ).length
+            }
+            건 미해소 / 전체{" "}
+            {
+              incidents.filter(
+                (i) => !i.incidentType || i.incidentType === "UNRELEASED_SHIPMENT"
+              ).length
+            }
+            건)
           </h4>
           <div className="mt-2 space-y-2">
-            {incidents.map((inc) => (
+            {incidents
+              .filter((i) => !i.incidentType || i.incidentType === "UNRELEASED_SHIPMENT")
+              .map((inc) => (
               <div
                 key={inc.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
@@ -559,7 +576,11 @@ export function MarketReleaseWorkbench() {
                   <span className="font-mono font-bold">{inc.incidentCode}</span> ·{" "}
                   {inc.manufacturerCode} · {inc.itemCode} · LOT{" "}
                   <span className="font-mono">{inc.normalizedLotNo ?? inc.lotNoRaw ?? "-"}</span> ·{" "}
-                  {inc.customerName} ({inc.qty.toLocaleString()}EA, {inc.shipDate})
+                  {inc.customerName ?? "-"} (
+                  {inc.qty !== null && inc.qty !== undefined
+                    ? `${inc.qty.toLocaleString()}EA`
+                    : "-"}
+                  , {inc.shipDate ?? "-"})
                   <span className="ml-2 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold">
                     {inc.status}
                   </span>

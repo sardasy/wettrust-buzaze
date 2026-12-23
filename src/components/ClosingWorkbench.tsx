@@ -75,6 +75,8 @@ interface VendorItem {
   taxType: "TAXABLE" | "ZERO_RATED" | "EXEMPT";
   bankName: string | null;
   accountNo: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
 }
 
 interface ReconciliationRow {
@@ -211,6 +213,8 @@ export function ClosingWorkbench() {
     businessRegNo: "",
     ecountVendorCode: "",
     taxType: "TAXABLE" as "TAXABLE" | "ZERO_RATED" | "EXEMPT",
+    contactPhone: "",
+    contactEmail: "",
   });
 
   const loadPeriods = useCallback(async () => {
@@ -443,6 +447,8 @@ export function ClosingWorkbench() {
       businessRegNo: "",
       ecountVendorCode: "",
       taxType: "TAXABLE",
+      contactPhone: "",
+      contactEmail: "",
     });
     await loadVendors();
     setMessage({
@@ -661,7 +667,11 @@ export function ClosingWorkbench() {
       {activeNav === "logi-shipments" && <ShipmentReportPanel />}
       {activeNav === "logi-stock-diff" && (
         <div className="space-y-6">
-          <MonthlyStockReconPanel />
+          <MonthlyStockReconPanel
+            defaultYearMonth={
+              detail?.yearMonth ?? periods.find((p) => p.id === selectedId)?.yearMonth
+            }
+          />
           <StockDiffView />
         </div>
       )}
@@ -681,7 +691,7 @@ export function ClosingWorkbench() {
           title="수출관리 · 패킹리스트 (Packing List)"
           priority="우선순위 7단계 (높음)"
           sourceSystem="M7 BOM (카톤 입수 · 팔레트 기준)"
-          description="이미 등록된 96종 BOM의 카톤당 포장·제품 수량 및 팔레트 기준을 활용해 Packing List를 자동 산출합니다."
+          description="등록된 BOM 마스터의 카톤당 포장·제품 수량 및 팔레트 기준을 활용해 Packing List를 자동 산출합니다."
           nextStep="수출 패킹리스트 양식을 공유해 주시면 BOM 마스터와 즉시 연동합니다."
         />
       )}
@@ -1175,6 +1185,7 @@ export function ClosingWorkbench() {
                   <th className="px-4 py-3 text-left">법인/상호</th>
                   <th className="px-4 py-3 text-left">사업자번호</th>
                   <th className="px-4 py-3 text-left">ECOUNT 코드</th>
+                  <th className="px-4 py-3 text-left">연락처 (전화 / 이메일)</th>
                   <th className="px-4 py-3 text-center">과세구분</th>
                   <th className="px-4 py-3 text-center">관리</th>
                 </tr>
@@ -1187,6 +1198,18 @@ export function ClosingWorkbench() {
                     <td className="px-4 py-2.5 tabular-nums text-slate-600">{v.businessRegNo}</td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-600">
                       {v.ecountVendorCode || <span className="text-rose-600">미입력</span>}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-slate-600">
+                      {v.contactPhone || v.contactEmail ? (
+                        <div>
+                          {v.contactPhone && <div>{v.contactPhone}</div>}
+                          {v.contactEmail && (
+                            <div className="text-[11px] text-slate-500">{v.contactEmail}</div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-amber-600">미등록</span>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-center text-xs">
                       {v.taxType === "ZERO_RATED" ? "영세율" : "과세"}
@@ -1202,6 +1225,8 @@ export function ClosingWorkbench() {
                             businessRegNo: v.businessRegNo,
                             ecountVendorCode: v.ecountVendorCode ?? "",
                             taxType: v.taxType,
+                            contactPhone: v.contactPhone ?? "",
+                            contactEmail: v.contactEmail ?? "",
                           });
                         }}
                         className="rounded border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -1267,6 +1292,29 @@ export function ClosingWorkbench() {
                   value={newVendor.legalName}
                   onChange={(e) => setNewVendor((v) => ({ ...v, legalName: e.target.value }))}
                   placeholder="예: 주식회사 좋은상자"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">전화번호</label>
+                <input
+                  value={newVendor.contactPhone}
+                  onChange={(e) =>
+                    setNewVendor((v) => ({ ...v, contactPhone: e.target.value }))
+                  }
+                  placeholder="예: 010-2094-7622"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">이메일</label>
+                <input
+                  type="email"
+                  value={newVendor.contactEmail}
+                  onChange={(e) =>
+                    setNewVendor((v) => ({ ...v, contactEmail: e.target.value }))
+                  }
+                  placeholder="예: contact@vendor.co.kr"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

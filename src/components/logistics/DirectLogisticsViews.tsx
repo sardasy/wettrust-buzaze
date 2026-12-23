@@ -796,12 +796,17 @@ interface ReconBatchView {
   }[];
 }
 
-export function MonthlyStockReconPanel() {
+export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?: string }) {
   useEnsureM7Session();
   const [batches, setBatches] = useState<ReconBatchView[]>([]);
   const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
-  const [yearMonth, setYearMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [yearMonth, setYearMonth] = useState(
+    () => defaultYearMonth || new Date().toISOString().slice(0, 7)
+  );
+  useEffect(() => {
+    if (defaultYearMonth) setYearMonth(defaultYearMonth);
+  }, [defaultYearMonth]);
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 

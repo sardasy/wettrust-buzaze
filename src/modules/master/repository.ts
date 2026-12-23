@@ -17,6 +17,8 @@ export interface UpsertVendorInput {
   bankName?: string | null;
   accountNo?: string | null;
   accountHolder?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
 }
 
 export interface UpsertItemInput {
@@ -78,6 +80,8 @@ export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
         bankName: input.bankName ?? null,
         accountNo: input.accountNo ?? null,
         accountHolder: input.accountHolder ?? null,
+        contactPhone: input.contactPhone?.trim() || null,
+        contactEmail: input.contactEmail?.trim() || null,
       },
     });
   } catch (e) {
@@ -126,6 +130,12 @@ export async function updateVendor(
         ? { ecountVendorCode: input.ecountVendorCode?.trim() || null }
         : {}),
       ...(input.taxType !== undefined ? { taxType: input.taxType } : {}),
+      ...(input.contactPhone !== undefined
+        ? { contactPhone: input.contactPhone?.trim() || null }
+        : {}),
+      ...(input.contactEmail !== undefined
+        ? { contactEmail: input.contactEmail?.trim() || null }
+        : {}),
     },
   });
 }

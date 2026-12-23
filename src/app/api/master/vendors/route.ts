@@ -15,6 +15,8 @@ const vendorSchema = z.object({
   bankName: z.string().optional().nullable(),
   accountNo: z.string().optional().nullable(),
   accountHolder: z.string().optional().nullable(),
+  contactPhone: z.string().optional().nullable(),
+  contactEmail: z.string().optional().nullable(),
 });
 
 export async function GET() {
