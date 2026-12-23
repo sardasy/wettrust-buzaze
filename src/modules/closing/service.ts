@@ -267,6 +267,7 @@ export async function ingestInternalPurchaseExcel(params: {
     buffer: params.buffer,
     yearMonth: period?.yearMonth,
     sheetName: params.sheetName,
+    fileName: params.fileName,
   });
 
   const [vendors, items] = await Promise.all([listVendors(), listItems()]);

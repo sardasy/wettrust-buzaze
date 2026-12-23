@@ -70,10 +70,71 @@ const HEADER_ALIASES = {
 
 type FieldKey = keyof typeof HEADER_ALIASES;
 
+const OWN_COMPANY_RE = /웨트러스트|wettrust/i;
+const SUMMARY_ROW_RE =
+  /소계$|금액\s*합계|TOTAL\s*금액합계|^합계$|^총합계$|^총계$|총\s*수량\s*:|공급가액\s*:.*합계\s*:/i;
+
+function detectSupplierFromHeaderOrMeta(
+  ws: ExcelJS.Worksheet,
+  headerRow: number,
+  fileName?: string
+): string | null {
+  // 1) Header rows above table: explicit 공급자/발행처/상호 label (excluding own company)
+  for (let r = 1; r < headerRow; r++) {
+    const row = ws.getRow(r);
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: false }, (c) => {
+      const s = cellStr(c);
+      if (s) cells.push(s);
+    });
+    for (let i = 0; i < cells.length; i++) {
+      const cur = cells[i];
+      const inline = cur.match(/^(?:공급자|공급처|발행처|업체명|상\s*호)\s*[:：]\s*(.+)$/);
+      if (inline && inline[1] && !OWN_COMPANY_RE.test(inline[1])) {
+        return inline[1].trim();
+      }
+      if (/^(?:공급자|공급처|발행처|업체명|상\s*호)$/.test(cur) && cells[i + 1] && !OWN_COMPANY_RE.test(cells[i + 1])) {
+        return cells[i + 1].trim();
+      }
+    }
+    const line = cells.join(" ");
+    const titleMatch = line.match(/^([가-힣A-Za-z0-9()㈜.\s]{2,25}?)\s*(?:거래명세서|매입명세|매출명세|거래내역)/);
+    if (titleMatch && titleMatch[1] && !OWN_COMPANY_RE.test(titleMatch[1])) {
+      return titleMatch[1].trim();
+    }
+  }
+
+  // 2) Sheet name if not generic
+  const sn = ws.name.trim();
+  if (
+    sn &&
+    !/^(?:sheet\d*|거래내역|거래명세|매입|매출|세부|내역|\d+월)$/i.test(sn) &&
+    !OWN_COMPANY_RE.test(sn)
+  ) {
+    return sn;
+  }
+
+  // 3) File name prefix (e.g. "유림산업_2026-11_거래명세서.xlsx" -> "유림산업")
+  if (fileName) {
+    const base = fileName.replace(/\.[^.]+$/, "").trim();
+    const cleaned = base
+      .replace(/^\d{4}[-_.]?\d{0,2}[-_.]?\d{0,2}\s*[-_]?\s*/, "")
+      .replace(/\s*[-_]\s*(?:\d{4}|\d{1,2}월|거래명세서|매입|매출|내역|명세서|확정).*$/i, "")
+      .replace(/\s*(?:거래명세서|매입명세서|매출명세서|거래내역).*$/i, "")
+      .trim();
+    if (cleaned && cleaned.length >= 2 && !OWN_COMPANY_RE.test(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  return null;
+}
+
 export async function parseInternalPurchaseExcel(params: {
   buffer: Buffer | Uint8Array;
   yearMonth?: string;
   sheetName?: string;
+  fileName?: string;
 }): Promise<{ sheetName: string; rows: ParsedInternalLine[] }> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(params.buffer) as unknown as ExcelJS.Buffer);
@@ -156,6 +217,8 @@ export async function parseInternalPurchaseExcel(params: {
     );
   }
 
+  const fallbackSupplier = detectSupplierFromHeaderOrMeta(sheet, headerRow, params.fileName);
+
   const rows: ParsedInternalLine[] = [];
   let lastVendor = "";
   let lastCategory = "부자재";
@@ -166,15 +229,20 @@ export async function parseInternalPurchaseExcel(params: {
     const rawVendor = cellStr(row.getCell(colMap.get("vendor")!));
     const itemName = cellStr(row.getCell(colMap.get("itemName")!));
 
-    if (/소계$|금액\s*합계|TOTAL\s*금액합계|^합계$/i.test(rawVendor)) {
+    if (SUMMARY_ROW_RE.test(rawVendor) || SUMMARY_ROW_RE.test(itemName)) {
       continue;
     }
     if (!rawVendor && !itemName) continue;
     if (!itemName) continue;
 
-    const vendorName = rawVendor || lastVendor;
-    if (rawVendor) {
-      lastVendor = rawVendor;
+    // 공급받는 자(당사: 웨트러스트)가 거래처 열에 들어 있는 업체 발행 명세서인 경우 실제 공급자로 치환
+    const resolvedRawVendor =
+      rawVendor && OWN_COMPANY_RE.test(rawVendor) && fallbackSupplier
+        ? fallbackSupplier
+        : rawVendor;
+    const vendorName = resolvedRawVendor || lastVendor;
+    if (resolvedRawVendor) {
+      lastVendor = resolvedRawVendor;
     }
 
     const catCol = colMap.get("category");
