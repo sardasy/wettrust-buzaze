@@ -86,10 +86,9 @@ export function computeSalesPackMetrics(params: {
   else if (pcsPerEa === 12) eaPerCt = 48;
   else if (params.bomBaseQty && params.bomBaseQty > 0) eaPerCt = params.bomBaseQty;
 
+  // 실제 ECOUNT 판매입력 X열(CT=금액1)은 '정수 최대 15자리, 소수 최대 0자리' 규칙이므로 정수로 산출
   const ct =
-    eaPerCt && eaPerCt > 0
-      ? Math.round((params.qty / eaPerCt) * 1000) / 1000
-      : null;
+    eaPerCt && eaPerCt > 0 ? Math.round(params.qty / eaPerCt) : null;
   const pcs =
     pcsPerEa && pcsPerEa > 0 ? Math.round(params.qty * pcsPerEa) : null;
 
