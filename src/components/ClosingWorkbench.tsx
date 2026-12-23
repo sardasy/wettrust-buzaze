@@ -329,6 +329,18 @@ export function ClosingWorkbench() {
     loadOverdue(overdueRefDate);
   }, [overdueRefDate, loadOverdue]);
 
+  // 탭 전환 시 부자재 발주 대장 및 미입고 현황을 최신 DB 상태로 즉시 재조회
+  useEffect(() => {
+    if (activeNav === "purch-orders") {
+      loadOrders();
+      loadVendors();
+    } else if (activeNav === "purch-unreceived") {
+      loadOrders();
+      loadOverdue(overdueRefDate);
+      loadExceptionReceipts();
+    }
+  }, [activeNav, loadOrders, loadVendors, loadOverdue, overdueRefDate, loadExceptionReceipts]);
+
   useEffect(() => {
     if (selectedId) {
       loadDetail(selectedId);

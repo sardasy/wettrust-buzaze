@@ -418,6 +418,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [preview, setPreview] = useState<RequirementPreview | null>(null);
   const [stockWarehouse, setStockWarehouse] = useState("");
   const [mrpSelected, setMrpSelected] = useState<Set<string>>(() => new Set());
+  const [mrpNotice, setMrpNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [vendorPick, setVendorPick] = useState<Record<string, string>>({});
   const [pendingBomTransition, setPendingBomTransition] = useState<{
     file: File;
@@ -912,19 +913,23 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         exportErrorReason = errBody?.error ? ` (${errBody.error})` : "";
       }
 
-      onNotify({
-        type: downloaded ? "ok" : "err",
+      const msg = {
+        type: (downloaded ? "ok" : "err") as "ok" | "err",
         text:
           `부자재 발주 ${orders.length}건 생성 (${orders.map((o) => `${o.poNumber}·${o.vendorName} ${o.lineCount}행`).join(", ")})` +
           (downloaded
             ? " — ECOUNT 발주서(23열) 다운로드 완료. 구매관리 > 부자재 발주에서 확인하세요."
             : ` — 발주는 생성됐지만 ECOUNT 엑셀 다운로드는 실패했습니다${exportErrorReason}. 구매관리 > 부자재 발주에서 다시 내려받으세요.`),
-      });
+      };
+      setMrpNotice(msg);
+      onNotify(msg);
       setMrpSelected(new Set());
       setVendorPick({});
       await loadOverview();
     } catch (e) {
-      onNotify({ type: "err", text: e instanceof Error ? e.message : "부자재 발주 전환 오류" });
+      const errMsg = { type: "err" as const, text: e instanceof Error ? e.message : "부자재 발주 전환 오류" };
+      setMrpNotice(errMsg);
+      onNotify(errMsg);
     } finally {
       setLoading(false);
     }
@@ -2452,6 +2457,17 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 </button>
               </div>
             </div>
+            {mrpNotice && (
+              <div
+                className={`border-b px-4 py-2 text-xs font-medium ${
+                  mrpNotice.type === "ok"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    : "border-rose-200 bg-rose-50 text-rose-900"
+                }`}
+              >
+                {mrpNotice.text}
+              </div>
+            )}
             {draftLineCount > 0 && (
               <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-900">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
