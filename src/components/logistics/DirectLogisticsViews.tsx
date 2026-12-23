@@ -424,6 +424,19 @@ export function ShipmentReportPanel() {
   const [loading, setLoading] = useState(false);
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (Object.keys(priceInputs).length === 0) return;
+    try {
+      window.sessionStorage.setItem(
+        "wettrust_shipment_unit_prices_v1",
+        JSON.stringify(priceInputs)
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [priceInputs]);
+
   const load = useCallback(async () => {
     const res = await fetch("/api/m7/shipments", { cache: "no-store" });
     if (!res.ok) return;
@@ -432,17 +445,26 @@ export function ShipmentReportPanel() {
     setBatches(nextBatches);
     setMfrs(j.manufacturers ?? []);
     if (j.manufacturers?.length) setMfrCode((p) => p || j.manufacturers[0].code);
+    let stored: Record<string, string> = {};
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.sessionStorage.getItem("wettrust_shipment_unit_prices_v1");
+        if (raw) stored = JSON.parse(raw) as Record<string, string>;
+      } catch {
+        stored = {};
+      }
+    }
     setPriceInputs((prev) => {
-      const next = { ...prev };
+      const next = { ...stored, ...prev };
       for (const b of nextBatches) {
         for (const l of b.lines) {
           if (!l.ecountItemCode) continue;
           const key = `${b.id}:${l.ecountItemCode}`;
-          if (!(key in next)) {
+          if (!(key in next) || next[key] === "") {
             next[key] =
               l.defaultUnitPrice != null && l.defaultUnitPrice > 0
                 ? String(Math.round(l.defaultUnitPrice))
-                : "";
+                : next[key] ?? "";
           }
         }
       }
