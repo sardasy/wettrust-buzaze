@@ -1328,6 +1328,7 @@ model Lot {
   exportLines        ShipmentExportLine[]
   incidents          UnreleasedShipmentIncident[]
   recallRuns         RecallRun[]
+  actualRecallCases  ActualRecallCase[]
 
   @@unique([manufacturerCode, itemCode, normalizedLotNo])
   @@index([normalizedLotNo])
@@ -1386,30 +1387,48 @@ model ReleaseNotice {
 }
 
 model UnreleasedShipmentIncident {
-  id               String                   @id @default(cuid())
-  incidentCode     String                   @unique
-  incidentType     String                   @default("UNRELEASED_SHIPMENT")
-  shipmentLineId   String?                  @unique
-  lotId            String?
-  lotNoRaw         String?
-  manufacturerCode String
-  itemCode         String
-  customerName     String?
-  qty              Decimal?                 @db.Decimal(18, 3)
-  shipDate         DateTime?                @db.Date
-  releasedAt       DateTime?
-  sameDayRelease   Boolean                  @default(false)
-  description      String?
-  status           UnreleasedIncidentStatus @default(OPEN)
-  resolutionNote   String?
-  resolvedBy       String?
-  resolvedAt       DateTime?
-  createdAt        DateTime                 @default(now())
-  shipmentLine     ShipmentLine?            @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
-  lot              Lot?                     @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  id                    String                   @id @default(cuid())
+  incidentCode          String                   @unique
+  incidentType          String                   @default("UNRELEASED_SHIPMENT")
+  shipmentLineId        String?                  @unique
+  lotId                 String?
+  lotNoRaw              String?
+  manufacturerCode      String
+  itemCode              String
+  customerName          String?
+  qty                   Decimal?                 @db.Decimal(18, 3)
+  shipDate              DateTime?                @db.Date
+  releasedAt            DateTime?
+  sameDayRelease        Boolean                  @default(false)
+  description           String?
+  // WP-08A 출하 게이트 해소 전용 상태 (WP-09 2차 조사 상태와 분리 보존)
+  status                UnreleasedIncidentStatus @default(OPEN)
+  resolutionNote        String?
+  resolvedBy            String?
+  resolvedAt            DateTime?
+  // WP-09 2차: 품질사건 조사·조치·종결·재개
+  occurredOn            DateTime?                @db.Date
+  receivedBy            String?
+  sourceDocRef          String?
+  investigationStatus   String                   @default("RECEIVED")
+  impactScopeSummary    String?
+  investigationSummary  String?
+  actionSummary         String?
+  unresolvedDisposition String?
+  closedBy              String?
+  closedAt              DateTime?
+  closureReason         String?
+  createdAt             DateTime                 @default(now())
+  shipmentLine          ShipmentLine?            @relation(fields: [shipmentLineId], references: [id], onDelete: Restrict)
+  lot                   Lot?                     @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  events                QualityIncidentEvent[]
+  actualRecallCases     ActualRecallCase[]
+  mfdsReviews           MfdsReportReview[]
+  mfdsSnapshots         MfdsReportSnapshot[]
 
   @@index([status, createdAt])
   @@index([lotId, incidentType])
+  @@index([investigationStatus, createdAt])
 }
 
 model ShipmentExportLog {
@@ -1533,6 +1552,7 @@ model RecallRun {
   createdAt                DateTime           @default(now())
   lot                      Lot                @relation(fields: [lotId], references: [id], onDelete: Restrict)
   targets                  RecallTargetLine[]
+  derivedActualRecalls     ActualRecallCase[] @relation("SourceMockRecallRun")
 
   @@index([lotId, createdAt])
   @@index([recallType, createdAt])
@@ -1568,4 +1588,206 @@ model ShipmentBatchSplitLog {
   splitAt            DateTime @default(now())
 
   @@index([sourceBatchId])
+}
+
+// ============================================================================
+// WP-09 2차: 품질사건 감사 이력 · 실제 회수 진행 추적 · 식약처 보고 근거/버전/제출
+// ============================================================================
+
+model QualityIncidentEvent {
+  id           String                     @id @default(cuid())
+  incidentId   String
+  eventType    String
+  fromStatus   String?
+  toStatus     String?
+  title        String
+  content      String
+  assignee     String?
+  dueDate      String?
+  evidenceRef  String?
+  metadataJson Json?
+  recordedBy   String
+  recordedAt   DateTime                   @default(now())
+  incident     UnreleasedShipmentIncident @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+
+  @@index([incidentId, recordedAt])
+}
+
+model ActualRecallCase {
+  id                       String                     @id @default(cuid())
+  recallNo                 String                     @unique
+  idempotencyKey           String?                    @unique
+  incidentId               String
+  sourceMockRunId          String?
+  lotId                    String
+  manufacturerCode         String
+  itemCode                 String
+  normalizedLotNo          String
+  initiatedOn              String
+  scopeAsOfDate            String
+  initialScopeSnapshotJson Json
+  status                   String                     @default("OPEN")
+  fullyRecovered           Boolean                    @default(false)
+  initiationReason         String
+  initiatedBy              String
+  initiatedAt              DateTime                   @default(now())
+  closedBy                 String?
+  closedAt                 DateTime?
+  closureReason            String?
+  unrecoveredDisposition   String?
+  incident                 UnreleasedShipmentIncident @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  sourceMockRun            RecallRun?                 @relation("SourceMockRecallRun", fields: [sourceMockRunId], references: [id], onDelete: Restrict)
+  lot                      Lot                        @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  customers                ActualRecallCustomer[]
+  events                   ActualRecallEvent[]
+  receipts                 ActualRecallReceipt[]
+  scopeChanges             ActualRecallScopeChange[]
+  mfdsReviews              MfdsReportReview[]
+  mfdsSnapshots            MfdsReportSnapshot[]
+
+  @@index([incidentId, initiatedAt])
+  @@index([lotId, initiatedAt])
+}
+
+model ActualRecallCustomer {
+  id                  String                @id @default(cuid())
+  recallCaseId        String
+  customerCode        String?
+  customerName        String
+  unit                String                @default("EA")
+  shippedQty          Decimal               @db.Decimal(18, 3)
+  sourceLinesJson     Json                  @default("[]")
+  confirmedTargetQty  Decimal?              @db.Decimal(18, 3)
+  manualReturnRef     String?
+  manualReturnQtyNote String?
+  contactable         Boolean               @default(false)
+  contactStatus       String                @default("UNREGISTERED")
+  contactSummary      String?
+  progressStatus      String                @default("WAITING_CONTACT")
+  unrecoveredReason   String?
+  followUpNote        String?
+  active              Boolean               @default(true)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  recallCase          ActualRecallCase      @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+  events              ActualRecallEvent[]
+  receipts            ActualRecallReceipt[]
+
+  @@index([recallCaseId, active])
+}
+
+model ActualRecallEvent {
+  id               String                @id @default(cuid())
+  recallCaseId     String
+  customerTargetId String?
+  eventType        String
+  contactChannel   String?
+  contactResult    String?
+  confirmedQty     Decimal?              @db.Decimal(18, 3)
+  note             String
+  evidenceRef      String?
+  recordedBy       String
+  recordedAt       DateTime              @default(now())
+  recallCase       ActualRecallCase      @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+  customerTarget   ActualRecallCustomer? @relation(fields: [customerTargetId], references: [id], onDelete: Restrict)
+
+  @@index([recallCaseId, recordedAt])
+  @@index([customerTargetId, recordedAt])
+}
+
+model ActualRecallReceipt {
+  id                   String                @id @default(cuid())
+  recallCaseId         String
+  customerTargetId     String?
+  idempotencyKey       String                @unique
+  receivedOn           String
+  customerCode         String?
+  customerName         String
+  itemCode             String
+  normalizedLotNo      String
+  qty                  Decimal               @db.Decimal(18, 3)
+  unit                 String                @default("EA")
+  warehouseName        String
+  sourceShipmentLineId String?
+  evidenceRef          String?
+  isException          Boolean               @default(false)
+  exceptionReason      String?
+  correctionOfId       String?
+  note                 String?
+  recordedBy           String
+  recordedAt           DateTime              @default(now())
+  recallCase           ActualRecallCase      @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+  customerTarget       ActualRecallCustomer? @relation(fields: [customerTargetId], references: [id], onDelete: Restrict)
+
+  @@index([recallCaseId, receivedOn])
+  @@index([customerTargetId, receivedOn])
+}
+
+model ActualRecallScopeChange {
+  id                   String           @id @default(cuid())
+  recallCaseId         String
+  changeType           String
+  reason               String
+  beforeSummaryJson    Json
+  afterSummaryJson     Json
+  addedSourceLinesJson Json             @default("[]")
+  changedBy            String
+  changedAt            DateTime         @default(now())
+  recallCase           ActualRecallCase @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+
+  @@index([recallCaseId, changedAt])
+}
+
+model MfdsReportReview {
+  id              String                     @id @default(cuid())
+  incidentId      String
+  recallCaseId    String?
+  determination   String                     @default("NEEDS_REVIEW")
+  productCategory String?
+  formReference   String?
+  dueDate         String?
+  dueDateBasis    String?
+  rationale       String
+  reviewedBy      String
+  reviewedAt      DateTime                   @default(now())
+  incident        UnreleasedShipmentIncident @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  recallCase      ActualRecallCase?          @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+
+  @@index([incidentId, reviewedAt])
+}
+
+model MfdsReportSnapshot {
+  id           String                     @id @default(cuid())
+  incidentId   String
+  recallCaseId String?
+  versionNo    Int
+  reportKind   String                     @default("INTERNAL_REVIEW")
+  status       String                     @default("CONFIRMED")
+  asOfAt       DateTime
+  snapshotHash String
+  payloadJson  Json
+  note         String?
+  createdBy    String
+  createdAt    DateTime                   @default(now())
+  incident     UnreleasedShipmentIncident @relation(fields: [incidentId], references: [id], onDelete: Restrict)
+  recallCase   ActualRecallCase?          @relation(fields: [recallCaseId], references: [id], onDelete: Restrict)
+  submissions  MfdsSubmissionRecord[]
+
+  @@unique([incidentId, versionNo])
+  @@index([incidentId, createdAt])
+}
+
+model MfdsSubmissionRecord {
+  id          String             @id @default(cuid())
+  snapshotId  String
+  submittedOn String
+  submittedBy String
+  receiptNo   String
+  evidenceRef String
+  note        String?
+  recordedBy  String
+  recordedAt  DateTime           @default(now())
+  snapshot    MfdsReportSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+
+  @@index([snapshotId, recordedAt])
 }

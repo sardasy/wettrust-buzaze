@@ -113,4 +113,33 @@ BEGIN
     CREATE TRIGGER recall_target_line_append_only BEFORE UPDATE OR DELETE ON "RecallTargetLine"
       FOR EACH ROW EXECUTE FUNCTION append_only();
   END IF;
+  -- WP-09 2차: 품질사건 이력 · 실제 회수 이력/입고/범위변경 · 식약처 보고 검토/확정본/제출 증빙 불변성
+  IF to_regclass('"QualityIncidentEvent"') IS NOT NULL THEN
+    CREATE TRIGGER quality_incident_event_append_only BEFORE UPDATE OR DELETE ON "QualityIncidentEvent"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ActualRecallEvent"') IS NOT NULL THEN
+    CREATE TRIGGER actual_recall_event_append_only BEFORE UPDATE OR DELETE ON "ActualRecallEvent"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ActualRecallReceipt"') IS NOT NULL THEN
+    CREATE TRIGGER actual_recall_receipt_append_only BEFORE UPDATE OR DELETE ON "ActualRecallReceipt"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"ActualRecallScopeChange"') IS NOT NULL THEN
+    CREATE TRIGGER actual_recall_scope_change_append_only BEFORE UPDATE OR DELETE ON "ActualRecallScopeChange"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"MfdsReportReview"') IS NOT NULL THEN
+    CREATE TRIGGER mfds_report_review_append_only BEFORE UPDATE OR DELETE ON "MfdsReportReview"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"MfdsReportSnapshot"') IS NOT NULL THEN
+    CREATE TRIGGER mfds_report_snapshot_append_only BEFORE UPDATE OR DELETE ON "MfdsReportSnapshot"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
+  IF to_regclass('"MfdsSubmissionRecord"') IS NOT NULL THEN
+    CREATE TRIGGER mfds_submission_record_append_only BEFORE UPDATE OR DELETE ON "MfdsSubmissionRecord"
+      FOR EACH ROW EXECUTE FUNCTION append_only();
+  END IF;
 END $$;

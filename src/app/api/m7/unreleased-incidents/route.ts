@@ -2,7 +2,28 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
-import { isQualityIncidentType } from "@/modules/m7/quality-incident";
+import {
+  isInvestigationStatus,
+  isQualityIncidentType,
+} from "@/modules/m7/quality-incident";
+
+function parseIsoDateStrict(value: string): Date | null {
+  const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return dt;
+}
 
 export async function GET(req: Request) {
   const user = await requireM7User(req);
@@ -11,6 +32,7 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const status = url.searchParams.get("status")?.trim();
+    const investigationStatus = url.searchParams.get("investigationStatus")?.trim().toUpperCase() || "";
     const lotId = url.searchParams.get("lotId")?.trim() || "";
     const incidentType = url.searchParams.get("incidentType")?.trim().toUpperCase() || "";
 
@@ -22,12 +44,15 @@ export async function GET(req: Request) {
         status === "RESOLVED_EXCEPTION"
           ? { status }
           : {}),
+        ...(investigationStatus && isInvestigationStatus(investigationStatus)
+          ? { investigationStatus }
+          : {}),
         ...(lotId ? { lotId } : {}),
         ...(incidentType && isQualityIncidentType(incidentType)
           ? { incidentType }
           : {}),
       },
-      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      orderBy: [{ createdAt: "desc" }],
       take: 100,
       include: {
         lot: {
@@ -37,6 +62,33 @@ export async function GET(req: Request) {
         },
         shipmentLine: {
           select: { batchId: true, lineNo: true, orderNo: true },
+        },
+        events: {
+          orderBy: [{ recordedAt: "asc" }, { id: "asc" }],
+        },
+        actualRecallCases: {
+          orderBy: { initiatedAt: "desc" },
+          select: {
+            id: true,
+            recallNo: true,
+            status: true,
+            fullyRecovered: true,
+            initiatedOn: true,
+          },
+        },
+        mfdsReviews: {
+          orderBy: { reviewedAt: "desc" },
+          take: 1,
+        },
+        mfdsSnapshots: {
+          orderBy: { versionNo: "desc" },
+          select: {
+            id: true,
+            versionNo: true,
+            reportKind: true,
+            createdAt: true,
+            submissions: { select: { id: true, receiptNo: true, submittedOn: true } },
+          },
         },
       },
     });
@@ -62,11 +114,48 @@ export async function GET(req: Request) {
         sameDayRelease: i.sameDayRelease,
         description: i.description,
         latestDecision: i.lot?.decisions[0]?.decision ?? null,
+        // WP-08A 출하 게이트 해소 상태 (보존)
         status: i.status,
         resolutionNote: i.resolutionNote,
         resolvedBy: i.resolvedBy,
         resolvedAt: i.resolvedAt?.toISOString() ?? null,
+        // WP-09 2차 품질사건 조사·조치·종결 상태
+        occurredOn: i.occurredOn ? i.occurredOn.toISOString().slice(0, 10) : null,
+        receivedBy: i.receivedBy,
+        sourceDocRef: i.sourceDocRef,
+        investigationStatus: i.investigationStatus,
+        impactScopeSummary: i.impactScopeSummary,
+        investigationSummary: i.investigationSummary,
+        actionSummary: i.actionSummary,
+        unresolvedDisposition: i.unresolvedDisposition,
+        closedBy: i.closedBy,
+        closedAt: i.closedAt?.toISOString() ?? null,
+        closureReason: i.closureReason,
         createdAt: i.createdAt.toISOString(),
+        events: i.events.map((e) => ({
+          id: e.id,
+          eventType: e.eventType,
+          fromStatus: e.fromStatus,
+          toStatus: e.toStatus,
+          title: e.title,
+          content: e.content,
+          assignee: e.assignee,
+          dueDate: e.dueDate,
+          evidenceRef: e.evidenceRef,
+          recordedBy: e.recordedBy,
+          recordedAt: e.recordedAt.toISOString(),
+        })),
+        actualRecallCases: i.actualRecallCases,
+        latestMfdsReview: i.mfdsReviews[0]
+          ? {
+              determination: i.mfdsReviews[0].determination,
+              dueDate: i.mfdsReviews[0].dueDate,
+              reviewedBy: i.mfdsReviews[0].reviewedBy,
+              reviewedAt: i.mfdsReviews[0].reviewedAt.toISOString(),
+            }
+          : null,
+        mfdsSnapshotCount: i.mfdsSnapshots.length,
+        mfdsSubmittedCount: i.mfdsSnapshots.filter((s) => s.submissions.length > 0).length,
       })),
     });
   } catch (e) {
@@ -88,11 +177,15 @@ export async function POST(req: Request) {
       description?: string;
       customerName?: string | null;
       qty?: number | null;
+      occurredOn?: string | null;
+      sourceDocRef?: string | null;
     };
 
     const lotId = (body.lotId ?? "").trim();
     const incidentType = (body.incidentType ?? "QUALITY_DEFECT").trim().toUpperCase();
     const description = (body.description ?? "").trim();
+    const occurredOnStr = (body.occurredOn ?? "").trim();
+    const sourceDocRef = (body.sourceDocRef ?? "").trim() || null;
 
     if (!lotId || !description) {
       return NextResponse.json(
@@ -105,6 +198,16 @@ export async function POST(req: Request) {
         { code: "INVALID_INCIDENT_TYPE", message: `지원하지 않는 품질사건 유형입니다: ${incidentType}` },
         { status: 400 }
       );
+    }
+    let occurredOnDate: Date | null = null;
+    if (occurredOnStr) {
+      occurredOnDate = parseIsoDateStrict(occurredOnStr);
+      if (!occurredOnDate) {
+        return NextResponse.json(
+          { code: "INVALID_DATE", message: `발생일/인지일 형식이 올바르지 않습니다(${occurredOnStr}).` },
+          { status: 400 }
+        );
+      }
     }
 
     const lot = await prisma.lot.findUnique({ where: { id: lotId } });
@@ -123,22 +226,44 @@ export async function POST(req: Request) {
       .toUpperCase();
     const incidentCode = `QI-${dateTag}-${suffix}`;
 
-    const created = await prisma.unreleasedShipmentIncident.create({
-      data: {
-        incidentCode,
-        incidentType,
-        lotId: lot.id,
-        lotNoRaw: lot.normalizedLotNo,
-        manufacturerCode: lot.manufacturerCode,
-        itemCode: lot.itemCode,
-        customerName: body.customerName?.trim() || null,
-        qty:
-          body.qty !== undefined && body.qty !== null && Number.isFinite(Number(body.qty))
-            ? String(body.qty)
-            : null,
-        description,
-        status: "OPEN",
-      },
+    const created = await prisma.$transaction(async (tx) => {
+      const inc = await tx.unreleasedShipmentIncident.create({
+        data: {
+          incidentCode,
+          incidentType,
+          lotId: lot.id,
+          lotNoRaw: lot.normalizedLotNo,
+          manufacturerCode: lot.manufacturerCode,
+          itemCode: lot.itemCode,
+          customerName: body.customerName?.trim() || null,
+          qty:
+            body.qty !== undefined && body.qty !== null && Number.isFinite(Number(body.qty))
+              ? String(body.qty)
+              : null,
+          description,
+          status: "OPEN",
+          occurredOn: occurredOnDate,
+          receivedBy: user,
+          sourceDocRef,
+          investigationStatus: "RECEIVED",
+        },
+      });
+      await tx.qualityIncidentEvent.create({
+        data: {
+          incidentId: inc.id,
+          eventType: "RECEIVED",
+          fromStatus: null,
+          toStatus: "RECEIVED",
+          title: `사건 접수 (${incidentType})`,
+          content: description,
+          evidenceRef: sourceDocRef,
+          recordedBy: user,
+        },
+      });
+      return tx.unreleasedShipmentIncident.findUniqueOrThrow({
+        where: { id: inc.id },
+        include: { events: { orderBy: { recordedAt: "asc" } } },
+      });
     });
 
     return NextResponse.json(
@@ -147,9 +272,15 @@ export async function POST(req: Request) {
           ...created,
           qty: created.qty !== null ? Number(created.qty) : null,
           shipDate: created.shipDate ? created.shipDate.toISOString().slice(0, 10) : null,
+          occurredOn: created.occurredOn ? created.occurredOn.toISOString().slice(0, 10) : null,
           releasedAt: created.releasedAt?.toISOString() ?? null,
           resolvedAt: created.resolvedAt?.toISOString() ?? null,
+          closedAt: created.closedAt?.toISOString() ?? null,
           createdAt: created.createdAt.toISOString(),
+          events: created.events.map((e) => ({
+            ...e,
+            recordedAt: e.recordedAt.toISOString(),
+          })),
         },
         recordedBy: user,
       },

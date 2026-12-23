@@ -10,6 +10,7 @@ import {
   Save,
   ShieldAlert,
 } from "lucide-react";
+import { Wp09Phase2Workbench } from "./Wp09Phase2Workbench";
 
 interface LotOption {
   id: string;
@@ -578,6 +579,8 @@ export function RecallWorkbench() {
           </div>
         ))}
       </div>
+
+      <Wp09Phase2Workbench />
     </div>
   );
 }

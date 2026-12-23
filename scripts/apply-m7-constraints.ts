@@ -42,6 +42,13 @@ async function main() {
       DROP TRIGGER IF EXISTS shipment_batch_split_log_append_only ON "ShipmentBatchSplitLog";
       DROP TRIGGER IF EXISTS recall_run_append_only ON "RecallRun";
       DROP TRIGGER IF EXISTS recall_target_line_append_only ON "RecallTargetLine";
+      DROP TRIGGER IF EXISTS quality_incident_event_append_only ON "QualityIncidentEvent";
+      DROP TRIGGER IF EXISTS actual_recall_event_append_only ON "ActualRecallEvent";
+      DROP TRIGGER IF EXISTS actual_recall_receipt_append_only ON "ActualRecallReceipt";
+      DROP TRIGGER IF EXISTS actual_recall_scope_change_append_only ON "ActualRecallScopeChange";
+      DROP TRIGGER IF EXISTS mfds_report_review_append_only ON "MfdsReportReview";
+      DROP TRIGGER IF EXISTS mfds_report_snapshot_append_only ON "MfdsReportSnapshot";
+      DROP TRIGGER IF EXISTS mfds_submission_record_append_only ON "MfdsSubmissionRecord";
       DROP FUNCTION IF EXISTS append_only();
 
       DROP TRIGGER IF EXISTS posting_append_only ON "ConsumptionPosting";
@@ -77,7 +84,14 @@ async function main() {
           'shipment_export_line_append_only',
           'shipment_batch_split_log_append_only',
           'recall_run_append_only',
-          'recall_target_line_append_only'
+          'recall_target_line_append_only',
+          'quality_incident_event_append_only',
+          'actual_recall_event_append_only',
+          'actual_recall_receipt_append_only',
+          'actual_recall_scope_change_append_only',
+          'mfds_report_review_append_only',
+          'mfds_report_snapshot_append_only',
+          'mfds_submission_record_append_only'
         )
       ORDER BY tgname;
     `);
@@ -93,9 +107,9 @@ async function main() {
     console.log(
       `[m7-constraints] Applied cleanly to public schema: ${triggers.length} triggers, ${indexes.length} partial unique indexes.`
     );
-    if (triggers.length !== 14 || indexes.length !== 3) {
+    if (triggers.length !== 21 || indexes.length !== 3) {
       throw new Error(
-        `Expected 14 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
+        `Expected 21 triggers and 3 partial unique indexes, got ${triggers.length} / ${indexes.length}`
       );
     }
   } catch (err) {

@@ -1,6 +1,16 @@
 export {
-  isQualityIncidentType,
-  QUALITY_INCIDENT_TYPE_LABELS,
   QUALITY_INCIDENT_TYPES,
+  QUALITY_INCIDENT_TYPE_LABELS,
+  INVESTIGATION_STATUSES,
+  INVESTIGATION_STATUS_LABELS,
+  QUALITY_INCIDENT_EVENT_TYPES,
+  isQualityIncidentType,
+  isInvestigationStatus,
+  isQualityIncidentEventType,
+  canTransitionInvestigationStatus,
+  validateIncidentClosure,
   type QualityIncidentType,
+  type InvestigationStatus,
+  type QualityIncidentEventType,
+  type IncidentClosureCheckInput,
 } from "./rules";
