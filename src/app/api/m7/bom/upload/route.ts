@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { BOM_HEADER, SHEET_BOM } from "@/modules/m7/bom/template";
+import { BOM_HEADER, SHEET_BOM, SHEET_MATERIALS } from "@/modules/m7/bom/template";
 import {
   BOM_TRANSITION_MODE_LABEL,
   findBomTransitionImpacts,
@@ -13,6 +13,12 @@ import {
   toM7Response,
   withM7Transaction,
 } from "@/modules/m7/planning-app/infra/runtime";
+
+const VENDOR_COL_NAMES = new Set(["부자재업체", "공급처", "공급업체", "업체명", "매입처", "제조사"]);
+
+function normVendorLabel(s: string): string {
+  return s.replace(/주식회사|\(주\)|㈜|\s+/g, "").toLowerCase();
+}
 
 // POST /api/m7/bom/upload (multipart: file, optional transitionMode) -> 검증 통과 시 즉시 적용
 // 구자재 잔량이 남아 있는 BOM 전환 시 transitionMode 선택 필수 (409 BOM_TRANSITION_REQUIRED)
@@ -34,9 +40,24 @@ export async function POST(req: Request) {
     const bytes = new Uint8Array(await file.arrayBuffer());
 
     // Pre-check: detect removed old materials with remaining stock compared to current EFFECTIVE BOMs
+    // + extract optional sub-material vendor column (부자재업체/공급처/업체명/제조사) to sync Item.vendorId
     const impacts: BomOldMaterialImpact[] = [];
+    const vendorNameByMatCode = new Map<string, string>();
     try {
       const sheets = await readWorkbook(bytes);
+      for (const sheetName of [SHEET_MATERIALS, SHEET_BOM]) {
+        const s = sheets[sheetName];
+        if (!s) continue;
+        const mIdx = s.header.findIndex((h) => h.trim() === "자재 품번");
+        const vIdx = s.header.findIndex((h) => VENDOR_COL_NAMES.has(h.replace(/\s+/g, "")));
+        if (mIdx >= 0 && vIdx >= 0) {
+          for (const row of s.rows) {
+            const mat = String(row.cells[mIdx] ?? "").trim();
+            const ven = String(row.cells[vIdx] ?? "").trim();
+            if (mat && ven) vendorNameByMatCode.set(mat, ven);
+          }
+        }
+      }
       const bomSheet = sheets[SHEET_BOM];
       if (bomSheet) {
         const fgIdx = bomSheet.header.indexOf(BOM_HEADER[0]); // 완제품 품번
@@ -123,10 +144,36 @@ export async function POST(req: Request) {
         }
       }
 
+      // Sync optional BOM vendor column -> Item.vendorId (keeps BomLine clean per FF-07)
+      let vendorSyncedCount = 0;
+      if (vendorNameByMatCode.size > 0) {
+        const activeVendors = await tx.vendor.findMany({
+          where: { isActive: true },
+          select: { id: true, name: true, legalName: true, aliases: true },
+        });
+        for (const [matCode, rawVendor] of vendorNameByMatCode.entries()) {
+          const targetNorm = normVendorLabel(rawVendor);
+          if (!targetNorm) continue;
+          const matchedVendor = activeVendors.find(
+            (v) =>
+              normVendorLabel(v.name) === targetNorm ||
+              (v.legalName && normVendorLabel(v.legalName) === targetNorm) ||
+              v.aliases.some((a) => normVendorLabel(a) === targetNorm)
+          );
+          if (!matchedVendor) continue;
+          const res = await tx.item.updateMany({
+            where: { ecountCode: matCode, isActive: true },
+            data: { vendorId: matchedVendor.id },
+          });
+          vendorSyncedCount += res.count;
+        }
+      }
+
       return {
         ...uploaded,
         transitionMode,
         transitionImpacts: impacts,
+        vendorSyncedCount,
       };
     });
 

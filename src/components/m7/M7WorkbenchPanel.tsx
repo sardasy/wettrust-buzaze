@@ -2744,23 +2744,31 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                               발주 전환됨 · {l.adoptedPo.poNumber}
                             </span>
                           ) : Number(l.suggestedQty) <= 0 ? (
-                            <span className="text-[11px] text-slate-400">권고 없음</span>
+                            <span className="text-[11px] text-slate-500">
+                              {l.vendorName ? `${l.vendorName} · ` : ""}권고 없음
+                            </span>
                           ) : (
-                            <select
-                              value={vendorPick[l.materialItemCode] ?? l.vendorId ?? ""}
-                              onChange={(e) =>
-                                setVendorPick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))
-                              }
-                              aria-label={`${l.materialItemName ?? l.materialItemCode} 발주 업체`}
-                              className="w-36 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
-                            >
-                              <option value="">업체 선택 필요</option>
-                              {(data?.vendors ?? []).map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.name}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="flex items-center gap-1">
+                              <select
+                                value={vendorPick[l.materialItemCode] ?? l.vendorId ?? ""}
+                                onChange={(e) =>
+                                  setVendorPick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))
+                                }
+                                aria-label={`${l.materialItemName ?? l.materialItemCode} 발주 업체`}
+                                className={`w-36 rounded border bg-white px-1.5 py-0.5 text-[11px] ${
+                                  vendorPick[l.materialItemCode] || l.vendorId
+                                    ? "border-emerald-300 text-slate-800"
+                                    : "border-amber-400 bg-amber-50/40 text-amber-900"
+                                }`}
+                              >
+                                <option value="">업체 선택 필요</option>
+                                {(data?.vendors ?? []).map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
                           )}
                         </td>
                       </tr>
