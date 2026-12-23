@@ -84,6 +84,7 @@ export async function POST(
           qty: Number(r.qty),
           unit: r.unit,
           isException: r.isException,
+          correctionOfId: r.correctionOfId,
         }))
       );
 

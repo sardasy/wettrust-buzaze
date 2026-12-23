@@ -70,6 +70,30 @@ export async function POST(
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // 회수 건 행 잠금(FOR UPDATE) + 종결 상태 변경 차단
+      const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status FROM "ActualRecallCase" WHERE id = ${recallCaseId} FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        return {
+          error: NextResponse.json(
+            { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
+            { status: 404 }
+          ),
+        };
+      }
+      if (locked[0].status === "CLOSED") {
+        return {
+          error: NextResponse.json(
+            {
+              code: "RECALL_CASE_CLOSED",
+              message: "이미 종결된 실제 회수 건입니다. 종결 후 고객 대상량·진행 상태 변경은 재개 절차를 거쳐 기록하세요.",
+            },
+            { status: 409 }
+          ),
+        };
+      }
+
       const target = await tx.actualRecallCustomer.findFirst({
         where: { id: customerId, recallCaseId },
       });

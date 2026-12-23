@@ -69,6 +69,17 @@ export async function POST(
             ),
           };
         }
+        if (locked[0].status === "CLOSED") {
+          return {
+            error: NextResponse.json(
+              {
+                code: "RECALL_CASE_CLOSED",
+                message: "이미 종결된 실제 회수 건입니다. 종결 후 범위 변경은 재개 절차를 거쳐 기록하세요.",
+              },
+              { status: 409 }
+            ),
+          };
+        }
 
         // P1-5: 해당 회수 건 소속 활성 고객 대상인지 엄격 검증
         const target = await tx.actualRecallCustomer.findFirst({
@@ -96,6 +107,7 @@ export async function POST(
           qty: Number(r.qty),
           unit: r.unit,
           isException: r.isException,
+          correctionOfId: r.correctionOfId,
         }));
         const beforeSummary = computeActualRecallSummary(
           beforeCustomers.map((cu) => ({
@@ -191,14 +203,25 @@ export async function POST(
     }
 
     const addRes = await prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "ActualRecallCase" WHERE id = ${recallCaseId} FOR UPDATE
+      const locked = await tx.$queryRaw<{ id: string; status: string }[]>`
+        SELECT id, status FROM "ActualRecallCase" WHERE id = ${recallCaseId} FOR UPDATE
       `;
       if (locked.length === 0) {
         return {
           error: NextResponse.json(
             { code: "RECALL_CASE_NOT_FOUND", message: "실제 회수 건을 찾을 수 없습니다." },
             { status: 404 }
+          ),
+        };
+      }
+      if (locked[0].status === "CLOSED") {
+        return {
+          error: NextResponse.json(
+            {
+              code: "RECALL_CASE_CLOSED",
+              message: "이미 종결된 실제 회수 건입니다. 종결 후 범위 변경은 재개 절차를 거쳐 기록하세요.",
+            },
+            { status: 409 }
           ),
         };
       }

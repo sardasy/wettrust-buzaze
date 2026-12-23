@@ -56,6 +56,7 @@ export interface ActualRecallReceiptInput {
   qty: number;
   unit: string;
   isException: boolean;
+  correctionOfId?: string | null;
 }
 
 export interface ActualRecallCustomerInput {
@@ -122,6 +123,14 @@ export function computeActualRecallSummary(
   receipts: ActualRecallReceiptInput[]
 ): ActualRecallCaseSummary {
   const activeCustomers = customers.filter((c) => c.active);
+  const receiptById = new Map(receipts.map((r) => [r.id, r]));
+  const isExceptionBucket = (r: ActualRecallReceiptInput): boolean => {
+    if (r.correctionOfId) {
+      const orig = receiptById.get(r.correctionOfId);
+      if (orig) return orig.isException;
+    }
+    return r.isException;
+  };
   const receiptsByCustomer = new Map<string, ActualRecallReceiptInput[]>();
   const orphanReceipts: ActualRecallReceiptInput[] = [];
 
@@ -139,13 +148,13 @@ export function computeActualRecallSummary(
     const cReceipts = (receiptsByCustomer.get(c.id) ?? []).filter(
       (r) => r.unit.trim().toUpperCase() === c.unit.trim().toUpperCase()
     );
-    // P1-1: 예외 입고(isException=true)는 유효 회수 수량에서 제외하고 별도 exceptionReceiptQty로 집계
-    const validReceipts = cReceipts.filter((r) => !r.isException);
-    const exceptionReceipts = cReceipts.filter((r) => r.isException);
+    // P1-1 & 역분개 정합성: 예외 입고 및 예외 입고의 역분개는 exceptionReceiptQty로, 정상 입고 및 그 역분개는 effectiveRecoveredQty로 분류
+    const validReceipts = cReceipts.filter((r) => !isExceptionBucket(r));
+    const exceptionReceipts = cReceipts.filter((r) => isExceptionBucket(r));
 
     const effectiveRecoveredQty = round3(validReceipts.reduce((s, r) => s + r.qty, 0));
     const exceptionReceiptQty = round3(exceptionReceipts.reduce((s, r) => s + r.qty, 0));
-    const exceptionReceiptCount = exceptionReceipts.length;
+    const exceptionReceiptCount = exceptionReceipts.filter((r) => r.qty > 0).length;
     const confirmed = c.confirmedTargetQty !== null && Number.isFinite(c.confirmedTargetQty);
     const unrecoveredQty = confirmed
       ? round3(Math.max(0, (c.confirmedTargetQty as number) - effectiveRecoveredQty))
@@ -216,9 +225,9 @@ export function computeActualRecallSummary(
       overRecoveredQty: 0,
       exceptionReceiptCount: 0,
     };
-    if (r.isException) {
+    if (isExceptionBucket(r)) {
       cur.exceptionReceiptQty = round3(cur.exceptionReceiptQty + r.qty);
-      cur.exceptionReceiptCount += 1;
+      if (r.qty > 0) cur.exceptionReceiptCount += 1;
     } else {
       cur.effectiveRecoveredQty = round3(cur.effectiveRecoveredQty + r.qty);
     }
@@ -257,9 +266,12 @@ export function evaluateReceiptException(params: {
   hasSourceShipmentLine: boolean;
   sourceShipmentMismatchReason?: string | null;
   isCorrection: boolean;
+  originalIsException?: boolean;
 }): { isException: boolean; exceptionReason: string | null } {
   if (params.isCorrection || params.qty < 0) {
-    return { isException: false, exceptionReason: null };
+    return params.originalIsException
+      ? { isException: true, exceptionReason: "예외 입고 정정 역분개" }
+      : { isException: false, exceptionReason: null };
   }
   const reasons: string[] = [];
   if (!params.hasSourceShipmentLine) {

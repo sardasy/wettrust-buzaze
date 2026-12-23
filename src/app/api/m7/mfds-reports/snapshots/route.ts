@@ -164,6 +164,7 @@ export async function POST(req: Request) {
             qty: Number(r.qty),
             unit: r.unit,
             isException: r.isException,
+            correctionOfId: r.correctionOfId,
           }))
         );
         const byId = new Map(computed.customerMetrics.map((m) => [m.customerId, m]));

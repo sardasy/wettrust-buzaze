@@ -924,6 +924,31 @@ describe.skipIf(!baseUrl)("WP-09 2차 — 품질사건 처리·실제 회수 추
     expect(badSrcJson.recallCase.customers[0].exceptionReceiptQty).toBe(60);
     expect(badSrcJson.recallCase.fullyRecovered).toBe(false);
 
+    // 추가 P1-1: 예외 입고(60 EA)를 -10 EA 역분개하면 예외 50 EA · 유효 회수 0 EA · 미회수 60 EA 유지!
+    const exCorrRes = await actualReceiptsRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/receipts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: "p1-1-ex-corr-m10",
+          customerTargetId: custA.id,
+          receivedOn: "2026-12-23",
+          qty: -10,
+          unit: "EA",
+          warehouseName: "세종 창고",
+          correctionOfId: badSrcJson.receipt.id,
+          note: "예외 입고 10 EA 역분개 정정",
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(exCorrRes.status).toBe(201);
+    const exCorrJson = await exCorrRes.json();
+    expect(exCorrJson.receipt.isException).toBe(true);
+    expect(exCorrJson.recallCase.customers[0].exceptionReceiptQty).toBe(50);
+    expect(exCorrJson.recallCase.customers[0].effectiveRecoveredQty).toBe(0);
+    expect(exCorrJson.recallCase.customers[0].unrecoveredQty).toBe(60);
+
     // P1-3: 동일 idempotencyKey 동시 요청 -> 201 1건 + 200 duplicate 1건 (409 에러 금지!), 다른 페이로드는 409!
     const concurrentPayload = {
       idempotencyKey: "p1-3-concurrent-key",
@@ -1027,6 +1052,35 @@ describe.skipIf(!baseUrl)("WP-09 2차 — 품질사건 처리·실제 회수 추
       { params: Promise.resolve({ id: caseA.id }) }
     );
     expect(afterCloseCorr.status).toBe(409);
+
+    // 추가 P1-2: 종결된 caseA에서 고객 대상량 변경 및 범위 변경 시도 -> 모두 409 RECALL_CASE_CLOSED 차단!
+    const afterCloseCust = await actualCustomerRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/customers/${custA.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "QTY_CONFIRMED",
+          confirmedTargetQty: 10,
+          note: "종결 후 대상량 변경 시도",
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id, customerId: custA.id }) }
+    );
+    expect(afterCloseCust.status).toBe(409);
+
+    const afterCloseScope = await actualScopeRoute.POST(
+      authed(`http://localhost/api/m7/actual-recalls/${caseA.id}/scope-changes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          changeType: "EXCLUDE_TARGET",
+          excludeCustomerTargetId: custA.id,
+          reason: "종결 후 범위 제외 시도",
+        }),
+      }),
+      { params: Promise.resolve({ id: caseA.id }) }
+    );
+    expect(afterCloseScope.status).toBe(409);
 
     // P1-6: 존재하지 않는 recallCaseId로 식약처 확정본 생성 -> 404 차단!
     const badSnapRes = await mfdsSnapshotsRoute.POST(

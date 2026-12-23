@@ -205,6 +205,7 @@ export async function POST(
         }
 
         // P1-2: 정정(correctionOfId) 원본 소속·단위·고객·잔여 정정 가능량 엄격 검증
+        let originalIsException = false;
         if (correctionOfId) {
           const orig = recallCase.receipts.find((r) => r.id === correctionOfId);
           if (!orig) {
@@ -215,6 +216,7 @@ export async function POST(
               ),
             };
           }
+          originalIsException = orig.isException;
           if (Number(orig.qty) <= 0) {
             return {
               error: NextResponse.json(
@@ -321,6 +323,7 @@ export async function POST(
           hasSourceShipmentLine,
           sourceShipmentMismatchReason,
           isCorrection: Boolean(correctionOfId),
+          originalIsException,
         });
 
         const receipt = await tx.actualRecallReceipt.create({

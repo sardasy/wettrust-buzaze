@@ -255,6 +255,7 @@ export function serializeActualRecallCase(c: {
       qty: Number(r.qty),
       unit: r.unit,
       isException: r.isException,
+      correctionOfId: r.correctionOfId,
     }))
   );
 
