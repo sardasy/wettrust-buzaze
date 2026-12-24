@@ -13,6 +13,7 @@ const M7_ALLOWED = {
   "ecount-recon": ["release", "excel-io"],
   recall: ["release"],
   "quality-incident": ["release"],
+  "order-intake": [],
 };
 
 const M7_BOUNDARY_RULES = Object.keys(M7_ALLOWED).map((m) => {

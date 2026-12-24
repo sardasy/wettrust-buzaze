@@ -1,6 +1,7 @@
 import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { parseEcountStockGrid, StockImportError, type GridCell } from "@/modules/m7/consumption/stock-import";
+import { applyStockCodeAliases, buildStockCodeAliasMap } from "@/modules/m7/consumption/stock-bom-match";
 import { readWorkbook } from "@/modules/m7/excel-io";
 import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
@@ -94,8 +95,23 @@ export async function POST(req: Request) {
       }
     }
 
-    const fileWarehouses = [...new Set(parsed.rows.map((row) => row.warehouseCode))];
-    const result = await getM7().planning.importStockSnapshot(bytes, parsed.rows, {
+    // Apply saved stockCode aliases so previously mapped ECOUNT codes automatically link to BOM materials
+    const bomMatItems = await prisma.item.findMany({
+      where: { isActive: true, ecountCode: { not: null }, rawNameAliases: { isEmpty: false } },
+      select: { ecountCode: true, name: true, spec: true, rawNameAliases: true },
+    });
+    const aliasMap = buildStockCodeAliasMap(
+      bomMatItems.map((i) => ({
+        ecountCode: i.ecountCode!,
+        name: i.name,
+        spec: i.spec,
+        rawNameAliases: i.rawNameAliases,
+      }))
+    );
+    const aliased = applyStockCodeAliases(parsed.rows, aliasMap);
+
+    const fileWarehouses = [...new Set(aliased.rows.map((row) => row.warehouseCode))];
+    const result = await getM7().planning.importStockSnapshot(bytes, aliased.rows, {
       importedBy: user,
       replaceWarehouses: fileWarehouses,
       takenAt,
@@ -106,7 +122,8 @@ export async function POST(req: Request) {
       snapshotId: result.snapshot.id,
       asOf: result.snapshot.takenAt.toISOString(),
       fileName: file.name,
-      importedRows: parsed.rows.length,
+      importedRows: aliased.rows.length,
+      aliasRemappedCount: aliased.remappedCount,
       carriedRows: result.carriedRows,
       warehouses: fileWarehouses,
       mappedWarehouseColumns: parsed.mappedWarehouseColumns ?? [],

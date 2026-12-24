@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { MrpResultPanel } from "./MrpResultPanel";
+import { SejongStockRemapPanel } from "./SejongStockRemapPanel";
 import {
   AlertTriangle,
   Boxes,
@@ -610,6 +612,12 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "발주요청서 PDF 파싱 실패");
+
+      // P-3: Also register the uploaded PDF into the unified intake queue so it never bypasses document storage or duplicate tracking
+      const qFd = new FormData();
+      qFd.append("file", file);
+      qFd.append("sourceType", "DIRECT_UPLOAD");
+      void fetch("/api/m7/intake-queue", { method: "POST", headers: m7Headers(), body: qFd }).catch(() => {});
 
       const parsed = json as ParsedPoDraft;
       if (parsed.orderNo) setPoNo(parsed.orderNo);
@@ -1813,6 +1821,11 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 </div>
               )}
 
+              <SejongStockRemapPanel
+                refreshKey={data?.latestStock?.id ?? stockUploadReport?.fileName ?? "none"}
+                onRemapped={() => void loadOverview()}
+              />
+
               <button
                 type="button"
                 disabled={loading}
@@ -2577,208 +2590,22 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             )}
           </div>
 
-          {/* Latest MRP Result Table */}
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Boxes className="h-4 w-4 text-indigo-600" />
-                <h4 className="text-xs font-bold text-slate-700">최근 MRP 네팅 결과</h4>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {data?.latestMrpRun && (
-                  <span className="font-mono text-[11px] text-slate-500">
-                    실행: {data.latestMrpRun.runAt.slice(0, 16).replace("T", " ")} ({data.latestMrpRun.runBy}) · hash{" "}
-                    {data.latestMrpRun.resultHash.slice(0, 10)}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={loading || mrpSelected.size === 0}
-                  onClick={handleAdoptMrp}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50"
-                >
-                  <ShoppingCart className="h-3.5 w-3.5" />
-                  선택 {mrpSelected.size}건 → 부자재 발주 생성 + ECOUNT 발주서 다운로드
-                </button>
-              </div>
-            </div>
-            {mrpNotice && (
-              <div
-                className={`border-b px-4 py-2 text-xs font-medium ${
-                  mrpNotice.type === "ok"
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                    : "border-rose-200 bg-rose-50 text-rose-900"
-                }`}
-              >
-                {mrpNotice.text}
-              </div>
-            )}
-            {draftLineCount > 0 && (
-              <div className="flex items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-[11px] text-amber-900">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                초안(DRAFT) 라인 {draftLineCount}건은 MRP에 들어가지 않습니다. 필요한 자재는 위 &quot;소요량&quot; 버튼으로 미리 보고,
-                라인을 확정하면 MRP가 자동 계산됩니다.
-              </div>
-            )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
-                  <tr>
-                    <th className="w-8 px-3 py-2">
-                      <input
-                        type="checkbox"
-                        aria-label="발주 권고 전체 선택"
-                        checked={
-                          filteredMrpLines.some((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo) &&
-                          filteredMrpLines
-                            .filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo)
-                            .every((l) => mrpSelected.has(l.id))
-                        }
-                        onChange={(e) => {
-                          const selectable = filteredMrpLines.filter((l) => Number(l.suggestedQty) > 0 && !l.adoptedPo);
-                          setMrpSelected(e.target.checked ? new Set(selectable.map((l) => l.id)) : new Set());
-                        }}
-                      />
-                    </th>
-                    <th className="px-3 py-2">자재 품번</th>
-                    <th className="px-3 py-2">원인 완제품</th>
-                    <th className="px-3 py-2">납품 제조소</th>
-                    <th className="px-3 py-2 text-right">잔여 소요</th>
-                    <th className="px-3 py-2 text-right">제조소 예상재고</th>
-                    <th className="px-3 py-2 text-right">미입고 사급</th>
-                    <th className="px-3 py-2 text-right">세종 가용재고</th>
-                    <th className="px-3 py-2 text-right">이동 권고</th>
-                    <th className="px-3 py-2 text-right">신규 발주 권고</th>
-                    <th className="px-3 py-2">필요일 / 발주마감</th>
-                    <th className="px-3 py-2">발주 업체 / 전환</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {!data?.latestMrpRun || filteredMrpLines.length === 0 ? (
-                    <tr>
-                      <td colSpan={12} className="px-4 py-8 text-center text-slate-400">
-                        {q
-                          ? "검색 조건에 맞는 MRP 자재가 없습니다."
-                          : '실행된 MRP 결과가 없습니다. 생산발주 라인을 확정한 뒤 "MRP 소요량 네팅 실행"을 누르세요.'}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredMrpLines.map((l) => {
-                      const selectable = Number(l.suggestedQty) > 0 && !l.adoptedPo;
-                      return (
-                      <tr key={l.id} className={`hover:bg-slate-50/60 ${mrpSelected.has(l.id) ? "bg-violet-50/50" : ""}`}>
-                        <td className="px-3 py-2">
-                          <input
-                            type="checkbox"
-                            aria-label={`${l.materialItemCode} 발주 전환 선택`}
-                            disabled={!selectable}
-                            checked={mrpSelected.has(l.id)}
-                            onChange={(e) =>
-                              setMrpSelected((prev) => {
-                                const next = new Set(prev);
-                                if (e.target.checked) next.add(l.id);
-                                else next.delete(l.id);
-                                return next;
-                              })
-                            }
-                          />
-                        </td>
-                        <td className="min-w-[200px] px-3 py-2">
-                          <div className="font-semibold text-slate-900">
-                            {l.materialItemName ?? l.materialItemCode}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500">{l.materialItemCode}</div>
-                        </td>
-                        <td className="min-w-[180px] px-3 py-2 text-[11px]">
-                          {l.sources.length === 0 ? (
-                            <span className="text-slate-400">-</span>
-                          ) : (
-                            <div className="space-y-0.5">
-                              {l.sources.slice(0, 3).map((s, i) => (
-                                <div key={`${s.orderNo}-${s.finishedItemCode}-${i}`} className="text-slate-700">
-                                  <span className="font-semibold">{s.finishedItemName ?? s.finishedItemCode}</span>
-                                  {s.finishedItemSpec ? <span className="text-slate-500"> ({s.finishedItemSpec})</span> : null}
-                                  <span className="text-slate-500"> · {s.orderNo} {s.orderQty.toLocaleString("ko-KR")}EA</span>
-                                </div>
-                              ))}
-                              {l.sources.length > 3 && (
-                                <div className="text-slate-400">외 {l.sources.length - 3}건</div>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">{mfrNameById.get(l.manufacturerId) ?? l.manufacturerId}</td>
-                        <td className="px-3 py-2 text-right">{Number(l.grossOpen).toLocaleString("ko-KR")}</td>
-                        <td className="px-3 py-2 text-right">{Number(l.projectedStock).toLocaleString("ko-KR")}</td>
-                        <td className="px-3 py-2 text-right font-semibold text-indigo-700">
-                          {Number(l.openPurchase).toLocaleString("ko-KR")}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono text-slate-700">
-                          {Number(l.sejongUsableQty ?? 0).toLocaleString("ko-KR")}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono font-bold text-sky-700">
-                          {Number(l.transferSuggestedQty ?? 0).toLocaleString("ko-KR")}
-                        </td>
-                        <td className="px-3 py-2 text-right font-bold text-violet-700">
-                          <div>{Number(l.suggestedQty).toLocaleString("ko-KR")}</div>
-                          {l.excessPlanned && Number(l.excessQty ?? 0) > 0 && (
-                            <span className="mt-0.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              과잉 예정 (+{Number(l.excessQty).toLocaleString("ko-KR")})
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span>{l.needDate ?? "-"}</span>
-                          {l.orderByDate && (
-                            <span className="ml-1.5 text-slate-500">({l.orderByDate})</span>
-                          )}
-                          {l.urgent && (
-                            <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                              긴급
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2">
-                          {l.adoptedPo ? (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              발주 전환됨 · {l.adoptedPo.poNumber}
-                            </span>
-                          ) : Number(l.suggestedQty) <= 0 ? (
-                            <span className="text-[11px] text-slate-500">
-                              {l.vendorName ? `${l.vendorName} · ` : ""}권고 없음
-                            </span>
-                          ) : (
-                            <div className="flex items-center gap-1">
-                              <select
-                                value={vendorPick[l.materialItemCode] ?? l.vendorId ?? ""}
-                                onChange={(e) =>
-                                  setVendorPick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))
-                                }
-                                aria-label={`${l.materialItemName ?? l.materialItemCode} 발주 업체`}
-                                className={`w-36 rounded border bg-white px-1.5 py-0.5 text-[11px] ${
-                                  vendorPick[l.materialItemCode] || l.vendorId
-                                    ? "border-emerald-300 text-slate-800"
-                                    : "border-amber-400 bg-amber-50/40 text-amber-900"
-                                }`}
-                              >
-                                <option value="">업체 선택 필요</option>
-                                {(data?.vendors ?? []).map((v) => (
-                                  <option key={v.id} value={v.id}>
-                                    {v.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          {/* Latest MRP Result Table (Grouped by Production Order + Filters + Urgency + Bulk Split) */}
+          <MrpResultPanel
+            latestMrpRun={data?.latestMrpRun ?? null}
+            manufacturers={data?.manufacturers ?? []}
+            vendors={data?.vendors ?? []}
+            mfrNameById={mfrNameById}
+            globalSearchQuery={searchQuery}
+            draftLineCount={draftLineCount}
+            loading={loading}
+            mrpSelected={mrpSelected}
+            setMrpSelected={setMrpSelected}
+            vendorPick={vendorPick}
+            setVendorPick={setVendorPick}
+            mrpNotice={mrpNotice}
+            onAdoptMrp={handleAdoptMrp}
+          />
         </div>
       )}
 

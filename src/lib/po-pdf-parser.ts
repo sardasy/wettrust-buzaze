@@ -45,10 +45,16 @@ export interface ParsedPoPdf {
   businessNo: string;
   orderDate: string;
   dueDate: string;
+  dueDateRaw: string;
+  dueDateExpressions: string[];
+  hasSplitDelivery: boolean;
+  hasMonthOnlyDue: boolean;
   deliveryLocation: string;
   note: string;
   warnings: string[];
   partialParseBlocked: boolean;
+  ocrUsed?: boolean;
+  ocrModel?: string;
   lines: ParsedPoLine[];
   rawRows: string[][];
 }
@@ -105,7 +111,7 @@ function normalizeSpec(s: string | null | undefined): string {
   return s.toLowerCase().replace(/\s+/g, "").trim();
 }
 
-function matchCatalogItem(
+export function matchPoCatalogItem(
   rawName: string,
   spec: string,
   catalog: PoCatalogItem[],
@@ -226,7 +232,7 @@ export async function extractPdfRows(bytes: Uint8Array): Promise<string[][]> {
   return layout.map((r) => r.cells.map((c) => c.text));
 }
 
-type ColumnRole = "lineNo" | "name" | "spec" | "pcs" | "ea" | "ct" | "qtyAmbiguous" | "other";
+type ColumnRole = "lineNo" | "itemCode" | "name" | "koreanName" | "spec" | "pcs" | "ea" | "ct" | "qtyAmbiguous" | "other";
 
 interface ColumnBand {
   index: number;
@@ -239,12 +245,15 @@ interface ColumnBand {
 
 function classifyHeaderCell(text: string): ColumnRole {
   const t = text.trim();
-  if (/^(?:순번|NO\.?|번호)$/i.test(t)) return "lineNo";
-  if (/품명|제품명/.test(t)) return "name";
-  if (/규격/.test(t)) return "spec";
+  const compact = t.replace(/\s+/g, "");
+  if (/^(?:순번|NO\.?|번호)$/i.test(compact)) return "lineNo";
+  if (/품목코드|품번|제품코드/i.test(compact)) return "itemCode";
+  if (/국문명/i.test(compact)) return "koreanName";
+  if (/품명|품목명|제품명/.test(compact)) return "name";
+  if (/규격/.test(compact)) return "spec";
 
   // Price/amount columns MUST be excluded BEFORE unit checks so "단가(PCS)" is NEVER classified as PCS!
-  if (/단가|금액|합계|공급가|부가세|비고|price|amount/i.test(t)) return "other";
+  if (/단가|금액|합계|공급가|부가세|비고|적요|price|amount/i.test(compact)) return "other";
 
   // Unit-priority check FIRST: e.g. "수량(PCS)", "발주수량 (PCS)" MUST be classified as PCS, NEVER EA!
   if (/(?:^|[^a-z])pcs(?:$|[^a-z])|낱개|개입수/i.test(t)) return "pcs";
@@ -278,7 +287,9 @@ function buildColumnBands(headerRow: PdfRow): ColumnBand[] {
 function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, string> {
   const buckets: Record<ColumnRole, string[]> = {
     lineNo: [],
+    itemCode: [],
     name: [],
+    koreanName: [],
     spec: [],
     pcs: [],
     ea: [],
@@ -301,7 +312,9 @@ function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, s
 
   return {
     lineNo: buckets.lineNo.join(" ").trim(),
+    itemCode: buckets.itemCode.join("").replace(/\s+/g, "").trim(),
     name: buckets.name.join(" ").trim(),
+    koreanName: buckets.koreanName.join(" ").trim(),
     spec: buckets.spec.join(" ").trim(),
     pcs: buckets.pcs.join(" ").trim(),
     ea: buckets.ea.join(" ").trim(),
@@ -313,8 +326,8 @@ function mapRowToColumns(row: PdfRow, bands: ColumnBand[]): Record<ColumnRole, s
 
 function isTableHeaderRow(row: string[]): boolean {
   return (
-    row.some((c) => /품명|제품명/.test(c)) &&
-    row.some((c) => /규격|EA|수량|PCS|QTY/i.test(c))
+    row.some((c) => /품명|품목명|제품명/.test(c.replace(/\s+/g, ""))) &&
+    row.some((c) => /규격|EA|수량|PCS|QTY/i.test(c.replace(/\s+/g, "")))
   );
 }
 
@@ -329,6 +342,10 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
   let businessNo = "";
   let orderDate = "";
   let dueDate = "";
+  let dueDateRaw = "";
+  const dueDateExpressions: string[] = [];
+  let hasSplitDelivery = false;
+  let hasMonthOnlyDue = false;
   let deliveryLocation = "";
   const noteLines: string[] = [];
   const warnings: string[] = [];
@@ -341,18 +358,31 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
   for (let i = 0; i < rawRows.length; i++) {
     const row = rawRows[i];
     const joined = row.join(" ");
+    const compact = joined.replace(/\s+/g, "");
 
     if (!orderNo) {
       const m = joined.match(/(?:NO\.?|발주번호)\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9\-_/.]+)/i);
-      if (m) orderNo = m[1].trim();
+      if (m) {
+        orderNo = m[1].trim();
+      } else if (/문서번호/.test(compact)) {
+        const docM = compact.match(/문서번호[:.]?([A-Za-z0-9\-_/.]+)/i);
+        if (docM) orderNo = docM[1].trim();
+      }
     }
 
-    if (!orderDate && /발행일자|발주일자/.test(joined)) {
+    if (!orderDate && /발행일자|발주일자/.test(compact)) {
       const d = parseKoreanDate(joined);
-      if (d) orderDate = d;
+      if (d) {
+        orderDate = d;
+      } else {
+        const ymd8 = compact.match(/(20\d{2})(\d{2})(\d{2})/);
+        if (ymd8 && isValidCalendarDate(Number(ymd8[1]), Number(ymd8[2]), Number(ymd8[3]))) {
+          orderDate = `${ymd8[1]}-${ymd8[2]}-${ymd8[3]}`;
+        }
+      }
     }
 
-    if (!businessNo && /등록번호/.test(joined)) {
+    if (!businessNo && /등록번호/.test(compact)) {
       const m = joined.match(/(\d{3}\s*-\s*\d{2}\s*-\s*\d{5})/);
       if (m) businessNo = m[1].replace(/\s+/g, "");
     }
@@ -361,18 +391,65 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       const sanghoIdx = row.findIndex((c) => /^상\s*호$/.test(c.trim()));
       if (sanghoIdx >= 0 && row[sanghoIdx + 1]) {
         customerName = row[sanghoIdx + 1].trim();
+      } else if (/상호/.test(compact)) {
+        // Spaced ECOUNT PO form: "[76]상 | [97]호 | [128]( | [134]주 | [140]) | [159]씨아이티 | [353]상 | [375]호 | ..."
+        const leftPart = compact.split("상호")[1] ?? "";
+        const cleaned = leftPart.trim();
+        if (cleaned) customerName = cleaned;
       }
     }
 
-    if (!dueDate && /납기(?:요청)?일자|납기일/.test(joined)) {
+    if (!dueDate && /납기(?:요청)?일자|납기일/.test(compact)) {
+      // Collect all delivery date expressions in the due-date window (for split-delivery detection P-5 / AC-12)
+      const windowRows = rawRows.slice(Math.max(0, i - 2), Math.min(rawRows.length, i + 4));
+      const foundExprs: string[] = [];
+      const phaseLabels = new Set<string>();
+      for (const wr of windowRows) {
+        const wj = wr.join(" ").trim();
+        if (!wj) continue;
+        // Skip unrelated header lines like 발행일자 / 등록번호
+        if (/발행일자|발주일자|등록번호/.test(wj) && !/납기/.test(wj)) continue;
+        const phaseMatches = wj.match(/\d+\s*차/g);
+        if (phaseMatches) {
+          for (const pm of phaseMatches) phaseLabels.add(pm.replace(/\s+/g, ""));
+        }
+        const fullDateMatches = wj.match(/\d{4}\s*[년.\-/]\s*\d{1,2}\s*[월.\-/]\s*\d{1,2}\s*일?/g);
+        if (fullDateMatches) {
+          for (const fm of fullDateMatches) {
+            const norm = fm.replace(/\s+/g, " ").trim();
+            if (!foundExprs.includes(norm)) foundExprs.push(norm);
+          }
+        }
+        const monthMatches = wj.match(/20\d{2}\s*년\s*\d{1,2}\s*월(?!\s*\d{1,2}\s*일)/g);
+        if (monthMatches) {
+          for (const mm of monthMatches) {
+            const norm = mm.replace(/\s+/g, " ").trim();
+            if (!foundExprs.includes(norm)) foundExprs.push(norm);
+          }
+        }
+      }
+      if (foundExprs.length > 0) {
+        dueDateExpressions.push(...foundExprs);
+        dueDateRaw = windowRows
+          .map((wr) => wr.join(" ").trim())
+          .filter((wj) => wj && (/\d+\s*차|20\d{2}|납기/.test(wj)) && !/발행일자|발주일자|등록번호/.test(wj))
+          .join(" / ");
+      }
+      if (foundExprs.length >= 2 || phaseLabels.size >= 2) {
+        hasSplitDelivery = true;
+        warnings.push(
+          `분할 납기(${Math.max(foundExprs.length, phaseLabels.size)}개 일정) 감지: "${dueDateRaw || foundExprs.join(", ")}" — 1차 범위에서는 자동 접수할 수 없습니다. 원문을 확인해 처리하세요.`
+        );
+      }
+
       const d = parseKoreanDate(joined);
       if (d) {
         dueDate = d;
+        if (!dueDateRaw) dueDateRaw = joined.trim();
       } else {
-        // Vertically centered label (e.g. 1차/2차/3차 above/below "납기요청일자") or YYYY년 MM월 month-only due date
-        const windowRows = rawRows.slice(Math.max(0, i - 2), Math.min(rawRows.length, i + 3));
         for (const wr of windowRows) {
           const wj = wr.join(" ");
+          if (/발행일자|발주일자/.test(wj) && !/납기/.test(wj)) continue;
           const exact = parseKoreanDate(wj);
           if (exact) {
             dueDate = exact;
@@ -388,6 +465,7 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
               const month = Number(ym[2]);
               const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
               dueDate = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+              hasMonthOnlyDue = true;
               warnings.push(
                 `납기일이 월 단위('${year}년 ${month}월')로만 표기되어 말일(${dueDate})로 임시 입력했습니다. 실제 납기일을 확인·수정하세요.`
               );
@@ -495,14 +573,15 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
     const lineNo = parseIntCell(mapped.lineNo);
     if (lineNo === null || lineNo <= 0) continue;
 
-    const rawName = mapped.name;
+    const rawName = mapped.koreanName || mapped.name;
     const spec = mapped.spec;
+    const pdfItemCode = mapped.itemCode;
     const pcs = parseIntCell(mapped.pcs);
     const ea = hasEaHeader ? parseIntCell(mapped.ea) : null;
     const ambigQty = !hasEaHeader && hasAmbiguousQtyHeader ? parseIntCell(mapped.qtyAmbiguous) : null;
     const ct = parseIntCell(mapped.ct);
 
-    if (!rawName) continue;
+    if (!rawName && !pdfItemCode) continue;
 
     // CRITICAL: Never silently substitute PCS (individual pieces) or unit-less quantity for EA!
     const orderQty = ea !== null && ea > 0 ? ea : 0;
@@ -513,7 +592,7 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       if (ambigQty !== null) {
         qtyWarning = `헤더('${ambiguousHeaderLabel}')에 단위(EA/PCS)가 없어 자동 대입 제외 (추출값 ${ambigQty.toLocaleString("ko-KR")} — 단상자 EA 수량 직접 입력 필요)`;
       } else if (pcs !== null) {
-        qtyWarning = `EA 수량 없음 (PCS ${pcs.toLocaleString("ko-KR")}은 낱개이므로 자동 대입 제외 — 단상자 EA 수량 직접 입력 필요)`;
+        qtyWarning = `EA 수량 없음 (PCS ${pcs.toLocaleString("ko-KR")}${ct !== null ? ` · CT ${ct.toLocaleString("ko-KR")}` : ""} — 낱개 PCS는 자동 대입 제외, 단상자 EA 수량 직접 입력 필요)`;
       } else {
         qtyWarning = "EA 수량 미확인 — 발주수량(EA)을 직접 입력하세요.";
       }
@@ -525,10 +604,16 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       }
     }
 
-    const matched = matchCatalogItem(rawName, spec, catalog, preferDomestic);
+    // Prefer exact ECOUNT code match when the PDF itself includes a 품목코드 column
+    const exactByCode = pdfItemCode
+      ? catalog.find((c) => c.ecountCode.toUpperCase() === pdfItemCode.toUpperCase()) ?? null
+      : null;
+    const matched = exactByCode
+      ? { item: exactByCode, reason: "정확 일치(PDF 품목코드)" }
+      : matchPoCatalogItem(rawName, spec, catalog, preferDomestic);
     lines.push({
       lineNo,
-      rawName,
+      rawName: rawName || pdfItemCode,
       spec,
       pcs,
       ea,
@@ -536,8 +621,8 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
       ct,
       needsQtyReview,
       qtyWarning,
-      finishedItemCode: matched.item?.ecountCode ?? "",
-      finishedItemName: matched.item?.name ?? rawName,
+      finishedItemCode: matched.item?.ecountCode ?? pdfItemCode,
+      finishedItemName: matched.item?.name ?? (rawName || pdfItemCode),
       finishedItemSpec: matched.item?.spec ?? spec,
       matched: Boolean(matched.item),
       matchReason: matched.reason,
@@ -554,6 +639,10 @@ export function parsePoPdfLayout(layoutRows: PdfRow[], catalog: PoCatalogItem[])
     businessNo,
     orderDate,
     dueDate,
+    dueDateRaw,
+    dueDateExpressions,
+    hasSplitDelivery,
+    hasMonthOnlyDue,
     deliveryLocation,
     note: noteLines.join(" / "),
     warnings,
@@ -568,5 +657,27 @@ export async function parsePoPdfBuffer(
   catalog: PoCatalogItem[]
 ): Promise<ParsedPoPdf> {
   const layout = await extractPdfLayout(bytes);
-  return parsePoPdfLayout(layout, catalog);
+  const parsed = parsePoPdfLayout(layout, catalog);
+
+  // Automatic OCR fallback when PDF has no text layer (scanned image PDF)
+  if (layout.length === 0 || (parsed.lines.length === 0 && layout.length < 5)) {
+    const { extractPoPdfWithOcr, isGeminiOcrConfigured } = await import("./po-pdf-ocr");
+    if (!isGeminiOcrConfigured()) {
+      parsed.warnings.push(
+        "스캔 이미지 PDF 감지 — OCR 자동 추출을 사용하려면 .env에 GEMINI_API_KEY를 설정하세요. (현재는 '직접 입력·보정'으로 처리 가능)"
+      );
+      return parsed;
+    }
+    try {
+      const ocrResult = await extractPoPdfWithOcr(bytes, catalog);
+      if (ocrResult && (ocrResult.lines.length > 0 || ocrResult.orderNo || ocrResult.customerName)) {
+        return ocrResult;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "OCR 호출 오류";
+      parsed.warnings.push(`OCR 자동 추출 실패(${msg}) — '직접 입력·보정'으로 처리하세요.`);
+    }
+  }
+
+  return parsed;
 }

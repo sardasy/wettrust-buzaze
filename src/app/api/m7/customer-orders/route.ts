@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { buildCustomerKey, normalizeOrderNo } from "@/modules/m7/order-intake";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
 interface CustomerOrderLineInput {
@@ -59,6 +60,18 @@ export async function GET(req: Request) {
         orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
         include: {
           lines: { orderBy: { lineNo: "asc" } },
+          editLogs: { orderBy: { editedAt: "desc" }, take: 50 },
+          queueItems: {
+            orderBy: { receivedAt: "desc" },
+            select: {
+              id: true,
+              sourceType: true,
+              sourceRef: true,
+              status: true,
+              receivedAt: true,
+              documentId: true,
+            },
+          },
           productionOrder: {
             select: {
               id: true,
@@ -99,12 +112,18 @@ export async function GET(req: Request) {
       orders: orders.map((o) => ({
         id: o.id,
         orderNo: o.orderNo,
+        customerKey: o.customerKey,
         customerName: o.customerName,
         businessNo: o.businessNo,
+        ecountCustomerCode: o.ecountCustomerCode,
+        ecountOrderNo: o.ecountOrderNo,
         orderDate: o.orderDate ? o.orderDate.toISOString().slice(0, 10) : null,
         dueDate: o.dueDate.toISOString().slice(0, 10),
+        dueDateRaw: o.dueDateRaw,
+        hasSplitDelivery: o.hasSplitDelivery,
         deliveryLocation: o.deliveryLocation,
         note: o.note,
+        documentId: o.documentId,
         fileName: o.fileName,
         fileSha256: o.fileSha256,
         status: o.status,
@@ -113,6 +132,24 @@ export async function GET(req: Request) {
         convertedBy: o.convertedBy,
         convertedAt: o.convertedAt ? o.convertedAt.toISOString() : null,
         productionOrderId: o.productionOrderId,
+        editLogs: o.editLogs.map((el) => ({
+          id: el.id,
+          lineNo: el.lineNo,
+          field: el.field,
+          beforeValue: el.beforeValue,
+          afterValue: el.afterValue,
+          reason: el.reason,
+          editedBy: el.editedBy,
+          editedAt: el.editedAt.toISOString(),
+        })),
+        queueItems: o.queueItems.map((qi) => ({
+          id: qi.id,
+          sourceType: qi.sourceType,
+          sourceRef: qi.sourceRef,
+          status: qi.status,
+          documentId: qi.documentId,
+          receivedAt: qi.receivedAt.toISOString(),
+        })),
         productionOrder: o.productionOrder
           ? {
               id: o.productionOrder.id,
@@ -164,18 +201,65 @@ export async function POST(req: Request) {
       orderNo?: string;
       customerName?: string;
       businessNo?: string | null;
+      ecountCustomerCode?: string | null;
+      ecountOrderNo?: string | null;
       orderDate?: string | null;
       dueDate?: string;
+      dueDateRaw?: string | null;
+      hasSplitDelivery?: boolean;
+      partialParseBlocked?: boolean;
+      confirmOriginalVerified?: boolean;
+      confirmSplitDelivery?: boolean;
       deliveryLocation?: string | null;
       note?: string | null;
+      documentId?: string | null;
       fileName?: string | null;
       fileSha256?: string;
       lines?: CustomerOrderLineInput[];
     };
 
+    // R-2 & P-5: Server-side blocking for partial parse & split delivery
+    if (body.partialParseBlocked && !body.confirmOriginalVerified) {
+      return NextResponse.json(
+        {
+          code: "PARTIAL_PARSE_BLOCKED",
+          message: "표 일부만 읽혔을 수 있어 접수가 차단되었습니다. PDF 원본 확인 후 진행하세요.",
+        },
+        { status: 400 }
+      );
+    }
+    if (body.hasSplitDelivery && !body.confirmSplitDelivery) {
+      return NextResponse.json(
+        {
+          code: "SPLIT_DELIVERY_REVIEW_REQUIRED",
+          message: "분할 납기 발주서는 원문 확인 및 납기 확정 후에만 접수할 수 있습니다.",
+        },
+        { status: 400 }
+      );
+    }
+
     const orderNo = (body.orderNo || "").trim();
     const customerName = (body.customerName || "").trim();
-    const fileSha256 = (body.fileSha256 || "").trim();
+    const documentId = body.documentId?.trim() || null;
+    let fileSha256 = (body.fileSha256 || "").trim();
+    let fileName = body.fileName?.trim() || null;
+
+    // P-1: Prefer server-stored OrderIntakeDocument when documentId is provided
+    if (documentId) {
+      const doc = await prisma.orderIntakeDocument.findUnique({
+        where: { id: documentId },
+        select: { id: true, sha256: true, fileName: true },
+      });
+      if (!doc) {
+        return NextResponse.json(
+          { code: "DOCUMENT_NOT_FOUND", message: "원본 문서(documentId)를 찾을 수 없습니다." },
+          { status: 400 }
+        );
+      }
+      fileSha256 = doc.sha256;
+      fileName = doc.fileName;
+    }
+
     const dueDateStr = (body.dueDate || "").trim();
     const dueDate = parseIsoDateStrict(dueDateStr);
     const orderDateStr = (body.orderDate || "").trim();
@@ -185,7 +269,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           code: "INVALID_INPUT",
-          message: "주문번호, 고객사명, 파일 해시(fileSha256), 유효한 납기일(YYYY-MM-DD)이 필요합니다.",
+          message: "주문번호, 고객사명, 원본 문서(documentId/fileSha256), 유효한 납기일(YYYY-MM-DD)이 필요합니다.",
         },
         { status: 400 }
       );
@@ -206,10 +290,17 @@ export async function POST(req: Request) {
       );
     }
 
+    const customerKey = buildCustomerKey({
+      businessNo: body.businessNo,
+      ecountCustomerCode: body.ecountCustomerCode,
+      customerName,
+    });
+    const normalizedOrderNo = normalizeOrderNo(orderNo);
+
     const [dupBySha, dupByKey] = await Promise.all([
       prisma.customerOrder.findUnique({ where: { fileSha256 }, select: { id: true, orderNo: true } }),
       prisma.customerOrder.findUnique({
-        where: { customerName_orderNo: { customerName, orderNo } },
+        where: { customerKey_normalizedOrderNo: { customerKey, normalizedOrderNo } },
         select: { id: true, orderNo: true },
       }),
     ]);
@@ -226,17 +317,51 @@ export async function POST(req: Request) {
       );
     }
 
+    const parsedSnapshot = {
+      orderNo,
+      customerName,
+      businessNo: body.businessNo?.trim() || "",
+      ecountCustomerCode: body.ecountCustomerCode?.trim() || undefined,
+      orderDate: orderDateStr,
+      dueDate: dueDateStr,
+      dueDateRaw: body.dueDateRaw?.trim() || undefined,
+      hasSplitDelivery: Boolean(body.hasSplitDelivery),
+      deliveryLocation: body.deliveryLocation?.trim() || "",
+      note: body.note?.trim() || "",
+      lines: rawLines.map((l, idx) => ({
+        lineNo: Number.isInteger(l.lineNo) && (l.lineNo as number) > 0 ? (l.lineNo as number) : idx + 1,
+        rawName: (l.rawName || "").trim() || `품목 ${idx + 1}`,
+        spec: l.spec?.trim() || "",
+        pcs: toOptInt(l.pcsQty),
+        ea: toOptInt(l.eaQty),
+        ct: toOptInt(l.ctQty),
+        needsQtyReview: Boolean(l.needsQtyReview),
+        qtyWarning: l.qtyWarning?.trim() || null,
+        finishedItemCode: l.finishedItemCode?.trim() || "",
+        matched: Boolean(l.finishedItemCode?.trim()),
+        matchReason: l.matchReason?.trim() || "",
+      })),
+    };
+
     const created = await prisma.customerOrder.create({
       data: {
         orderNo,
+        normalizedOrderNo,
+        customerKey,
         customerName,
         businessNo: body.businessNo?.trim() || null,
+        ecountCustomerCode: body.ecountCustomerCode?.trim() || null,
+        ecountOrderNo: body.ecountOrderNo?.trim() || null,
         orderDate,
         dueDate,
+        dueDateRaw: body.dueDateRaw?.trim() || null,
+        hasSplitDelivery: Boolean(body.hasSplitDelivery),
         deliveryLocation: body.deliveryLocation?.trim() || null,
         note: body.note?.trim() || null,
-        fileName: body.fileName?.trim() || null,
+        documentId,
+        fileName,
         fileSha256,
+        parsedSnapshot: parsedSnapshot as unknown as Prisma.InputJsonValue,
         status: "RECEIVED",
         receivedBy: user,
         lines: {

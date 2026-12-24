@@ -868,10 +868,11 @@ model ProductionOrder {
   orderNo        String                @unique
   manufacturerId String
   manufacturer   Manufacturer          @relation(fields: [manufacturerId], references: [id])
-  orderedOn      DateTime              @db.Date
-  createdBy      String
-  lines          ProductionOrderLine[]
-  customerOrder  CustomerOrder?
+  orderedOn        DateTime               @db.Date
+  createdBy        String
+  lines            ProductionOrderLine[]
+  customerOrder    CustomerOrder?
+  intakeQueueItems OrderIntakeQueueItem[]
 }
 
 enum CustomerOrderStatus {
@@ -880,27 +881,135 @@ enum CustomerOrderStatus {
   CANCELLED
 }
 
-model CustomerOrder {
-  id                String              @id @default(cuid())
-  orderNo           String
-  customerName      String
-  businessNo        String?
-  orderDate         DateTime?           @db.Date
-  dueDate           DateTime            @db.Date
-  deliveryLocation  String?
-  note              String?
-  fileName          String?
-  fileSha256        String              @unique
-  status            CustomerOrderStatus @default(RECEIVED)
-  receivedBy        String
-  receivedAt        DateTime            @default(now())
-  convertedBy       String?
-  convertedAt       DateTime?
-  productionOrderId String?             @unique
-  productionOrder   ProductionOrder?    @relation(fields: [productionOrderId], references: [id])
-  lines             CustomerOrderLine[]
+enum OrderIntakeSourceType {
+  DIRECT_UPLOAD
+  MAIL_PDF
+  MAIL_BODY
+  BOARD_LINK
+}
 
-  @@unique([customerName, orderNo])
+enum OrderIntakeQueueStatus {
+  READY_TO_ACCEPT
+  NEEDS_PARSE_REVIEW
+  NEEDS_BODY_REVIEW
+  NEEDS_CHANGE_CONFIRM
+  ACCEPTED
+  DUPLICATE_LINKED
+  CHANGE_CONFIRMED
+  EXCLUDED
+}
+
+enum SpfDkimStatus {
+  PASS
+  WARN
+  FAIL
+  NOT_APPLICABLE
+}
+
+model OrderIntakeDocument {
+  id           String                 @id @default(cuid())
+  fileName     String
+  mimeType     String                 @default("application/pdf")
+  sizeBytes    Int
+  sha256       String                 @unique
+  contentBytes Bytes
+  uploadedBy   String
+  createdAt    DateTime               @default(now())
+  queueItems   OrderIntakeQueueItem[]
+  orders       CustomerOrder[]
+}
+
+model OrderIntakeQueueItem {
+  id                      String                 @id @default(cuid())
+  sourceType              OrderIntakeSourceType  @default(DIRECT_UPLOAD)
+  sourceRef               String?
+  senderAddress           String?
+  mailSubject             String?
+  mailBody                String?
+  receivedAt              DateTime               @default(now())
+  spfDkimStatus           SpfDkimStatus          @default(NOT_APPLICABLE)
+  documentId              String?
+  document                OrderIntakeDocument?   @relation(fields: [documentId], references: [id])
+  status                  OrderIntakeQueueStatus @default(NEEDS_PARSE_REVIEW)
+  customerKey             String?
+  customerName            String?
+  businessNo              String?
+  ecountCustomerCode      String?
+  orderNo                 String?
+  normalizedOrderNo       String?
+  dueDate                 DateTime?              @db.Date
+  dueDateRaw              String?
+  deliveryLocation        String?
+  note                    String?
+  hasSplitDelivery        Boolean                @default(false)
+  hasMonthOnlyDue         Boolean                @default(false)
+  partialParseBlocked     Boolean                @default(false)
+  parsedSnapshot          Json?
+  parseWarnings           Json?
+  diffSummary             Json?
+  linkedCustomerOrderId   String?
+  linkedCustomerOrder     CustomerOrder?         @relation(fields: [linkedCustomerOrderId], references: [id])
+  linkedProductionOrderId String?
+  linkedProductionOrder   ProductionOrder?       @relation(fields: [linkedProductionOrderId], references: [id])
+  resolutionReason        String?
+  resolvedBy              String?
+  resolvedAt              DateTime?
+  createdBy               String
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  @@index([status, receivedAt])
+  @@index([customerKey, normalizedOrderNo])
+  @@index([documentId])
+}
+
+model CustomerOrder {
+  id                 String                 @id @default(cuid())
+  orderNo            String
+  normalizedOrderNo  String?
+  customerKey        String?
+  customerName       String
+  businessNo         String?
+  ecountCustomerCode String?
+  ecountOrderNo      String?
+  orderDate          DateTime?              @db.Date
+  dueDate            DateTime               @db.Date
+  dueDateRaw         String?
+  hasSplitDelivery   Boolean                @default(false)
+  deliveryLocation   String?
+  note               String?
+  fileName           String?
+  fileSha256         String                 @unique
+  documentId         String?
+  document           OrderIntakeDocument?   @relation(fields: [documentId], references: [id])
+  parsedSnapshot     Json?
+  status             CustomerOrderStatus    @default(RECEIVED)
+  receivedBy         String
+  receivedAt         DateTime               @default(now())
+  convertedBy        String?
+  convertedAt        DateTime?
+  productionOrderId  String?                @unique
+  productionOrder    ProductionOrder?       @relation(fields: [productionOrderId], references: [id])
+  lines              CustomerOrderLine[]
+  editLogs           CustomerOrderEditLog[]
+  queueItems         OrderIntakeQueueItem[]
+
+  @@unique([customerKey, normalizedOrderNo])
+}
+
+model CustomerOrderEditLog {
+  id              String        @id @default(cuid())
+  customerOrderId String
+  lineNo          Int?
+  field           String
+  beforeValue     String?
+  afterValue      String?
+  reason          String?
+  editedBy        String
+  editedAt        DateTime      @default(now())
+  customerOrder   CustomerOrder @relation(fields: [customerOrderId], references: [id], onDelete: Cascade)
+
+  @@index([customerOrderId, editedAt])
 }
 
 model CustomerOrderLine {
@@ -1792,4 +1901,115 @@ model MfdsSubmissionRecord {
   snapshot    MfdsReportSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
 
   @@index([snapshotId, recordedAt])
+}
+
+enum MailCollectorConnectionMode {
+  ECOUNT_IMAP
+  FORWARDED_IMAP
+}
+
+enum MailCollectorMessageStatus {
+  STORED
+  PROCESSED
+  PARTIAL_FAILED
+  FAILED
+}
+
+enum MailCollectorRunStatus {
+  RUNNING
+  SUCCESS
+  AUTH_ERROR
+  CONNECTION_ERROR
+  PARTIAL_ERROR
+  SKIPPED_LOCKED
+}
+
+enum MailCollectorTrigger {
+  SCHEDULED
+  MANUAL
+  RETRY
+}
+
+model MailCollectorMailbox {
+  id                  String                      @id @default(cuid())
+  name                String                      @unique
+  connectionMode      MailCollectorConnectionMode @default(ECOUNT_IMAP)
+  host                String
+  port                Int                         @default(993)
+  secure              Boolean                     @default(true)
+  username            String
+  passwordSecret      String?
+  passwordEnvKey      String?
+  folder              String                      @default("INBOX")
+  enabled             Boolean                     @default(false)
+  pollIntervalMinutes Int                         @default(5)
+  startFromDate       DateTime?                   @db.Date
+  uidValidity         BigInt?
+  lastUid             BigInt?
+  rescanRequiredFrom  DateTime?
+  isRunning           Boolean                     @default(false)
+  lockedAt            DateTime?
+  lockOwner           String?
+  lastPollAt          DateTime?
+  lastSuccessAt       DateTime?
+  lastFetchedCount    Int                         @default(0)
+  lastFailureCount    Int                         @default(0)
+  consecutiveFailures Int                         @default(0)
+  backoffUntil        DateTime?
+  lastErrorStage      String?
+  lastErrorMessage    String?
+  updatedBy           String                      @default("system")
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+  messages            MailCollectorMessage[]
+  runs                MailCollectorRun[]
+}
+
+model MailCollectorMessage {
+  id                String                     @id @default(cuid())
+  mailboxId         String
+  mailbox           MailCollectorMailbox       @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  uidValidity       BigInt?
+  uid               BigInt?
+  messageId         String?
+  rawSha256         String
+  rawEmlBytes       Bytes
+  fromAddress       String?
+  subject           String?
+  receivedAt        DateTime?
+  status            MailCollectorMessageStatus @default(STORED)
+  attachmentResults Json?
+  errorStage        String?
+  errorMessage      String?
+  retryCount        Int                        @default(0)
+  lastProcessedAt   DateTime?
+  createdAt         DateTime                   @default(now())
+
+  @@unique([mailboxId, uidValidity, uid])
+  @@index([mailboxId, rawSha256])
+  @@index([messageId])
+  @@index([mailboxId, status])
+}
+
+model MailCollectorRun {
+  id                String                 @id @default(cuid())
+  mailboxId         String
+  mailbox           MailCollectorMailbox   @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  trigger           MailCollectorTrigger   @default(SCHEDULED)
+  actor             String
+  status            MailCollectorRunStatus @default(RUNNING)
+  fetchedCount      Int                    @default(0)
+  queuedCount       Int                    @default(0)
+  duplicateCount    Int                    @default(0)
+  failedCount       Int                    @default(0)
+  uidValidityBefore BigInt?
+  uidValidityAfter  BigInt?
+  lastUidBefore     BigInt?
+  lastUidAfter      BigInt?
+  errorStage        String?
+  errorMessage      String?
+  startedAt         DateTime               @default(now())
+  finishedAt        DateTime?
+
+  @@index([mailboxId, startedAt])
 }

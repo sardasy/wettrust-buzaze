@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { parsePoPdfBuffer } from "@/lib/po-pdf-parser";
+import { storeIntakeDocument } from "@/modules/m7/order-intake/infra/service";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -57,7 +57,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const fileSha256 = createHash("sha256").update(bytes).digest("hex");
+    // P-1 / R-7: Persist original PDF bytes in DB document store and issue documentId
+    const storedDoc = await storeIntakeDocument({
+      fileName: file.name,
+      bytes,
+      uploadedBy: user,
+    });
+    const fileSha256 = storedDoc.sha256;
     const existingBySha = await prisma.customerOrder.findUnique({
       where: { fileSha256 },
       select: { id: true, orderNo: true, customerName: true, status: true },
@@ -99,10 +105,26 @@ export async function POST(req: Request) {
       }
     }
 
+    // P-3: Also check if a ProductionOrder already exists with the same orderNo
+    const existingProductionOrder = parsed.orderNo
+      ? await prisma.productionOrder.findFirst({
+          where: { orderNo: { equals: parsed.orderNo.trim(), mode: "insensitive" } },
+          select: { id: true, orderNo: true, orderedOn: true },
+        })
+      : null;
+
     return NextResponse.json({
+      documentId: storedDoc.id,
       fileName: file.name,
       fileSha256,
       duplicateOrder: existingBySha,
+      existingProductionOrder: existingProductionOrder
+        ? {
+            id: existingProductionOrder.id,
+            orderNo: existingProductionOrder.orderNo,
+            orderedOn: existingProductionOrder.orderedOn.toISOString().slice(0, 10),
+          }
+        : null,
       ...parsed,
       lines: parsed.lines.map((l) => {
         const bomStatus = l.finishedItemCode ? (bomStatusByCode.get(l.finishedItemCode) ?? "NONE") : "NONE";

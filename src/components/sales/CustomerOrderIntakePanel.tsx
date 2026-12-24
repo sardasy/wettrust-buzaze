@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { filterCustomerOrders } from "../views/order-filters";
+import { OrderIntakeQueueSection } from "./OrderIntakeQueueSection";
 
 interface CustomerOrderLineView {
   id: string;
@@ -40,6 +41,8 @@ interface CustomerOrderView {
   dueDate: string;
   deliveryLocation: string | null;
   note: string | null;
+  documentId?: string | null;
+  ecountOrderNo?: string | null;
   fileName: string | null;
   fileSha256: string;
   status: "RECEIVED" | "CONVERTED" | "CANCELLED";
@@ -79,6 +82,7 @@ interface ParsedPdfLine {
 }
 
 interface ParsedPdfDraft {
+  documentId?: string;
   fileName: string;
   fileSha256: string;
   duplicateOrder: { id: string; orderNo: string; customerName: string; status: string } | null;
@@ -87,6 +91,8 @@ interface ParsedPdfDraft {
   businessNo: string;
   orderDate: string;
   dueDate: string;
+  dueDateRaw?: string;
+  hasSplitDelivery?: boolean;
   deliveryLocation: string;
   note: string;
   warnings: string[];
@@ -264,8 +270,12 @@ export function CustomerOrderIntakePanel({
           businessNo: pdfDraft.businessNo,
           orderDate: pdfDraft.orderDate || null,
           dueDate: pdfDraft.dueDate,
+          dueDateRaw: pdfDraft.dueDateRaw || null,
+          hasSplitDelivery: Boolean(pdfDraft.hasSplitDelivery),
+          partialParseBlocked: Boolean(pdfDraft.partialParseBlocked),
           deliveryLocation: pdfDraft.deliveryLocation,
           note: pdfDraft.note,
+          documentId: pdfDraft.documentId || null,
           fileName: pdfDraft.fileName,
           fileSha256: pdfDraft.fileSha256,
           lines: pdfDraft.lines.map((l) => ({
@@ -361,6 +371,7 @@ export function CustomerOrderIntakePanel({
 
   return (
     <div className="space-y-4">
+      <OrderIntakeQueueSection onOrderAccepted={() => void loadOrders()} />
       {/* Step 1: Upload Customer PO PDF */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -387,9 +398,22 @@ export function CustomerOrderIntakePanel({
                 닫기
               </button>
             )}
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700">
-              <FileText className="h-3.5 w-3.5" />
-              발주요청서 업로드 (.pdf)
+            <label
+              className={`inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 ${
+                loading ? "cursor-wait opacity-75" : "cursor-pointer"
+              }`}
+            >
+              {loading ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  PDF 분석·OCR 중...
+                </>
+              ) : (
+                <>
+                  <FileText className="h-3.5 w-3.5" />
+                  발주요청서 업로드 (.pdf)
+                </>
+              )}
               <input
                 type="file"
                 accept=".pdf,application/pdf"
@@ -704,7 +728,24 @@ export function CustomerOrderIntakePanel({
                     key={o.id}
                     className={`hover:bg-slate-50/70 ${selectedOrderId === o.id ? "bg-indigo-50/50" : ""}`}
                   >
-                    <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">{o.orderNo}</td>
+                    <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
+                      <div>{o.orderNo}</div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-sans text-[10px] font-normal">
+                        {o.documentId && (
+                          <a
+                            href={`/api/m7/intake-documents/${o.documentId}/download`}
+                            className="text-indigo-600 underline hover:text-indigo-800"
+                          >
+                            원본 PDF
+                          </a>
+                        )}
+                        {o.ecountOrderNo && (
+                          <span className="rounded bg-slate-100 px-1 text-slate-600">
+                            ECOUNT: {o.ecountOrderNo}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="px-3 py-2.5">
                       <div className="font-semibold text-slate-800">{o.customerName}</div>
                       {o.deliveryLocation && (

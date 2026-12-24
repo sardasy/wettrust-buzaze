@@ -17,6 +17,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     const { id } = await context.params;
     const body = (await req.json()) as {
       status?: "CANCELLED";
+      ecountOrderNo?: string | null;
+      reason?: string | null;
       lines?: LinePatch[];
     };
 
@@ -27,18 +29,35 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     if (!existing) {
       return NextResponse.json({ code: "NOT_FOUND", message: "주문을 찾을 수 없습니다." }, { status: 404 });
     }
-    if (existing.status === "CONVERTED") {
+
+    // R-9: Allow updating ecountOrderNo even after CONVERTED, but block line/status mutations after CONVERTED
+    const hasNonEcountMutation =
+      (Array.isArray(body.lines) && body.lines.length > 0) || body.status === "CANCELLED";
+    if (existing.status === "CONVERTED" && hasNonEcountMutation) {
       return NextResponse.json(
         { code: "ALREADY_CONVERTED", message: "이미 생산발주로 전환된 주문은 수정할 수 없습니다." },
         { status: 409 }
       );
     }
 
+    const editReason = body.reason?.trim() || null;
+
     const updated = await prisma.$transaction(async (tx) => {
+      const editLogs: Array<{
+        customerOrderId: string;
+        lineNo?: number;
+        field: string;
+        beforeValue: string | null;
+        afterValue: string | null;
+        reason: string | null;
+        editedBy: string;
+      }> = [];
+
       if (Array.isArray(body.lines) && body.lines.length > 0) {
-        const lineIds = new Set(existing.lines.map((l) => l.id));
+        const lineById = new Map(existing.lines.map((l) => [l.id, l]));
         for (const patch of body.lines) {
-          if (!lineIds.has(patch.id)) continue;
+          const prev = lineById.get(patch.id);
+          if (!prev) continue;
           const nextCode =
             patch.finishedItemCode !== undefined ? patch.finishedItemCode?.trim() || null : undefined;
           const nextEa =
@@ -47,6 +66,30 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
                 ? Number(patch.eaQty)
                 : null
               : undefined;
+
+          if (nextCode !== undefined && nextCode !== prev.finishedItemCode) {
+            editLogs.push({
+              customerOrderId: id,
+              lineNo: prev.lineNo,
+              field: "finishedItemCode",
+              beforeValue: prev.finishedItemCode,
+              afterValue: nextCode,
+              reason: editReason,
+              editedBy: user,
+            });
+          }
+          if (nextEa !== undefined && nextEa !== prev.eaQty) {
+            editLogs.push({
+              customerOrderId: id,
+              lineNo: prev.lineNo,
+              field: "eaQty",
+              beforeValue: prev.eaQty !== null ? String(prev.eaQty) : null,
+              afterValue: nextEa !== null ? String(nextEa) : null,
+              reason: editReason,
+              editedBy: user,
+            });
+          }
+
           await tx.customerOrderLine.update({
             where: { id: patch.id },
             data: {
@@ -74,16 +117,51 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
         }
       }
 
-      if (body.status === "CANCELLED") {
+      const headerUpdates: { status?: "CANCELLED"; ecountOrderNo?: string | null } = {};
+      if (body.status === "CANCELLED" && existing.status !== "CANCELLED") {
+        headerUpdates.status = "CANCELLED";
+        editLogs.push({
+          customerOrderId: id,
+          field: "status",
+          beforeValue: existing.status,
+          afterValue: "CANCELLED",
+          reason: editReason,
+          editedBy: user,
+        });
+      }
+      if (body.ecountOrderNo !== undefined) {
+        const nextEcountOrderNo = body.ecountOrderNo?.trim() || null;
+        if (nextEcountOrderNo !== existing.ecountOrderNo) {
+          headerUpdates.ecountOrderNo = nextEcountOrderNo;
+          editLogs.push({
+            customerOrderId: id,
+            field: "ecountOrderNo",
+            beforeValue: existing.ecountOrderNo,
+            afterValue: nextEcountOrderNo,
+            reason: editReason ?? "ECOUNT 주문서 번호 기록",
+            editedBy: user,
+          });
+        }
+      }
+
+      if (Object.keys(headerUpdates).length > 0) {
         await tx.customerOrder.update({
           where: { id },
-          data: { status: "CANCELLED" },
+          data: headerUpdates,
         });
+      }
+
+      // R-4: Append immutable edit audit entries (parsedSnapshot is never modified)
+      if (editLogs.length > 0) {
+        await tx.customerOrderEditLog.createMany({ data: editLogs });
       }
 
       return tx.customerOrder.findUniqueOrThrow({
         where: { id },
-        include: { lines: { orderBy: { lineNo: "asc" } } },
+        include: {
+          lines: { orderBy: { lineNo: "asc" } },
+          editLogs: { orderBy: { editedAt: "desc" }, take: 50 },
+        },
       });
     });
 
