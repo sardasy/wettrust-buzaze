@@ -617,21 +617,23 @@ export function PurchaseOrderPanel({
                       {Number(line.remainingQty).toLocaleString()}
                     </td>
                     <td className="px-3 py-2 text-center">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          order.status === "COMPLETED"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : order.status === "PARTIAL_RECEIVED"
-                            ? "bg-amber-50 text-amber-700"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        {order.status === "COMPLETED"
-                          ? "입고완료"
-                          : order.status === "PARTIAL_RECEIVED"
-                          ? "부분입고"
-                          : "발주확정"}
-                      </span>
+                      {(() => {
+                        const lineStatus =
+                          order.status === "CANCELLED"
+                            ? { label: "취소됨", cls: "bg-slate-200 text-slate-500" }
+                            : Number(line.remainingQty) <= 0
+                            ? { label: "입고완료", cls: "bg-emerald-50 text-emerald-700" }
+                            : Number(line.receivedNetQty) > 0
+                            ? { label: "부분입고", cls: "bg-amber-50 text-amber-700" }
+                            : { label: "발주확정", cls: "bg-slate-100 text-slate-700" };
+                        return (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${lineStatus.cls}`}
+                          >
+                            {lineStatus.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))

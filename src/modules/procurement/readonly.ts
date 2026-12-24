@@ -295,7 +295,7 @@ export async function listExceptionReceipts(yearMonth?: string) {
   return prisma.receipt.findMany({
     where: {
       source: {
-        in: ["EXCEPTION_SHORTAGE", "EXCEPTION_DEFECT", "EXCEPTION_RETURN"],
+        in: ["MANUAL", "EXCEPTION_SHORTAGE", "EXCEPTION_DEFECT", "EXCEPTION_RETURN"],
       },
       ...(yearMonth ? { receiptDate: { startsWith: `${yearMonth}-` } } : {}),
     },

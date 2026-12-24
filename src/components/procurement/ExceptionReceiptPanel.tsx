@@ -5,6 +5,7 @@ import { AlertOctagon } from "lucide-react";
 import type { ExceptionReceiptView, PurchaseOrderView } from "./types";
 
 const SOURCE_LABELS: Record<string, { label: string; cls: string }> = {
+  MANUAL: { label: "입고확인", cls: "bg-emerald-100 text-emerald-800" },
   EXCEPTION_SHORTAGE: { label: "부족", cls: "bg-amber-100 text-amber-800" },
   EXCEPTION_DEFECT: { label: "불량", cls: "bg-rose-100 text-rose-800" },
   EXCEPTION_RETURN: { label: "반품", cls: "bg-purple-100 text-purple-800" },
@@ -100,7 +101,10 @@ export function ExceptionReceiptPanel({
       }
       onNotify({
         type: "ok",
-        text: `예외 입고(${data.receipt.receiptCode})가 제조소 연락 근거와 함께 등록되었습니다.`,
+        text:
+          exceptionType === "PARTIAL_RECEIPT"
+            ? `입고 확인(${data.receipt.receiptCode})이 등록되어 발주 잔량이 차감되었습니다.`
+            : `예외 입고(${data.receipt.receiptCode})가 제조소 연락 근거와 함께 등록되었습니다.`,
       });
       setQuantity("");
       setReason("");
@@ -205,24 +209,34 @@ export function ExceptionReceiptPanel({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-600">
-              제조소 연락 근거 (필수) *
+              제조소 연락 근거 {exceptionType === "PARTIAL_RECEIPT" ? "(선택)" : "(필수) *"}
             </label>
             <input
               type="text"
-              required
-              placeholder="예: 12/16 코스메카 김대리 메일 / 불량사진.pdf"
+              required={exceptionType !== "PARTIAL_RECEIPT"}
+              placeholder="예: 12/16 다이아제약 입고확인서 / 메일"
               value={evidenceRef}
               onChange={(e) => setEvidenceRef(e.target.value)}
-              className="w-full rounded-lg border border-rose-300 bg-rose-50/30 px-3 py-1.5 text-sm"
+              className={`w-full rounded-lg border px-3 py-1.5 text-sm ${
+                exceptionType === "PARTIAL_RECEIPT"
+                  ? "border-slate-300 bg-white"
+                  : "border-rose-300 bg-rose-50/30"
+              }`}
             />
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">예외 사유 (필수) *</label>
+            <label className="mb-1 block text-xs font-medium text-slate-600">
+              {exceptionType === "PARTIAL_RECEIPT" ? "비고 / 메모 (선택)" : "예외 사유 (필수) *"}
+            </label>
             <input
               type="text"
-              required
-              placeholder="예: 인쇄 번짐 불량 200ea 반품 협의 완료"
+              required={exceptionType !== "PARTIAL_RECEIPT"}
+              placeholder={
+                exceptionType === "PARTIAL_RECEIPT"
+                  ? "예: 1차 입고 확인 완료"
+                  : "예: 인쇄 번짐 불량 200ea 반품 협의 완료"
+              }
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
@@ -233,9 +247,17 @@ export function ExceptionReceiptPanel({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              className={`w-full rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                exceptionType === "PARTIAL_RECEIPT"
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-rose-600 hover:bg-rose-700"
+              }`}
             >
-              {submitting ? "등록 중..." : "예외 입고 등록"}
+              {submitting
+                ? "등록 중..."
+                : exceptionType === "PARTIAL_RECEIPT"
+                ? "입고 확인 등록"
+                : "예외 입고 등록"}
             </button>
           </div>
         </div>
@@ -245,7 +267,7 @@ export function ExceptionReceiptPanel({
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="border-b border-slate-200 px-4 py-3">
           <h3 className="text-sm font-bold text-slate-900">
-            예외 입고 이력 ({exceptions.length}건)
+            입고 확인 · 예외 입고 이력 ({exceptions.length}건)
           </h3>
         </div>
         <table className="min-w-full divide-y divide-slate-200 text-xs">
@@ -294,10 +316,15 @@ export function ExceptionReceiptPanel({
                       </div>
                       <div className="text-slate-600">{ex.poLine.itemName}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold text-rose-700">
-                      -{Number(ex.quantity).toLocaleString()} {ex.poLine.unit}
+                    <td
+                      className={`px-3 py-2.5 text-right font-mono font-bold ${
+                        ex.source === "MANUAL" ? "text-emerald-700" : "text-rose-700"
+                      }`}
+                    >
+                      {ex.source === "MANUAL" ? "+" : "-"}
+                      {Number(ex.quantity).toLocaleString()} {ex.poLine.unit}
                     </td>
-                    <td className="px-3 py-2.5 text-slate-800">{ex.returnReason || "-"}</td>
+                    <td className="px-3 py-2.5 text-slate-800">{ex.returnReason || ex.note || "-"}</td>
                     <td className="px-3 py-2.5 font-medium text-indigo-800">
                       {ex.evidenceRef || "-"}
                     </td>
