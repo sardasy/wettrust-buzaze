@@ -68,6 +68,97 @@ describe("네팅(A25·A26)", () => {
     }
     expect(runMrp({ ...base, stock: [{ warehouseCode: "W-SEJONG", itemCode: "A", qty: dec(151) }] }).resultHash).not.toBe(h);
   });
+
+  it("세종 가용재고(IBX-WT-000-N01 501 EA) — 스냅숏 기준일 이전 EXPORTED 이동은 이중 차감하지 않고, 당일/PLANNED 이동만 선차감한다", () => {
+    const mkInput = (openTransfers: MrpInput["openTransfers"]): MrpInput => ({
+      today: "2026-12-21",
+      stockSnapshotId: "SS-20261221",
+      stockSnapshotAsOf: "2026-12-21",
+      warehouseOf: { "M-DIA": "W-DIA", "M-SJ": "W-SJ" },
+      storageWarehouseCode: "W-SJ",
+      stock: [
+        { warehouseCode: "W-SJ", itemCode: "IBX-WT-000-N01", qty: dec(501), usable: true },
+        { warehouseCode: "W-DIA", itemCode: "IBX-WT-000-N01", qty: dec(0), usable: true },
+      ],
+      unpostedPostings: [],
+      openPurchases: [],
+      openTransfers,
+      demands: [
+        {
+          poLineId: "PO-DIA-1",
+          manufacturerId: "M-DIA",
+          dueDate: "2026-12-30",
+          status: "CONFIRMED",
+          orderQty: 2060,
+          completedQty: 0,
+          lines: [line("IBX-WT-000-N01", "100")],
+        },
+      ],
+    });
+
+    // 1) 스냅숏 기준일(2026-12-21) 이전(2026-12-20)에 이미 ECOUNT로 내보낸 EXPORTED 이동은 스냅숏에 반영 완료 → 이중 차감 금지
+    const pastExported = runMrp(
+      mkInput([
+        {
+          materialItemCode: "IBX-WT-000-N01",
+          fromWarehouseCode: "W-SJ",
+          toWarehouseCode: "W-DIA",
+          manufacturerId: "M-DIA",
+          qty: dec(501),
+          expectedDate: "2026-12-20",
+          status: "EXPORTED",
+        },
+      ])
+    );
+    expect(decStr(pastExported.lines[0].sejongUsableQty, 0)).toBe("501");
+    expect(decStr(pastExported.lines[0].transferSuggestedQty, 0)).toBe("501");
+    expect(decStr(pastExported.lines[0].suggestedQty, 0)).toBe("1559");
+
+    // 2) 스냅숏 기준일 당일(2026-12-21) EXPORTED 이동 511 EA(10 + 501)는 미반영 진행중 이동 → 세종 선차감(0), 제조소 입고예정 반영
+    const sameDayExported = runMrp(
+      mkInput([
+        {
+          materialItemCode: "IBX-WT-000-N01",
+          fromWarehouseCode: "W-SJ",
+          toWarehouseCode: "W-DIA",
+          manufacturerId: "M-DIA",
+          qty: dec(10),
+          expectedDate: "2026-12-21",
+          status: "EXPORTED",
+        },
+        {
+          materialItemCode: "IBX-WT-000-N01",
+          fromWarehouseCode: "W-SJ",
+          toWarehouseCode: "W-DIA",
+          manufacturerId: "M-DIA",
+          qty: dec(501),
+          expectedDate: "2026-12-21",
+          status: "EXPORTED",
+        },
+      ])
+    );
+    expect(decStr(sameDayExported.lines[0].sejongUsableQty, 0)).toBe("0");
+    expect(decStr(sameDayExported.lines[0].transferSuggestedQty, 0)).toBe("0");
+    expect(decStr(sameDayExported.lines[0].suggestedQty, 0)).toBe("1549");
+
+    // 3) 아직 내보내지 않은 PLANNED 이동은 날짜와 무관하게 선차감 유지
+    const plannedOld = runMrp(
+      mkInput([
+        {
+          materialItemCode: "IBX-WT-000-N01",
+          fromWarehouseCode: "W-SJ",
+          toWarehouseCode: "W-DIA",
+          manufacturerId: "M-DIA",
+          qty: dec(200),
+          expectedDate: "2026-12-20",
+          status: "PLANNED",
+        },
+      ])
+    );
+    expect(decStr(plannedOld.lines[0].sejongUsableQty, 0)).toBe("301");
+    expect(decStr(plannedOld.lines[0].transferSuggestedQty, 0)).toBe("301");
+    expect(decStr(plannedOld.lines[0].suggestedQty, 0)).toBe("1559");
+  });
 });
 
 describe.skipIf(!fixturesAvailable)("FF-12 앱 경유: v2 실데이터 생산발주 6건으로 MRP 두 번", () => {

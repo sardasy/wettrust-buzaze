@@ -529,6 +529,7 @@ export class PrismaPlanningStore implements PlanningStore {
       manufacturerId: t.manufacturerId,
       qty: dec(String(t.qty)),
       expectedDate: fromDateOnlyUtc(t.transferDate),
+      status: t.status as OpenTransfer["status"],
     }));
   }
 

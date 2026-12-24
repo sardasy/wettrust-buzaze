@@ -22,6 +22,7 @@ export interface OpenTransfer {
   manufacturerId: string;
   qty: Decimal;
   expectedDate: string;
+  status?: "PLANNED" | "EXPORTED" | "CONFIRMED";
 }
 
 export interface MrpInput {
@@ -147,7 +148,19 @@ export function runMrp(input: MrpInput): MrpResult {
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).minus(s.qty));
   }
   // 진행중(PLANNED/EXPORTED) 세종→제조소 창고이동은 세종 가용재고에서 선차감해 재권고 방지
-  const openTransfers = input.openTransfers ?? [];
+  // 단, 이미 ECOUNT로 내보낸(EXPORTED) 이동 중 스냅숏 기준일 이전(expectedDate < stockSnapshotAsOf) 건은
+  // 최신 ECOUNT 재고 스냅숏에 이미 반영된 과거 이동이므로 이중 차감·이중 입고예정에서 제외한다.
+  const openTransfers = (input.openTransfers ?? []).filter((t) => {
+    if (
+      t.status === "EXPORTED" &&
+      input.stockSnapshotAsOf &&
+      t.expectedDate &&
+      t.expectedDate < input.stockSnapshotAsOf
+    ) {
+      return false;
+    }
+    return true;
+  });
   for (const t of openTransfers) {
     if (storageWh && t.fromWarehouseCode === storageWh) {
       sejongUsablePool.set(t.materialItemCode, (sejongUsablePool.get(t.materialItemCode) ?? dec(0)).minus(t.qty));

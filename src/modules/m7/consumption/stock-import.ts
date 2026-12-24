@@ -228,7 +228,7 @@ export function parseEcountStockGrid(
   const resolveWarehouse = (r: GridCell[]): string | null => {
     if (whCodeCol >= 0) {
       const c = String(r[whCodeCol] ?? "").trim();
-      if (c) return c;
+      if (c) return resolveWarehouseByAlias(c, opts.warehouses) ?? c;
     }
     if (whNameCol >= 0) {
       const raw = String(r[whNameCol] ?? "").trim();

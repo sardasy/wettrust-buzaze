@@ -145,4 +145,25 @@ describe("실제 ECOUNT 웹자료올리기 양식 일치 검증 (창고이동 13
     expect(ws.getRow(2).getCell(17).value).toBe(2880);
     expect(ws.getRow(2).getCell(26).value).toBe("LOT-2612A");
   });
+
+  it("세로형 재고 엑셀의 창고코드 열에 별칭(SEJONG·w-sj·세종)이 들어와도 표준 창고코드(W-SJ)로 정규화한다", () => {
+    const res = parseEcountStockGrid(
+      [
+        ["품목코드", "창고코드", "재고수량"],
+        ["IBX-WT-000-N01", "SEJONG", 200],
+        ["IBX-WT-000-N01", "w-sj", 200],
+        ["IBX-WT-000-N01", "세종", 101],
+      ],
+      {
+        warehouses: [
+          ...WAREHOUSES,
+          { ecountWarehouseCode: "W-SJ", name: "세종 제조소", code: "SEJONG" },
+        ],
+      }
+    );
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].warehouseCode).toBe("W-SJ");
+    expect(res.rows[0].qty.toString()).toBe("501");
+    expect(res.rows[0].usable).toBe(true);
+  });
 });
