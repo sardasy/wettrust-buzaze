@@ -5,6 +5,7 @@ export interface MrpLineSourceView {
   orderNo: string;
   orderQty: number;
   grossQty: string;
+  poLineStatus?: string;
 }
 
 export interface MrpLineView {
@@ -50,6 +51,7 @@ export interface MrpOrderGroup {
   groupKey: string;
   orderNo: string;
   isShared: boolean;
+  allCompleted: boolean;
   finishedSummary: string;
   lines: MrpLineView[];
   actionableCount: number;
@@ -236,10 +238,17 @@ export function groupMrpLinesByOrder(
           ? fgArr.join(" · ")
           : `${fgArr.slice(0, 2).join(" · ")} 외 ${fgArr.length - 2}종`;
 
+    const allCompleted =
+      groupLines.length > 0 &&
+      groupLines.every(
+        (l) => l.sources.length > 0 && l.sources.every((s) => s.poLineStatus === "COMPLETED")
+      );
+
     orderGroups.push({
       groupKey: key,
       orderNo: isShared ? "공용 자재 (복수 생산발주 합산)" : key === "__UNLINKED__" ? "발주 미연결 자재" : key,
       isShared,
+      allCompleted,
       finishedSummary,
       lines: groupLines,
       actionableCount,

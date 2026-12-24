@@ -132,11 +132,22 @@ export async function GET(req: Request) {
     const mrpMaterialCodes = [...new Set(mrpLines.map((l) => l.materialItemId))];
     const materialCodes = new Set(mrpMaterialCodes);
     const [reqLines, adoptions, preferredVendors, appliedBoms] = await Promise.all([
-      mrpMaterialCodes.length
+      mrpMaterialCodes.length && latestMrpRun
         ? prisma.requirementLine.findMany({
             where: {
               materialItemId: { in: mrpMaterialCodes },
-              snapshot: { status: "ACTIVE", poLine: { status: { in: ["CONFIRMED", "IN_PRODUCTION"] } } },
+              snapshot: {
+                status: "ACTIVE",
+                poLine: {
+                  OR: [
+                    { status: { in: ["CONFIRMED", "IN_PRODUCTION"] } },
+                    {
+                      status: "COMPLETED",
+                      completions: { some: { enteredAt: { gt: latestMrpRun.runAt } } },
+                    },
+                  ],
+                },
+              },
             },
             select: {
               materialItemId: true,
@@ -148,6 +159,7 @@ export async function GET(req: Request) {
                       finishedItemId: true,
                       orderQty: true,
                       completedQty: true,
+                      status: true,
                       order: { select: { orderNo: true, manufacturerId: true } },
                     },
                   },
@@ -179,7 +191,7 @@ export async function GET(req: Request) {
     );
     const sourcesByPair = new Map<
       string,
-      { finishedItemCode: string; orderNo: string; orderQty: number; grossQty: string }[]
+      { finishedItemCode: string; orderNo: string; orderQty: number; grossQty: string; poLineStatus: string }[]
     >();
     for (const r of reqLines) {
       const pl = r.snapshot.poLine;
@@ -190,6 +202,7 @@ export async function GET(req: Request) {
         orderNo: pl.order.orderNo,
         orderQty: pl.orderQty,
         grossQty: String(r.grossStockQty),
+        poLineStatus: pl.status,
       });
       sourcesByPair.set(k, arr);
     }

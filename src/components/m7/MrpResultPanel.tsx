@@ -450,6 +450,11 @@ export function MrpResultPanel({
                       {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                       <span className={grp.isShared ? "text-indigo-700" : "font-mono"}>{grp.orderNo}</span>
                     </button>
+                    {grp.allCompleted && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                        생산완료
+                      </span>
+                    )}
                     <span className="text-[11px] text-slate-500">{grp.finishedSummary}</span>
                     <span className="rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-600 ring-1 ring-slate-200">
                       자재 {grp.lines.length}행 · 신규발주 {grp.pendingCount}건
