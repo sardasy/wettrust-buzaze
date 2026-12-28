@@ -349,11 +349,14 @@ describe("ADR-001 Allocation Ledger — 6 Fitness Tests (Nov 2026 Real Fixtures)
       poLines,
     });
 
-    // 1) 유림산업: 2 statement lines -> 1 PO line, remaining = 0
+    // 1) 유림산업: 2 statement lines (1,280 + 640) -> 1 PO line (1,920)
+    // ADR-002 / 조각 1 #2 규칙 변경: 정확히 같은 수량을 먼저 연결하고, 남은 줄의 합이 발주 수량과 같으면
+    // 자동 확정(AUTO) 대신 분할 납품 제안(PROPOSED + SPLIT_DELIVERY_PROPOSAL)으로 담당자 확인을 거친다.
     const yrAllocs = res.allocations.filter((a) => a.poLineId === "po-yurim-234");
     expect(yrAllocs).toHaveLength(2);
-    expect(yrAllocs.every((a) => a.status === "AUTO")).toBe(true);
-    expect(res.poRemainingById.get("po-yurim-234")).toBe(0);
+    expect(yrAllocs.every((a) => a.status === "PROPOSED")).toBe(true);
+    expect(yrAllocs.every((a) => a.reasons.includes("SPLIT_DELIVERY_PROPOSAL"))).toBe(true);
+    expect(res.poRemainingById.get("po-yurim-234")).toBe(1920);
 
     // 2) 오타종: 1 statement line -> 2 PO lines FIFO split (15,000 + 32,000)
     const otaAllocs = res.allocations.filter((a) => a.statementLineId === "st-ota-merged");

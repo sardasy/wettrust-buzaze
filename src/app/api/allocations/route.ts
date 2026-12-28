@@ -22,6 +22,8 @@ const actionSchema = z.discriminatedUnion("action", [
     decision: z.enum(["CONFIRM", "REJECT"]),
     poLineId: z.string().optional().nullable(),
     closeRemainingShortage: z.boolean().optional(),
+    remainingAction: z.enum(["CLOSE", "KEEP"]).optional().nullable(),
+    paymentTypeDecision: z.enum(["FREE", "PAID"]).optional().nullable(),
     overrideReason: z.string().optional().nullable(),
   }),
 ]);
@@ -56,6 +58,8 @@ export async function POST(request: NextRequest) {
       action: parsed.decision,
       poLineId: parsed.poLineId,
       closeRemainingShortage: parsed.closeRemainingShortage,
+      remainingAction: parsed.remainingAction,
+      paymentTypeDecision: parsed.paymentTypeDecision,
       decidedBy: user,
       overrideReason: parsed.overrideReason,
     });

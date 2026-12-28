@@ -38,4 +38,5 @@ export type {
   ExcelTagWritebackItem,
   GeneratedAllocation,
   UnitConversionRule,
+  VendorItemAliasEntry,
 } from "./types";

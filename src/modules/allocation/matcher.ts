@@ -3,119 +3,75 @@ import type {
   AllocatableStatementLine,
   AllocationCandidate,
   UnitConversionRule,
+  VendorItemAliasEntry,
 } from "./types";
 
-function round6(n: number): number {
-  return Math.round(n * 1_000_000) / 1_000_000;
-}
-
-/**
- * ADR-001 Remaining Quantity Formula:
- * 남은 수량 = 발주 수량 − 확정된 배분 합계(AUTO | CONFIRMED) − 잔량 종결분
- */
-export function computePoLineRemainingQty(params: {
-  orderQty: number;
-  confirmedAllocationsPoQty: number;
-  closedShortageQty: number;
-}): number {
-  const raw =
-    params.orderQty -
-    params.confirmedAllocationsPoQty -
-    params.closedShortageQty;
-  const rounded = round6(raw);
-  return rounded <= 0.000001 ? 0 : rounded;
-}
-
-function normUnit(u: string): string {
-  const s = u.trim().toLowerCase();
-  if (s === "롤" || s === "rl" || s === "r/l" || s === "roll") return "r/l";
-  if (s === "개" || s === "매" || s === "장" || s === "pcs" || s === "ea") return "ea";
-  return s;
-}
-
-function normVendor(v: string): string {
-  return v
-    .replace(/주식회사|\(주\)|㈜|\s+/g, "")
-    .trim()
+function normText(s: string | null | undefined): string {
+  if (!s) return "";
+  return s
+    .replace(/\r?\n/g, " ")
+    .replace(/[\s\-_/()[\]·.,*™®]/g, "")
     .toLowerCase();
 }
 
-function normCode(c: string | null | undefined): string {
-  if (!c) return "";
-  return c.replace(/\s+/g, "").toUpperCase();
+function normUnit(u: string | null | undefined): string {
+  const s = (u ?? "").trim().toLowerCase();
+  if (s === "ea" || s === "개" || s === "매" || s === "장" || s === "pcs") return "ea";
+  if (s === "r/l" || s === "rl" || s === "롤" || s === "roll") return "r/l";
+  if (s === "kg" || s === "킬로그램") return "kg";
+  if (s === "통" || s === "drum" || s === "can") return "통";
+  return s || "ea";
 }
 
-function stripPackagingDecorators(name: string): string {
-  return name
-    .replace(/\(사급\)|-사급/g, "")
-    .replace(/\(카토너용\)|\(카터너용\)/g, "")
-    .replace(/-\d+차|\(\d+차\)/g, "")
-    .replace(/-wt\b|\(wt\)/gi, "")
-    .toLowerCase();
-}
-
-function normItemCompact(name: string): string {
-  return stripPackagingDecorators(name).replace(/[^0-9a-z가-힣]/g, "");
-}
-
-function tokenizeItem(name: string): string[] {
-  return stripPackagingDecorators(name)
-    .split(/[^0-9a-z가-힣.]+/)
+function tokenize(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[()[\]·.,*™®/\\_-]/g, " ")
+    .split(/\s+/)
     .map((t) => t.trim())
     .filter((t) => t.length >= 2);
 }
 
-function scoreItemSimilarity(
-  stmtLine: AllocatableStatementLine,
-  poLine: AllocatablePoLine
+export function computeItemMatchScore(
+  stmt: Pick<AllocatableStatementLine, "itemId" | "itemCode" | "itemName" | "rawItemName">,
+  po: Pick<AllocatablePoLine, "itemId" | "itemCode" | "itemName">
 ): number {
-  // If both carry explicit master itemIds: exact match = 60, mismatch = 0
-  if (stmtLine.itemId && poLine.itemId) {
-    return stmtLine.itemId === poLine.itemId ? 60 : 0;
+  if (stmt.itemId && po.itemId && stmt.itemId === po.itemId) return 100;
+  if (stmt.itemCode && po.itemCode && normText(stmt.itemCode) === normText(po.itemCode)) {
+    return 95;
   }
 
-  // Exact item code match
-  const sCode = normCode(stmtLine.itemCode);
-  const pCode = normCode(poLine.itemCode);
-  if (sCode && pCode && sCode.length >= 6 && sCode === pCode) {
-    return 55;
+  const sNames = [stmt.itemName, stmt.rawItemName].filter(Boolean).map(normText);
+  const pName = normText(po.itemName);
+  if (!pName) return 0;
+
+  for (const sn of sNames) {
+    if (!sn) continue;
+    if (sn === pName) return 90;
+    if (sn.length >= 4 && (sn.includes(pName) || pName.includes(sn))) return 75;
   }
 
-  const sCompact = normItemCompact(stmtLine.itemName);
-  const pCompact = normItemCompact(poLine.itemName);
-  if (!sCompact || !pCompact) return 0;
+  const sTokens = new Set([
+    ...tokenize(stmt.itemName),
+    ...tokenize(stmt.rawItemName ?? ""),
+  ]);
+  const pTokens = tokenize(po.itemName);
+  if (sTokens.size === 0 || pTokens.length === 0) return 0;
 
-  if (sCompact === pCompact) return 50;
-  if (
-    sCompact.length >= 5 &&
-    pCompact.length >= 5 &&
-    (sCompact.includes(pCompact) || pCompact.includes(sCompact))
-  ) {
-    return 42;
+  let hit = 0;
+  for (const pt of pTokens) {
+    if (sTokens.has(pt)) hit += 1;
   }
-
-  const sTokens = tokenizeItem(stmtLine.itemName);
-  const pTokens = new Set(tokenizeItem(poLine.itemName));
-  if (sTokens.length === 0 || pTokens.size === 0) return 0;
-
-  let overlap = 0;
-  for (const t of sTokens) {
-    if (pTokens.has(t)) overlap += 1;
-  }
-  const unionSize = new Set([...sTokens, ...pTokens]).size;
-  const jaccard = unionSize > 0 ? overlap / unionSize : 0;
-
-  if (jaccard >= 0.55) return 38;
-  // For USAGE basis (e.g., CNM 1.7g 용기세트 vs 용기 세트(1.7g용 백색)), allow core token + unit price match
-  if (stmtLine.billingBasis === "USAGE" && overlap >= 2) return 35;
-
+  const jaccard = hit / (sTokens.size + pTokens.length - hit);
+  if (jaccard >= 0.5) return Math.round(50 + jaccard * 30);
+  if (hit >= 2) return 45;
   return 0;
 }
 
 export function resolveUnitConversion(params: {
   stmtLine: AllocatableStatementLine;
   poLine: AllocatablePoLine;
-  conversionRules?: UnitConversionRule[];
+  rules: UnitConversionRule[];
 }): { factor: number; converted: boolean } {
   const poU = normUnit(params.poLine.unit);
   const stU = normUnit(params.stmtLine.unit);
@@ -123,127 +79,197 @@ export function resolveUnitConversion(params: {
     return { factor: 1, converted: false };
   }
 
-  const rules = params.conversionRules ?? [];
-  for (const r of rules) {
-    if (normUnit(r.poUnit) !== poU || normUnit(r.statementUnit) !== stU) {
+  const vendorNorm = normText(params.poLine.vendorName);
+  const poItemNorm = normText(params.poLine.itemName);
+  const stItemNorm = normText(params.stmtLine.itemName);
+
+  for (const rule of params.rules) {
+    if (normUnit(rule.poUnit) !== poU || normUnit(rule.statementUnit) !== stU) {
       continue;
     }
-    if (r.vendorKey) {
-      const vk = normVendor(r.vendorKey);
-      if (
-        !normVendor(params.poLine.vendorName).includes(vk) &&
-        !normVendor(params.stmtLine.vendorName).includes(vk)
-      ) {
+    if (rule.vendorKey && !vendorNorm.includes(normText(rule.vendorKey))) {
+      continue;
+    }
+    if (
+      rule.itemId &&
+      params.poLine.itemId &&
+      rule.itemId !== params.poLine.itemId
+    ) {
+      continue;
+    }
+    if (rule.itemKeyword) {
+      const kw = normText(rule.itemKeyword);
+      if (!poItemNorm.includes(kw) && !stItemNorm.includes(kw)) {
         continue;
       }
     }
-    if (r.itemId && r.itemId !== params.poLine.itemId && r.itemId !== params.stmtLine.itemId) {
-      continue;
-    }
-    if (r.itemKeyword) {
-      const kw = r.itemKeyword.toLowerCase();
-      const hay = `${params.poLine.itemName} ${params.stmtLine.itemName} ${
-        params.stmtLine.rawItemName ?? ""
-      }`.toLowerCase();
-      if (!hay.includes(kw)) {
-        continue;
-      }
-    }
-    return { factor: r.factor, converted: r.factor !== 1 };
+    return { factor: rule.factor, converted: true };
   }
 
   return { factor: 1, converted: false };
 }
 
-function isTaggedClosedInDifferentMonth(
-  sourceClosingTag: string | null | undefined,
-  targetYearMonth: string
-): boolean {
-  if (!sourceClosingTag) return false;
-  const tag = sourceClosingTag.trim();
-  if (!tag.includes("마감")) return false;
-  const targetMonthNum = Number(targetYearMonth.split("-")[1] || 0);
-  const expectedPrefix = `${targetMonthNum}월`;
-  return !tag.startsWith(expectedPrefix);
+export function computePoLineRemainingQty(params: {
+  orderQty: number;
+  confirmedAllocationsPoQty: number;
+  closedShortageQty: number;
+}): number {
+  const rem =
+    params.orderQty - params.confirmedAllocationsPoQty - params.closedShortageQty;
+  return Math.max(0, Math.round(rem * 1_000_000) / 1_000_000);
 }
 
-/**
- * PURE MATCHING FUNCTION:
- * Generates and scores candidate PO lines for a single statement line.
- * Never mutates state and never decides AUTO vs PROPOSED.
- */
+function sameVendor(stmt: AllocatableStatementLine, po: AllocatablePoLine): boolean {
+  if (stmt.vendorId && po.vendorId && stmt.vendorId === po.vendorId) return true;
+  return normText(stmt.vendorName) === normText(po.vendorName);
+}
+
+function matchesVendorAlias(
+  stmt: AllocatableStatementLine,
+  po: AllocatablePoLine,
+  aliases: VendorItemAliasEntry[]
+): boolean {
+  if (aliases.length === 0) return false;
+  const stmtNames = new Set(
+    [stmt.rawItemName, stmt.itemName].filter(Boolean).map(normText)
+  );
+  const poNameNorm = normText(po.itemName);
+  for (const alias of aliases) {
+    if (alias.vendorId !== stmt.vendorId && alias.vendorId !== po.vendorId) {
+      continue;
+    }
+    if (!stmtNames.has(normText(alias.statementName))) {
+      continue;
+    }
+    if (alias.itemId && po.itemId && alias.itemId === po.itemId) {
+      return true;
+    }
+    if (normText(alias.poItemName) === poNameNorm) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function scoreStatementLineCandidates(params: {
   stmtLine: AllocatableStatementLine;
   poLines: AllocatablePoLine[];
-  inFlightAllocatedByPoId?: ReadonlyMap<string, number>;
+  inFlightAllocatedByPoId: Map<string, number>;
   conversionRules?: UnitConversionRule[];
+  vendorAliases?: VendorItemAliasEntry[];
 }): AllocationCandidate[] {
-  const { stmtLine, poLines, inFlightAllocatedByPoId, conversionRules } = params;
+  const rules = params.conversionRules ?? [];
+  const aliases = params.vendorAliases ?? [];
   const candidates: AllocationCandidate[] = [];
 
-  for (const poLine of poLines) {
-    const sameVendor =
-      (stmtLine.vendorId && poLine.vendorId && stmtLine.vendorId === poLine.vendorId) ||
-      normVendor(stmtLine.vendorName) === normVendor(poLine.vendorName);
-    if (!sameVendor) continue;
+  for (const po of params.poLines) {
+    if (!sameVendor(params.stmtLine, po)) continue;
 
-    const itemMatchScore = scoreItemSimilarity(stmtLine, poLine);
-    if (itemMatchScore <= 0) continue;
-
-    const { factor, converted } = resolveUnitConversion({
-      stmtLine,
-      poLine,
-      conversionRules,
-    });
-
-    const poUnitQty = round6(stmtLine.billedQty / factor);
-    const billedPoUnitPrice = round6(stmtLine.billedUnitPrice * factor);
-    const unitPriceMatched = Math.abs(billedPoUnitPrice - poLine.unitPrice) < 0.005;
-
-    const inFlight = inFlightAllocatedByPoId?.get(poLine.id) ?? 0;
-    const remainingPoQty = computePoLineRemainingQty({
-      orderQty: poLine.orderQty,
-      confirmedAllocationsPoQty: poLine.priorConfirmedPoQty + inFlight,
-      closedShortageQty: poLine.closedShortageQty,
-    });
-
-    const priorMonthClosed = isTaggedClosedInDifferentMonth(
-      poLine.sourceClosingTag,
-      stmtLine.yearMonth
+    // ADR-002 결정 4: 두 줄의 품목 기준정보(itemId)가 모두 있고 서로 다르면 충돌
+    const itemIdMismatch = Boolean(
+      params.stmtLine.itemId && po.itemId && params.stmtLine.itemId !== po.itemId
     );
-    const isAlreadyClosed = remainingPoQty <= 0.0005 || priorMonthClosed;
+
+    const matchedByAlias = !itemIdMismatch && matchesVendorAlias(params.stmtLine, po, aliases);
+    let itemMatchScore = itemIdMismatch ? 0 : computeItemMatchScore(params.stmtLine, po);
+    if (matchedByAlias) {
+      itemMatchScore = Math.max(itemMatchScore, 95);
+    }
+
+    const poNameNorm = normText(po.itemName);
+    const exactNameMatch =
+      !itemIdMismatch &&
+      [params.stmtLine.itemName, params.stmtLine.rawItemName]
+        .filter(Boolean)
+        .some((n) => normText(n) === poNameNorm);
+
+    const conv = resolveUnitConversion({
+      stmtLine: params.stmtLine,
+      poLine: po,
+      rules,
+    });
+
+    const poUnitQty =
+      Math.round((params.stmtLine.billedQty / conv.factor) * 1_000_000) / 1_000_000;
+    const billedPoUnitPrice =
+      Math.round(params.stmtLine.billedUnitPrice * conv.factor * 100) / 100;
+    const priceDiff = Math.abs(billedPoUnitPrice - po.unitPrice);
+    const unitPriceMatched = priceDiff <= 0.01;
+
+    const inFlight = params.inFlightAllocatedByPoId.get(po.id) ?? 0;
+    const remainingPoQty = computePoLineRemainingQty({
+      orderQty: po.orderQty,
+      confirmedAllocationsPoQty: po.priorConfirmedPoQty + inFlight,
+      closedShortageQty: po.closedShortageQty,
+    });
+
+    const isAlreadyClosed =
+      Boolean(po.sourceClosingTag && po.sourceClosingTag.trim().length > 0) ||
+      remainingPoQty <= 0.0005;
+
+    const exactRemainingQty =
+      !isAlreadyClosed && Math.abs(poUnitQty - remainingPoQty) <= 0.0005;
+    const withinRemainingQty =
+      !isAlreadyClosed && poUnitQty <= remainingPoQty + 0.0005;
+    const exactOrderQtyClosed =
+      isAlreadyClosed && Math.abs(poUnitQty - po.orderQty) <= 0.0005;
+
+    // ADR-002 결정 4: 품명이 달라도 같은 업체에서 환산 단가와 수량 조건이 맞으면 후보로 포함
+    const eligibleByQtyPrice =
+      unitPriceMatched && (exactRemainingQty || withinRemainingQty || exactOrderQtyClosed);
+
+    if (itemMatchScore <= 0 && !eligibleByQtyPrice) {
+      continue;
+    }
+
+    const matchedByQtyPriceOnly = itemMatchScore <= 0;
 
     let totalScore = itemMatchScore;
-    if (unitPriceMatched) totalScore += 20;
-    if (!isAlreadyClosed) totalScore += 10;
-    if (!isAlreadyClosed && Math.abs(remainingPoQty - poUnitQty) < 0.0005) {
-      totalScore += 10;
+    if (unitPriceMatched) totalScore += 30;
+    else totalScore -= 30;
+
+    if (!isAlreadyClosed) {
+      if (exactRemainingQty) {
+        totalScore += 30;
+      } else if (withinRemainingQty) {
+        totalScore += 15;
+      }
+    } else {
+      totalScore -= 40;
+    }
+
+    if (itemIdMismatch) {
+      totalScore -= 25;
     }
 
     candidates.push({
-      poLine,
+      poLine: po,
       itemMatchScore,
       totalScore,
-      conversionFactor: factor,
-      unitConverted: converted,
+      conversionFactor: conv.factor,
+      unitConverted: conv.converted,
       poUnitQty,
       billedPoUnitPrice,
       unitPriceMatched,
       remainingPoQty,
       isAlreadyClosed,
+      itemIdMismatch,
+      matchedByAlias,
+      matchedByQtyPriceOnly,
+      exactNameMatch,
     });
   }
 
-  return candidates.sort((a, b) => {
+  candidates.sort((a, b) => {
     if (a.isAlreadyClosed !== b.isAlreadyClosed) {
       return a.isAlreadyClosed ? 1 : -1;
     }
-    // FIFO among equally matched open POs
-    if (b.totalScore !== a.totalScore) {
-      return b.totalScore - a.totalScore;
+    if (a.totalScore !== b.totalScore) return b.totalScore - a.totalScore;
+    if (a.poLine.orderDate !== b.poLine.orderDate) {
+      return a.poLine.orderDate.localeCompare(b.poLine.orderDate);
     }
-    const dateCmp = a.poLine.orderDate.localeCompare(b.poLine.orderDate);
-    if (dateCmp !== 0) return dateCmp;
-    return a.poLine.id.localeCompare(b.poLine.id);
+    return a.poLine.poNumber.localeCompare(b.poLine.poNumber);
   });
+
+  return candidates;
 }

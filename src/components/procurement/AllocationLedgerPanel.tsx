@@ -25,6 +25,7 @@ export interface AllocationItemView {
   matchScore: number;
   reasons: string[];
   explanation: string | null;
+  remainingQtyAction?: string | null;
   statementLine: {
     id: string;
     vendorId: string | null;
@@ -35,8 +36,11 @@ export interface AllocationItemView {
     billedQty: string | number;
     billedUnitPrice: string | number;
     paymentType: "PAID" | "FREE";
+    unitPriceBlank?: boolean;
     statement?: {
-      vendor?: { billingBasis?: "DELIVERY" | "USAGE" | "REBILL" } | null;
+      vendor?: {
+        billingBasis?: "DELIVERY" | "USAGE" | "REBILL" | "PASS_THROUGH" | "GOODS";
+      } | null;
     };
   };
   poLine: {
@@ -57,12 +61,19 @@ export interface AllocationItemView {
 const REASON_LABELS: Record<string, string> = {
   EXACT_SINGLE_MATCH: "단일 발주 일치",
   EXACT_SPLIT_MATCH: "복수 발주 분할 일치",
+  QTY_PRICE_UNIQUE: "수량·단가 1:1 유일 일치",
+  SPLIT_DELIVERY_PROPOSAL: "분할 납품 합산 제안",
+  REMAINING_QTY_DECISION_NEEDED: "잔량 종료·유지 선택 필요",
   UNIT_CONVERTED_MATCH: "단위 환산 일치",
+  VENDOR_ALIAS_MATCH: "업체 별칭 일치",
   UNIT_PRICE_MISMATCH: "발주 단가 불일치",
+  ITEM_MASTER_MISMATCH: "품목 기준정보 충돌",
   AMBIGUOUS_MULTIPLE_PO_LINES: "복수 발주 경합",
   ALREADY_CLOSED_PO_REBILL: "기마감 재청구 의심",
   YIELD_OR_PARTIAL_VARIANCE: "수율/초과 차이",
   USAGE_BASIS_CANDIDATE: "사용량 기준 청구",
+  BASIS_AMOUNT_CHECK: "기준 금액 확인",
+  BLANK_UNIT_PRICE: "단가 공란 (무상 확인)",
   FREE_BUNDLED_ITEM: "무상 동봉(0원)",
   UNMATCHED_STATEMENT_LINE: "대응 발주 없음",
 };
@@ -94,6 +105,16 @@ export function AllocationLedgerPanel({
     Record<string, { message: string; remainingQty: number; requestedQty: number }>
   >({});
   const [overrideReasonMap, setOverrideReasonMap] = useState<Record<string, string>>({});
+  const [removedLinesNotice, setRemovedLinesNotice] = useState<
+    Array<{
+      id: string;
+      vendorNameRaw: string;
+      rawItemName: string;
+      billedQty: number;
+      billedSupplyAmount: number;
+      hadConfirmedAllocation: boolean;
+    }>
+  >([]);
 
   const counts = useMemo(() => {
     const c = { ALL: allocations.length, PROPOSED: 0, AUTO: 0, CONFIRMED: 0, REJECTED: 0 };
@@ -131,9 +152,18 @@ export function AllocationLedgerPanel({
         onNotify({ type: "err", text: data.error || "명세서 업로드 실패" });
         return;
       }
+      if (Array.isArray(data.ingested?.removedLines) && data.ingested.removedLines.length > 0) {
+        setRemovedLinesNotice(data.ingested.removedLines);
+      } else {
+        setRemovedLinesNotice([]);
+      }
+      const preservedPart =
+        data.ingested?.preservedCount > 0
+          ? ` (기존 유지 ${data.ingested.preservedCount}행)`
+          : "";
       onNotify({
         type: "ok",
-        text: `${yearMonth} 명세서 ${data.ingested.lineCount}행 적재 및 배분 완료 (자동 확정 ${data.allocation?.autoCount ?? 0}건 / 검토 대기 ${data.allocation?.proposedCount ?? 0}건)`,
+        text: `${yearMonth} 명세서 ${data.ingested.lineCount}행 적재${preservedPart} 및 배분 완료 (자동 확정 ${data.allocation?.autoCount ?? 0}건 / 검토 대기 ${data.allocation?.proposedCount ?? 0}건)`,
       });
       await onChanged();
     } finally {
@@ -167,12 +197,16 @@ export function AllocationLedgerPanel({
   async function handleDecision(
     alloc: AllocationItemView,
     decision: "CONFIRM" | "REJECT",
-    overrideReason?: string
+    opts?: {
+      overrideReason?: string;
+      remainingAction?: "CLOSE" | "KEEP";
+      paymentTypeDecision?: "FREE" | "PAID";
+    }
   ) {
     setBusy(true);
     try {
       const overridePo = overridePoLineMap[alloc.id];
-      const trimmedReason = overrideReason?.trim() || "";
+      const trimmedReason = opts?.overrideReason?.trim() || "";
       const res = await fetch("/api/allocations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -183,7 +217,12 @@ export function AllocationLedgerPanel({
           ...(overridePo !== undefined
             ? { poLineId: overridePo || null }
             : {}),
-          closeRemainingShortage: Boolean(closeShortageMap[alloc.id]),
+          closeRemainingShortage:
+            opts?.remainingAction === "CLOSE" || Boolean(closeShortageMap[alloc.id]),
+          ...(opts?.remainingAction ? { remainingAction: opts.remainingAction } : {}),
+          ...(opts?.paymentTypeDecision
+            ? { paymentTypeDecision: opts.paymentTypeDecision }
+            : {}),
           ...(trimmedReason ? { overrideReason: trimmedReason } : {}),
         }),
       });
@@ -318,6 +357,31 @@ export function AllocationLedgerPanel({
       </div>
 
       {/* Filter & Summary Pills */}
+      {removedLinesNotice.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold">
+              재업로드에서 빠진 줄 {removedLinesNotice.length}건 확인 필요
+            </span>
+            <button
+              type="button"
+              onClick={() => setRemovedLinesNotice([])}
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              확인 완료
+            </button>
+          </div>
+          <ul className="mt-2 list-disc space-y-0.5 pl-5 text-[11px]">
+            {removedLinesNotice.map((r) => (
+              <li key={r.id}>
+                {r.vendorNameRaw} · {r.rawItemName} ({r.billedQty.toLocaleString()} /{" "}
+                {fmtWon(Number(r.billedSupplyAmount))})
+                {r.hadConfirmedAllocation ? " — 기존 확정/거절 이력 있음" : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
@@ -413,6 +477,10 @@ export function AllocationLedgerPanel({
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
                         {basis === "USAGE"
                           ? "사용량 기준"
+                          : basis === "PASS_THROUGH"
+                          ? "하위 증빙 기준"
+                          : basis === "GOODS"
+                          ? "상품 기준"
                           : basis === "REBILL"
                           ? "재청구 대조"
                           : "납품 기준"}
@@ -500,10 +568,13 @@ export function AllocationLedgerPanel({
                             key={rc}
                             className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                               rc === "UNIT_PRICE_MISMATCH" ||
-                              rc === "ALREADY_CLOSED_PO_REBILL"
+                              rc === "ALREADY_CLOSED_PO_REBILL" ||
+                              rc === "ITEM_MASTER_MISMATCH"
                                 ? "bg-rose-100 text-rose-800"
                                 : rc === "EXACT_SINGLE_MATCH" ||
                                   rc === "EXACT_SPLIT_MATCH" ||
+                                  rc === "QTY_PRICE_UNIQUE" ||
+                                  rc === "VENDOR_ALIAS_MATCH" ||
                                   rc === "UNIT_CONVERTED_MATCH" ||
                                   rc === "FREE_BUNDLED_ITEM"
                                 ? "bg-emerald-50 text-emerald-700"
@@ -523,44 +594,124 @@ export function AllocationLedgerPanel({
                     <td className="px-3 py-2.5 text-center">
                       {a.status === "PROPOSED" ? (
                         <div className="space-y-1">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleDecision(a, "CONFIRM")}
-                              className="inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
-                            >
-                              <CheckCircle2 className="h-3 w-3 shrink-0" />
-                              확정
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => handleDecision(a, "REJECT")}
-                              className="inline-flex items-center gap-0.5 whitespace-nowrap rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
-                            >
-                              <XCircle className="h-3 w-3 shrink-0" />
-                              거절
-                            </button>
-                          </div>
-                          {(overridePoLineMap[a.id] ?? a.poLine?.id) && (
-                            <label className="inline-flex items-center gap-1 text-[10px] text-slate-600">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(closeShortageMap[a.id])}
-                                onChange={(e) =>
-                                  setCloseShortageMap((prev) => ({
-                                    ...prev,
-                                    [a.id]: e.target.checked,
-                                  }))
+                          {a.reasons.includes("BLANK_UNIT_PRICE") ? (
+                            <div className="flex flex-wrap items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleDecision(a, "CONFIRM", {
+                                    paymentTypeDecision: "FREE",
+                                  })
                                 }
-                              />
-                              잔량 종결
-                            </label>
+                                className="whitespace-nowrap rounded bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                              >
+                                무상 확정(0원)
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleDecision(a, "CONFIRM", {
+                                    paymentTypeDecision: "PAID",
+                                  })
+                                }
+                                className="whitespace-nowrap rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                              >
+                                유상 확정
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDecision(a, "REJECT")}
+                                className="whitespace-nowrap rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                거절
+                              </button>
+                            </div>
+                          ) : a.reasons.includes("REMAINING_QTY_DECISION_NEEDED") ? (
+                            <div className="flex flex-wrap items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleDecision(a, "CONFIRM", {
+                                    remainingAction: "CLOSE",
+                                  })
+                                }
+                                className="whitespace-nowrap rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                              >
+                                잔량 종료 확정
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  handleDecision(a, "CONFIRM", {
+                                    remainingAction: "KEEP",
+                                  })
+                                }
+                                className="whitespace-nowrap rounded border border-indigo-300 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                              >
+                                잔량 유지 확정
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDecision(a, "REJECT")}
+                                className="whitespace-nowrap rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                              >
+                                거절
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDecision(a, "CONFIRM")}
+                                  className="inline-flex items-center gap-0.5 whitespace-nowrap rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                                >
+                                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                  확정
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDecision(a, "REJECT")}
+                                  className="inline-flex items-center gap-0.5 whitespace-nowrap rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  <XCircle className="h-3 w-3 shrink-0" />
+                                  거절
+                                </button>
+                              </div>
+                              {(overridePoLineMap[a.id] ?? a.poLine?.id) && (
+                                <label className="inline-flex items-center gap-1 text-[10px] text-slate-600">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(closeShortageMap[a.id])}
+                                    onChange={(e) =>
+                                      setCloseShortageMap((prev) => ({
+                                        ...prev,
+                                        [a.id]: e.target.checked,
+                                      }))
+                                    }
+                                  />
+                                  잔량 종결
+                                </label>
+                              )}
+                            </>
                           )}
                         </div>
                       ) : (
-                        <span className="text-[11px] text-slate-400">처리완료</span>
+                        <span className="text-[11px] text-slate-400">
+                          {a.remainingQtyAction === "CLOSE"
+                            ? "처리완료(잔량종료)"
+                            : a.remainingQtyAction === "KEEP"
+                            ? "처리완료(잔량유지)"
+                            : "처리완료"}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -584,7 +735,11 @@ export function AllocationLedgerPanel({
                           <button
                             type="button"
                             disabled={busy || !(overrideReasonMap[a.id] ?? "").trim()}
-                            onClick={() => handleDecision(a, "CONFIRM", overrideReasonMap[a.id])}
+                            onClick={() =>
+                              handleDecision(a, "CONFIRM", {
+                                overrideReason: overrideReasonMap[a.id],
+                              })
+                            }
                             className="rounded bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
                           >
                             사유 포함 재확정

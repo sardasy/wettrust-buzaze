@@ -1,16 +1,28 @@
-export type BillingBasis = "DELIVERY" | "USAGE" | "REBILL";
+export type BillingBasis =
+  | "DELIVERY"
+  | "USAGE"
+  | "REBILL"
+  | "PASS_THROUGH"
+  | "GOODS";
 
 export type AllocationStatus = "AUTO" | "PROPOSED" | "CONFIRMED" | "REJECTED";
 
 export type AllocationReasonCode =
   | "EXACT_SINGLE_MATCH"
   | "EXACT_SPLIT_MATCH"
+  | "QTY_PRICE_UNIQUE"
+  | "SPLIT_DELIVERY_PROPOSAL"
+  | "REMAINING_QTY_DECISION_NEEDED"
   | "UNIT_CONVERTED_MATCH"
+  | "VENDOR_ALIAS_MATCH"
   | "UNIT_PRICE_MISMATCH"
+  | "ITEM_MASTER_MISMATCH"
   | "AMBIGUOUS_MULTIPLE_PO_LINES"
   | "ALREADY_CLOSED_PO_REBILL"
   | "YIELD_OR_PARTIAL_VARIANCE"
   | "USAGE_BASIS_CANDIDATE"
+  | "BASIS_AMOUNT_CHECK"
+  | "BLANK_UNIT_PRICE"
   | "FREE_BUNDLED_ITEM"
   | "UNMATCHED_STATEMENT_LINE";
 
@@ -21,6 +33,13 @@ export interface UnitConversionRule {
   poUnit: string;
   statementUnit: string;
   factor: number; // 1 poUnit = factor * statementUnit (e.g., 1 통 = 18 kg)
+}
+
+export interface VendorItemAliasEntry {
+  vendorId: string;
+  statementName: string;
+  poItemName: string;
+  itemId?: string | null;
 }
 
 export interface AllocatablePoLine {
@@ -59,6 +78,8 @@ export interface AllocatableStatementLine {
   billedUnitPrice: number;
   billedSupplyAmount: bigint;
   paymentType: "PAID" | "FREE";
+  unitPriceBlank?: boolean;
+  paymentTypeExplicit?: boolean;
   taxType?: "TAXABLE" | "ZERO_RATED" | "EXEMPT";
   note?: string | null;
 }
@@ -74,6 +95,10 @@ export interface AllocationCandidate {
   unitPriceMatched: boolean;
   remainingPoQty: number;
   isAlreadyClosed: boolean;
+  itemIdMismatch?: boolean;
+  matchedByAlias?: boolean;
+  matchedByQtyPriceOnly?: boolean;
+  exactNameMatch?: boolean;
 }
 
 export interface GeneratedAllocation {

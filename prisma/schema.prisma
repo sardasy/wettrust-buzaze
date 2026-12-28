@@ -97,6 +97,8 @@ enum BillingBasis {
   DELIVERY
   USAGE
   REBILL
+  PASS_THROUGH
+  GOODS
 }
 
 enum AllocationStatus {
@@ -155,6 +157,7 @@ model Vendor {
   purchaseOrders        PurchaseOrder[]
   closingConfirmations  ClosingConfirmation[]
   vendorStatements      VendorStatement[]
+  itemAliases           VendorItemAlias[]
 }
 
 model Item {
@@ -550,9 +553,11 @@ model StatementLine {
   billedSupplyAmount BigInt
   billedVatAmount    BigInt
   billedTotalAmount  BigInt
-  taxType            TaxType         @default(TAXABLE)
-  paymentType        PaymentType     @default(PAID)
-  note               String?
+  taxType             TaxType         @default(TAXABLE)
+  paymentType         PaymentType     @default(PAID)
+  unitPriceBlank      Boolean         @default(false)
+  paymentTypeExplicit Boolean         @default(false)
+  note                String?
   sortOrder          Int             @default(0)
   createdAt          DateTime        @default(now())
 
@@ -580,6 +585,8 @@ model Allocation {
   matchScore            Int                @default(0)
   reasons               String[]           @default([])
   explanation           String?
+  inputFingerprint      String?
+  remainingQtyAction    String?
   decidedBy             String?
   decidedAt             DateTime?
   createdAt             DateTime           @default(now())
@@ -588,6 +595,22 @@ model Allocation {
   @@index([yearMonth, status])
   @@index([statementLineId])
   @@index([poLineId])
+}
+
+model VendorItemAlias {
+  id            String   @id @default(cuid())
+  vendorId      String
+  vendor        Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  statementName String
+  statementNorm String
+  poItemName    String
+  itemId        String?
+  confirmedBy   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([vendorId, statementNorm])
+  @@index([vendorId])
 }
 
 // ============================================================================

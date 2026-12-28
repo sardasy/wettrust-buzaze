@@ -16,6 +16,8 @@ export interface ParsedStatementRow {
   billedTotalAmount: bigint;
   taxType: TaxType;
   paymentType: PaymentType;
+  unitPriceBlank?: boolean;
+  paymentTypeExplicit?: boolean;
   note: string | null;
 }
 
@@ -39,6 +41,18 @@ function cellStr(cell: ExcelJS.Cell): string {
     }
   }
   return String(v).trim();
+}
+
+function isBlankCell(cell: ExcelJS.Cell): boolean {
+  const v = cell.value;
+  if (v === null || v === undefined) return true;
+  if (typeof v === "object" && "result" in v) {
+    if (v.result === null || v.result === undefined) return true;
+    const s = String(v.result).trim();
+    return s === "" || s === "-";
+  }
+  const s = cellStr(cell).trim();
+  return s === "" || s === "-";
 }
 
 function cellNum(cell: ExcelJS.Cell): number {
@@ -221,8 +235,10 @@ export async function parseStatementExcel(params: {
     const noteCol = colMap.get("note");
 
     const billedQty = qtyCol ? cellNum(row.getCell(qtyCol)) : 0;
-    const billedUnitPrice = priceCol ? cellNum(row.getCell(priceCol)) : 0;
+    const rawPriceBlank = priceCol ? isBlankCell(row.getCell(priceCol)) : false;
+    const billedUnitPrice = priceCol && !rawPriceBlank ? cellNum(row.getCell(priceCol)) : 0;
     const supplyNum = supplyCol ? cellNum(row.getCell(supplyCol)) : 0;
+    const unitPriceBlank = rawPriceBlank && supplyNum === 0;
     const billedSupplyAmount = BigInt(
       Math.round(supplyNum || billedQty * billedUnitPrice)
     );
@@ -238,11 +254,19 @@ export async function parseStatementExcel(params: {
         : rawTotal;
 
     const rawPayment = paymentCol ? cellStr(row.getCell(paymentCol)) : "";
-    const paymentType: PaymentType =
-      /무상|free/i.test(rawPayment) ||
-      (billedQty > 0 && billedUnitPrice === 0 && billedSupplyAmount === 0n)
-        ? "FREE"
-        : "PAID";
+    const isExplicitFree = /무상|free/i.test(rawPayment);
+    const isExplicitPaid = /유상|paid/i.test(rawPayment);
+    const paymentTypeExplicit = isExplicitFree || isExplicitPaid;
+    // 조각 1 #6: 단가가 빈 줄은 0원이나 무상으로 자동 단정하지 않는다.
+    const paymentType: PaymentType = isExplicitFree
+      ? "FREE"
+      : isExplicitPaid
+        ? "PAID"
+        : unitPriceBlank
+          ? "PAID"
+          : billedQty > 0 && billedUnitPrice === 0 && billedSupplyAmount === 0n
+            ? "FREE"
+            : "PAID";
 
     const taxType: TaxType =
       billedSupplyAmount > 0n && billedVatAmount === 0n ? "ZERO_RATED" : "TAXABLE";
@@ -271,6 +295,8 @@ export async function parseStatementExcel(params: {
       billedTotalAmount,
       taxType,
       paymentType,
+      unitPriceBlank,
+      paymentTypeExplicit,
       note,
     });
   }
