@@ -14,7 +14,10 @@ const itemSchema = z.object({
   vendorId: z.string().optional().nullable(),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const items = await listItems();
   return jsonResponse({ items });
 }

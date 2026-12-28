@@ -36,6 +36,9 @@ const legacyReceiptSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const yearMonth = request.nextUrl.searchParams.get("yearMonth") ?? undefined;
   const onlyExceptions = request.nextUrl.searchParams.get("onlyExceptions") === "true";
   const receipts = onlyExceptions

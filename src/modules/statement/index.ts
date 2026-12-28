@@ -3,4 +3,5 @@ export {
   ingestStatementExcel,
   ingestStatementRows,
   listStatementLines,
+  StatementPeriodLockedError,
 } from "./service";

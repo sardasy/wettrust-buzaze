@@ -330,6 +330,8 @@ export async function GET(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const user = await requireM7User(req);
+  if (user instanceof Response) return user;
   const { id } = await context.params;
   return handleExport(req, id);
 }

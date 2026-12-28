@@ -38,6 +38,12 @@ interface MutableVendorBucket {
   hometaxBuyerAddresses: string[];
   evidenceApprovalNos: string[];
   observedBizNos: Map<string, string>;
+  unverifiedFreeItems: string[];
+}
+
+export function hasExplicitFreeEvidence(note: string | null | undefined): boolean {
+  if (!note) return false;
+  return /(무상|샘플|증정|서비스|free|무료|시제품|테스트용)/i.test(note);
 }
 
 function extractYearMonth(rawDate: string | null | undefined): string | null {
@@ -141,6 +147,7 @@ export function reconcileThreeWay(params: {
         hometaxBuyerAddresses: [],
         evidenceApprovalNos: [],
         observedBizNos: new Map(),
+        unverifiedFreeItems: [],
       };
       buckets.set(vendorKey, bucket);
     }
@@ -157,6 +164,18 @@ export function reconcileThreeWay(params: {
     b.internalSupply += line.supplyAmount;
     b.internalVat += line.vatAmount;
     b.internalTotal += line.totalAmount;
+    const hasValidFreeEvidence =
+      (line.paymentType === "FREE" && line.paymentTypeExplicit === true) ||
+      hasExplicitFreeEvidence(line.note);
+    if (
+      typeof line.quantity === "number" &&
+      line.quantity > 0 &&
+      (line.unitPrice === 0 || line.unitPrice === null) &&
+      line.supplyAmount === 0n &&
+      !hasValidFreeEvidence
+    ) {
+      b.unverifiedFreeItems.push(line.itemName || `${b.vendorName} (${line.quantity})`);
+    }
   }
 
   for (const line of params.ecountLines) {
@@ -421,6 +440,19 @@ export function reconcileThreeWay(params: {
       }
     }
 
+    // T13: 무상 근거 없이 단가 0원/공란인 행은 자동 무상 확정 대신 미확인 경고로 남김
+    if (b.unverifiedFreeItems.length > 0) {
+      exceptions.push({
+        vendorKey: b.vendorKey,
+        vendorName: b.vendorName,
+        businessRegNo: b.businessRegNo,
+        code: "AMOUNT_MISMATCH",
+        severity: "WARNING",
+        message: `[단가 미확인·무상 근거 누락] 수량>0·단가 0/공란 행 ${b.unverifiedFreeItems.length}건 (${b.unverifiedFreeItems.slice(0, 3).join(", ")}). 무상 근거 또는 단가를 확인하세요.`,
+        amountDiff: 0n,
+      });
+    }
+
     const hasError = exceptions.some((e) => e.severity === "ERROR");
     const status = hasError ? "EXCEPTION" : "MATCHED";
 
@@ -479,6 +511,10 @@ export function reconcileThreeWay(params: {
 
   const matchedCount = vendorRows.filter((v) => v.status === "MATCHED").length;
   const exceptionVendorCount = vendorRows.length - matchedCount;
+  const unverifiedFreePriceCount = [...buckets.values()].reduce(
+    (s, b) => s + b.unverifiedFreeItems.length,
+    0
+  );
 
   return {
     mode: effectiveMode,
@@ -497,5 +533,8 @@ export function reconcileThreeWay(params: {
     hometaxGrandTotal,
     vendors: vendorRows,
     exceptions: allExceptions,
+    unverifiedFreePriceCount,
+    r10ReceiptVerificationStatus: "NOT_VERIFIED_PHASE1",
+    r10Notice: "1차 마감 범위: 발주·입고(R10) 미검증",
   };
 }

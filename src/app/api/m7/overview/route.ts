@@ -305,6 +305,7 @@ export async function GET(req: Request) {
               completedOn: c.completedOn.toISOString().slice(0, 10),
               sourceKey: c.sourceKey,
               lotNo: c.lotNo,
+              reversalOfId: c.reversalOfId,
               enteredBy: c.enteredBy,
             })),
           };

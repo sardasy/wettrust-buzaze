@@ -19,6 +19,8 @@ export {
 } from "./readonly";
 
 export {
+  AllocationOverLimitError,
+  AllocationPeriodLockedError,
   decideAllocation,
   executeMonthlyAllocation,
   exportWritebackPoExcel,

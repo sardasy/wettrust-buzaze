@@ -56,6 +56,8 @@ interface PeriodListItem {
   hometaxFileName: string | null;
   internalFileName: string | null;
   reconciledAt: string | null;
+  confirmedBy?: string | null;
+  confirmedAt?: string | null;
   _count: {
     internalLines: number;
     ecountLines: number;
@@ -203,6 +205,9 @@ export function ClosingWorkbench() {
     openIssues: 0,
   });
   const [loading, setLoading] = useState(false);
+  const [confirmingPeriod, setConfirmingPeriod] = useState(false);
+  const [confirmBlockError, setConfirmBlockError] = useState<string | null>(null);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [showErpDraft, setShowErpDraft] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -301,6 +306,11 @@ export function ClosingWorkbench() {
       detail?.yearMonth ? loadAllocations(detail.yearMonth) : Promise.resolve(),
     ]);
   }, [loadVendors, loadOrders, loadOverdue, overdueRefDate, loadExceptionReceipts, detail?.yearMonth, loadConfirmations, loadAllocations]);
+
+  useEffect(() => {
+    setConfirmBlockError(null);
+    setShowConfirmModal(false);
+  }, [selectedId]);
 
   useEffect(() => {
     let active = true;
@@ -452,6 +462,31 @@ export function ClosingWorkbench() {
       }
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleConfirmPeriod() {
+    if (!selectedId) return;
+    setShowConfirmModal(false);
+    setConfirmingPeriod(true);
+    setConfirmBlockError(null);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/closing/periods/${selectedId}/confirm`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setConfirmBlockError(data.error || "마감 확정에 실패했습니다.");
+        return;
+      }
+      setMessage({
+        type: "ok",
+        text: `${detail?.yearMonth ?? ""} 매입 마감 확정 완료 (확정자: ${data.period?.confirmedBy ?? "-"})`,
+      });
+      await Promise.all([loadPeriods(), loadDetail(selectedId)]);
+    } finally {
+      setConfirmingPeriod(false);
     }
   }
 
@@ -926,8 +961,92 @@ export function ClosingWorkbench() {
             <FileSpreadsheet className="h-4 w-4" />
             ERP 기안자료 생성
           </button>
+
+          {detail?.status === "CLOSED" ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              마감 확정됨 ({detail.confirmedBy ?? "-"} · {fmtDate(detail.confirmedAt ?? null)})
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={loading || confirmingPeriod || !selectedId || detail?.status !== "RECONCILED"}
+              onClick={() => {
+                setConfirmBlockError(null);
+                setShowConfirmModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {confirmingPeriod ? "확정 중..." : "마감 확정"}
+            </button>
+          )}
         </div>
+        {confirmBlockError && (
+          <div className="mt-3 w-full rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800">
+            {confirmBlockError}
+          </div>
+        )}
       </section>
+
+      {showConfirmModal && detail && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">매입 마감 확정 확인</h3>
+            <p className="mt-1 text-xs text-slate-600">
+              아래 집계와 주의 사항을 확인한 뒤 마감 확정을 진행하세요.
+            </p>
+            <dl className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+              <div className="flex justify-between">
+                <dt className="text-slate-500">귀속월</dt>
+                <dd className="font-mono font-bold text-slate-900">{detail.yearMonth}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">{isTwoWay ? "내부명세 합계" : "ECOUNT 합계"}</dt>
+                <dd className="font-mono font-semibold text-slate-900">
+                  {fmtWon(isTwoWay ? totalInternal : totalEcount)}
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">홈택스 합계</dt>
+                <dd className="font-mono font-semibold text-indigo-700">{fmtWon(totalHometax)}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">미확인 단가 건수</dt>
+                <dd className="font-mono font-semibold text-amber-800">
+                  {exceptions.filter((e) => e.message.includes("단가 미확인")).length}건
+                </dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-500">미확정 배분 건수</dt>
+                <dd className="font-mono font-semibold text-amber-800">
+                  {allocations.filter((a) => a.status === "PROPOSED").length}건
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+              확정 후 해제 기능 추가 예정입니다. 확정(CLOSED) 시 해당 귀속월의 재업로드·재대사·배분 변경이 잠깁니다.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={confirmingPeriod}
+                onClick={() => void handleConfirmPeriod()}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                확정 진행
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showErpDraft && selectedId && detail && (
         <ErpDraftModal

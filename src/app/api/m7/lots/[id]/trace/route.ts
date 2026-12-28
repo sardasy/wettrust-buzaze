@@ -239,8 +239,8 @@ export async function GET(
             executedBy: rr.executedBy,
           })),
         },
-        // M-6: 미구현 단계 명시 (RECALL은 WP-09 구현 완료되어 제외)
-        ...UNIMPLEMENTED_TRACE_STAGES.filter((u) => u.stage !== "RECALL").map((u) => ({
+        // M-6: 미구현 단계 명시
+        ...UNIMPLEMENTED_TRACE_STAGES.map((u) => ({
           stage: u.stage,
           label: u.label,
           implemented: false as const,

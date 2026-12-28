@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireSessionUser } from "@/lib/require-session";
 import { exportPeriodDraftExcel } from "@/modules/closing";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   try {
     const { id } = await context.params;
     const { fileName, buffer } = await exportPeriodDraftExcel(id);

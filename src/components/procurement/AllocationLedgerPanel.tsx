@@ -90,6 +90,10 @@ export function AllocationLedgerPanel({
   const [busy, setBusy] = useState(false);
   const [closeShortageMap, setCloseShortageMap] = useState<Record<string, boolean>>({});
   const [overridePoLineMap, setOverridePoLineMap] = useState<Record<string, string>>({});
+  const [overLimitMap, setOverLimitMap] = useState<
+    Record<string, { message: string; remainingQty: number; requestedQty: number }>
+  >({});
+  const [overrideReasonMap, setOverrideReasonMap] = useState<Record<string, string>>({});
 
   const counts = useMemo(() => {
     const c = { ALL: allocations.length, PROPOSED: 0, AUTO: 0, CONFIRMED: 0, REJECTED: 0 };
@@ -162,11 +166,13 @@ export function AllocationLedgerPanel({
 
   async function handleDecision(
     alloc: AllocationItemView,
-    decision: "CONFIRM" | "REJECT"
+    decision: "CONFIRM" | "REJECT",
+    overrideReason?: string
   ) {
     setBusy(true);
     try {
       const overridePo = overridePoLineMap[alloc.id];
+      const trimmedReason = overrideReason?.trim() || "";
       const res = await fetch("/api/allocations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -178,13 +184,35 @@ export function AllocationLedgerPanel({
             ? { poLineId: overridePo || null }
             : {}),
           closeRemainingShortage: Boolean(closeShortageMap[alloc.id]),
+          ...(trimmedReason ? { overrideReason: trimmedReason } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409 && data.code === "ALLOCATION_OVER_LIMIT") {
+          setOverLimitMap((prev) => ({
+            ...prev,
+            [alloc.id]: {
+              message: data.error || "발주 잔량을 초과했습니다. 초과 사유를 입력한 뒤 재확정하세요.",
+              remainingQty: Number(data.remainingQty ?? 0),
+              requestedQty: Number(data.requestedQty ?? 0),
+            },
+          }));
+          return;
+        }
         onNotify({ type: "err", text: data.error || "배분 판정 저장 실패" });
         return;
       }
+      setOverLimitMap((prev) => {
+        const next = { ...prev };
+        delete next[alloc.id];
+        return next;
+      });
+      setOverrideReasonMap((prev) => {
+        const next = { ...prev };
+        delete next[alloc.id];
+        return next;
+      });
       onNotify({
         type: "ok",
         text: `${alloc.statementLine.vendorNameRaw} / ${
@@ -359,8 +387,10 @@ export function AllocationLedgerPanel({
                     }))
                   );
 
+                const overLimit = overLimitMap[a.id];
                 return (
-                  <tr key={a.id} className="hover:bg-slate-50/70">
+                  <React.Fragment key={a.id}>
+                    <tr className="hover:bg-slate-50/70">
                     <td className="px-3 py-2.5 text-center">
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
@@ -534,6 +564,49 @@ export function AllocationLedgerPanel({
                       )}
                     </td>
                   </tr>
+                  {overLimit && (
+                    <tr className="bg-amber-50/80">
+                      <td colSpan={8} className="px-4 py-2.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-amber-950">
+                          <span className="font-semibold text-rose-700">{overLimit.message}</span>
+                          <input
+                            type="text"
+                            placeholder="발주 잔량 초과 확정 사유 입력 (필수)"
+                            value={overrideReasonMap[a.id] ?? ""}
+                            onChange={(e) =>
+                              setOverrideReasonMap((prev) => ({
+                                ...prev,
+                                [a.id]: e.target.value,
+                              }))
+                            }
+                            className="min-w-64 flex-1 rounded border border-amber-300 bg-white px-2.5 py-1 text-xs text-slate-800"
+                          />
+                          <button
+                            type="button"
+                            disabled={busy || !(overrideReasonMap[a.id] ?? "").trim()}
+                            onClick={() => handleDecision(a, "CONFIRM", overrideReasonMap[a.id])}
+                            className="rounded bg-amber-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                          >
+                            사유 포함 재확정
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOverLimitMap((prev) => {
+                                const next = { ...prev };
+                                delete next[a.id];
+                                return next;
+                              })
+                            }
+                            className="rounded border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                          >
+                            취소
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 );
               })
             )}

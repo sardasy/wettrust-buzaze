@@ -194,6 +194,7 @@ interface M7Overview {
         completedOn: string;
         sourceKey: string;
         lotNo: string | null;
+        reversalOfId?: string | null;
         enteredBy: string;
       }[];
     }[];
@@ -413,8 +414,32 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [pdfDraft, setPdfDraft] = useState<ParsedPoDraft | null>(null);
 
   // Inline completion inputs by lineId
+  const kstTodayIso = () =>
+    new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const getCorrectableCompletions = (
+    completions: NonNullable<M7Overview["productionOrders"][number]["lines"][number]["completions"]>
+  ) => {
+    const reversedIds = new Set(
+      completions.map((c) => c.reversalOfId).filter((x): x is string => Boolean(x))
+    );
+    return completions.filter(
+      (c) => c.qty > 0 && !c.reversalOfId && !reversedIds.has(c.id)
+    );
+  };
+
   const [compQtyMap, setCompQtyMap] = useState<Record<string, string>>({});
   const [compLotMap, setCompLotMap] = useState<Record<string, string>>({});
+  const [corrTarget, setCorrTarget] = useState<{
+    lineId: string;
+    completionId: string;
+    origQty: number;
+    lotNo: string | null;
+    qty: string;
+    date: string;
+    error: string | null;
+    candidates: { id: string; seq: number; qty: number; completedOn: string; lotNo: string | null }[];
+  } | null>(null);
 
   // BOM 소요량 미리보기 / 현재고 업로드 / MRP → 부자재 발주 전환
   const [preview, setPreview] = useState<RequirementPreview | null>(null);
@@ -787,7 +812,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         headers: m7Headers({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           qty,
-          completedOn: new Date().toISOString().slice(0, 10),
+          completedOn: kstTodayIso(),
           sourceKey: `UI-${lineId.slice(-6)}-${Date.now()}`,
           lotNo,
         }),
@@ -803,6 +828,51 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       await loadOverview();
     } catch (e) {
       onNotify({ type: "err", text: e instanceof Error ? e.message : "생산완료 오류" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCorrectCompletion = async () => {
+    if (!corrTarget) return;
+    const replacementQty = Number(corrTarget.qty);
+    if (!Number.isInteger(replacementQty) || replacementQty <= 0) {
+      setCorrTarget((prev) => (prev ? { ...prev, error: "정정 수량(양의 정수)을 입력하세요." } : null));
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(corrTarget.date)) {
+      setCorrTarget((prev) => (prev ? { ...prev, error: "정정일(YYYY-MM-DD)을 입력하세요." } : null));
+      return;
+    }
+    setLoading(true);
+    setCorrTarget((prev) => (prev ? { ...prev, error: null } : null));
+    try {
+      const res = await fetch(`/api/m7/production-lines/${corrTarget.lineId}/completions`, {
+        method: "POST",
+        headers: m7Headers({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          reversalOfId: corrTarget.completionId,
+          replacementQty,
+          completedOn: corrTarget.date,
+          sourceKey: `UI-CORR-${corrTarget.completionId.slice(-6)}-${Date.now()}`,
+          ...(corrTarget.lotNo ? { lotNo: corrTarget.lotNo } : {}),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCorrTarget((prev) => (prev ? { ...prev, error: json.message || "수량 정정 실패" } : null));
+        return;
+      }
+      onNotify({
+        type: "ok",
+        text: `생산완료 수량 정정 완료 (${corrTarget.origQty.toLocaleString("ko-KR")} → ${replacementQty.toLocaleString("ko-KR")} EA)`,
+      });
+      setCorrTarget(null);
+      await loadOverview();
+    } catch (e) {
+      setCorrTarget((prev) =>
+        prev ? { ...prev, error: e instanceof Error ? e.message : "수량 정정 오류" } : null
+      );
     } finally {
       setLoading(false);
     }
@@ -2509,36 +2579,104 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                                 </button>
                               </div>
                             ) : l.status === "CONFIRMED" || l.status === "IN_PRODUCTION" ? (
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  placeholder="LOT (선택)"
-                                  value={compLotMap[l.id] ?? ""}
-                                  onChange={(e) =>
-                                    setCompLotMap((prev) => ({ ...prev, [l.id]: e.target.value }))
-                                  }
-                                  className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
-                                />
-                                <input
-                                  type="number"
-                                  placeholder="완료 EA"
-                                  value={compQtyMap[l.id] ?? ""}
-                                  onChange={(e) =>
-                                    setCompQtyMap((prev) => ({ ...prev, [l.id]: e.target.value }))
-                                  }
-                                  className="w-24 rounded border border-slate-300 px-2 py-1 text-xs"
-                                />
-                                <button
-                                  type="button"
-                                  disabled={loading}
-                                  onClick={() => handleRegisterCompletion(l.id)}
-                                  className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                >
-                                  완료 등록
-                                </button>
+                              <div className="space-y-1.5">
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="text"
+                                    placeholder="LOT (선택)"
+                                    value={compLotMap[l.id] ?? ""}
+                                    onChange={(e) =>
+                                      setCompLotMap((prev) => ({ ...prev, [l.id]: e.target.value }))
+                                    }
+                                    className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-xs"
+                                  />
+                                  <input
+                                    type="number"
+                                    placeholder="완료 EA"
+                                    value={compQtyMap[l.id] ?? ""}
+                                    onChange={(e) =>
+                                      setCompQtyMap((prev) => ({ ...prev, [l.id]: e.target.value }))
+                                    }
+                                    className="w-24 rounded border border-slate-300 px-2 py-1 text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={() => handleRegisterCompletion(l.id)}
+                                    className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    완료 등록
+                                  </button>
+                                </div>
+                                {(() => {
+                                  const correctable = getCorrectableCompletions(l.completions);
+                                  if (correctable.length === 0) return null;
+                                  const latest = correctable[correctable.length - 1];
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={loading}
+                                      onClick={() =>
+                                        setCorrTarget({
+                                          lineId: l.id,
+                                          completionId: latest.id,
+                                          origQty: latest.qty,
+                                          lotNo: latest.lotNo,
+                                          qty: String(latest.qty),
+                                          date: kstTodayIso(),
+                                          error: null,
+                                          candidates: correctable.map((c) => ({
+                                            id: c.id,
+                                            seq: c.seq,
+                                            qty: c.qty,
+                                            completedOn: c.completedOn,
+                                            lotNo: c.lotNo,
+                                          })),
+                                        })
+                                      }
+                                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      수량 정정 ({correctable.length}건)
+                                    </button>
+                                  );
+                                })()}
                               </div>
                             ) : (
-                              <span className="text-[11px] text-slate-400">완료됨</span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] text-slate-400">완료됨</span>
+                                {(() => {
+                                  const correctable = getCorrectableCompletions(l.completions);
+                                  if (correctable.length === 0) return null;
+                                  const latest = correctable[correctable.length - 1];
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={loading}
+                                      onClick={() =>
+                                        setCorrTarget({
+                                          lineId: l.id,
+                                          completionId: latest.id,
+                                          origQty: latest.qty,
+                                          lotNo: latest.lotNo,
+                                          qty: String(latest.qty),
+                                          date: kstTodayIso(),
+                                          error: null,
+                                          candidates: correctable.map((c) => ({
+                                            id: c.id,
+                                            seq: c.seq,
+                                            qty: c.qty,
+                                            completedOn: c.completedOn,
+                                            lotNo: c.lotNo,
+                                          })),
+                                        })
+                                      }
+                                      className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                    >
+                                      수량 정정 ({correctable.length}건)
+                                    </button>
+                                  );
+                                })()}
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -2548,6 +2686,77 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                 </tbody>
               </table>
             </div>
+            {corrTarget && (
+              <div className="border-t border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-slate-900">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-indigo-900">생산완료 수량 정정</span>
+                  <select
+                    aria-label="정정할 완료 기록 선택"
+                    value={corrTarget.completionId}
+                    onChange={(e) => {
+                      const picked = corrTarget.candidates.find((c) => c.id === e.target.value);
+                      if (!picked) return;
+                      setCorrTarget((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              completionId: picked.id,
+                              origQty: picked.qty,
+                              lotNo: picked.lotNo,
+                              qty: String(picked.qty),
+                              error: null,
+                            }
+                          : null
+                      );
+                    }}
+                    className="rounded border border-indigo-300 bg-white px-2 py-1 text-xs"
+                  >
+                    {corrTarget.candidates.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        #{c.seq} · {c.completedOn} · {c.qty.toLocaleString("ko-KR")}EA
+                        {c.lotNo ? ` · LOT ${c.lotNo}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    placeholder="정정 수량 (EA)"
+                    value={corrTarget.qty}
+                    onChange={(e) =>
+                      setCorrTarget((prev) => (prev ? { ...prev, qty: e.target.value, error: null } : null))
+                    }
+                    className="w-28 rounded border border-indigo-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="date"
+                    value={corrTarget.date}
+                    onChange={(e) =>
+                      setCorrTarget((prev) => (prev ? { ...prev, date: e.target.value, error: null } : null))
+                    }
+                    className="rounded border border-indigo-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleCorrectCompletion()}
+                    className="rounded bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    정정 확정
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCorrTarget(null)}
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    취소
+                  </button>
+                </div>
+                {corrTarget.error && (
+                  <p className="mt-1.5 font-semibold text-rose-700">{corrTarget.error}</p>
+                )}
+              </div>
+            )}
             {pendingCompletionWarn && (
               <div className="border-t border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
                 <div className="flex flex-wrap items-center justify-between gap-2">

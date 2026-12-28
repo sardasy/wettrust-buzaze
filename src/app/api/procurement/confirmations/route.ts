@@ -47,6 +47,9 @@ const actionSchema = z.discriminatedUnion("action", [
 ]);
 
 export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const yearMonth = request.nextUrl.searchParams.get("yearMonth") ?? undefined;
   const confirmations = await listClosingConfirmations(yearMonth);
   return jsonResponse({ confirmations });

@@ -230,7 +230,7 @@ export class PrismaPlanningStore implements PlanningStore {
   }
 
   async completions(lineId: string): Promise<Completion[]> {
-    const rows = await prisma.productionCompletion.findMany({
+    const rows = await this.reader.productionCompletion.findMany({
       where: { poLineId: lineId },
       orderBy: { seq: "asc" },
     });
@@ -254,7 +254,7 @@ export class PrismaPlanningStore implements PlanningStore {
     issues: ReconIssue[],
     line: ProdLine
   ): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await this.atomic(async (tx) => {
       // P2-8: 완료 기록 저장 시 같은 트랜잭션 안에서 LOT를 연결(append-only 준수)
       let lotId: string | null = null;
       if (c.lotNo?.trim()) {

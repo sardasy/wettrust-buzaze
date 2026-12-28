@@ -14,7 +14,10 @@ const createPeriodSchema = z.object({
   title: z.string().optional(),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const periods = await listClosingPeriods();
   return jsonResponse({ periods });
 }

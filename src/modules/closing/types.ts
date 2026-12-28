@@ -17,6 +17,13 @@ export interface ReconcileLineInput {
   approvalNo?: string | null;
   issueDate?: string | null;
   buyerAddress?: string | null;
+  quantity?: number;
+  unitPrice?: number | null;
+  paymentType?: PaymentType;
+  /** 유·무상 열에 명시 기재된 무상 여부 (단가 0원 자동 FREE는 false) */
+  paymentTypeExplicit?: boolean;
+  note?: string | null;
+  itemName?: string | null;
 }
 
 export interface EvidenceApprovalInput {
@@ -79,6 +86,11 @@ export interface ReconciliationSummary {
   hometaxGrandTotal: bigint;
   vendors: VendorReconciliationRow[];
   exceptions: ReconcileExceptionDraft[];
+  /** T13: 무상 근거 없이 단가가 0원/공란으로 들어온 미확인 행 수 */
+  unverifiedFreePriceCount: number;
+  /** T16 1차: 발주·입고(R10) 미검증 범위 명시 */
+  r10ReceiptVerificationStatus: "NOT_VERIFIED_PHASE1";
+  r10Notice: string;
 }
 
 export interface DraftListLine {

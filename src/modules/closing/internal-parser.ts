@@ -15,6 +15,8 @@ export interface ParsedInternalLine {
   totalAmount: bigint;
   taxType: TaxType;
   paymentType: PaymentType;
+  /** 유·무상 열에 명시적으로 무상(FREE)이 기재된 경우에만 true (단가 0원 자동 추론은 false) */
+  paymentTypeExplicit: boolean;
   note: string | null;
 }
 
@@ -278,8 +280,9 @@ export async function parseInternalPurchaseExcel(params: {
       : supplyAmount + vatAmount;
 
     const rawPayment = paymentCol ? cellStr(row.getCell(paymentCol)) : "";
+    const paymentTypeExplicit = /무상|free/i.test(rawPayment);
     const paymentType: PaymentType =
-      /무상|free/i.test(rawPayment) ||
+      paymentTypeExplicit ||
       (quantity > 0 && unitPrice === 0 && supplyAmount === 0n)
         ? "FREE"
         : "PAID";
@@ -304,6 +307,7 @@ export async function parseInternalPurchaseExcel(params: {
           : totalAmount,
       taxType,
       paymentType,
+      paymentTypeExplicit,
       note: noteCol ? cellStr(row.getCell(noteCol)) || null : null,
     });
   }

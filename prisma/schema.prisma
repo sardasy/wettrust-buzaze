@@ -199,6 +199,8 @@ model ClosingPeriod {
   hometaxFileName       String?
   internalFileName      String?
   reconciledAt          DateTime?
+  confirmedBy           String?
+  confirmedAt           DateTime?
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
@@ -228,9 +230,10 @@ model InternalPurchaseLine {
   supplyAmount     BigInt
   vatAmount        BigInt
   totalAmount      BigInt
-  taxType          TaxType       @default(TAXABLE)
-  paymentType      PaymentType   @default(PAID)
-  note             String?
+  taxType             TaxType       @default(TAXABLE)
+  paymentType         PaymentType   @default(PAID)
+  paymentTypeExplicit Boolean       @default(false)
+  note                String?
   sortOrder        Int           @default(0)
   createdAt        DateTime      @default(now())
 

@@ -8,7 +8,10 @@ import {
 } from "@/modules/procurement";
 import { requireSessionUser } from "@/lib/require-session";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const data = await listEcountUploadBatches();
   return jsonResponse(data);
 }

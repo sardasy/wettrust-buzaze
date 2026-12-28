@@ -19,7 +19,10 @@ const vendorSchema = z.object({
   contactEmail: z.string().optional().nullable(),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const vendors = await listVendors();
   return jsonResponse({ vendors });
 }

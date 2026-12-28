@@ -1,10 +1,17 @@
 import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
-import { executeMonthlyAllocation } from "@/modules/allocation";
-import { ingestStatementExcel, listStatementLines } from "@/modules/statement";
+import { AllocationPeriodLockedError, executeMonthlyAllocation } from "@/modules/allocation";
+import {
+  ingestStatementExcel,
+  listStatementLines,
+  StatementPeriodLockedError,
+} from "@/modules/statement";
 import { requireSessionUser } from "@/lib/require-session";
 
 export async function GET(request: NextRequest) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
   const yearMonth = request.nextUrl.searchParams.get("yearMonth") ?? "2026-11";
   const lines = await listStatementLines(yearMonth);
   return jsonResponse({ yearMonth, lines });
@@ -40,6 +47,9 @@ export async function POST(request: NextRequest) {
 
     return jsonResponse({ ingested, allocation }, 201);
   } catch (err) {
+    if (err instanceof StatementPeriodLockedError || err instanceof AllocationPeriodLockedError) {
+      return jsonResponse({ code: err.code, error: err.message }, 409);
+    }
     const message = err instanceof Error ? err.message : "명세서 업로드 오류";
     return jsonResponse({ error: message }, 400);
   }

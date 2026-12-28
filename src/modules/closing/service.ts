@@ -111,12 +111,50 @@ export async function recordExclusionLogs(
   });
 }
 
+export class ClosingPeriodLockedError extends Error {
+  readonly code = "PERIOD_LOCKED" as const;
+  readonly status = 409 as const;
+  constructor(yearMonth: string, status: string) {
+    super(`확정 잠금된 마감 회차(${yearMonth}, 상태: ${status})는 원본 재업로드·재대사할 수 없습니다.`);
+    this.name = "ClosingPeriodLockedError";
+  }
+}
+
+export class ClosingConfirmBlockedError extends Error {
+  readonly code = "BLOCKING_EXCEPTIONS_EXIST" as const;
+  readonly status = 409 as const;
+  constructor(public readonly blockingCount: number, details: string[]) {
+    super(
+      `차단 등급(ERROR) 예외 ${blockingCount}건이 남아 있어 마감 확정할 수 없습니다: ${details.slice(0, 3).join(" / ")}`
+    );
+    this.name = "ClosingConfirmBlockedError";
+  }
+}
+
+async function assertPeriodNotLocked(
+  periodId: string,
+  db: Pick<typeof prisma, "closingPeriod"> = prisma
+) {
+  const period = await db.closingPeriod.findUnique({
+    where: { id: periodId },
+    select: { yearMonth: true, status: true },
+  });
+  if (!period) {
+    throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+  }
+  if (period.status === "APPROVED" || period.status === "CLOSED") {
+    throw new ClosingPeriodLockedError(period.yearMonth, period.status);
+  }
+  return period;
+}
+
 export async function ingestEcountPurchaseReport(params: {
   periodId: string;
   fileName: string;
   buffer: Buffer | Uint8Array;
   asOf?: Date;
 }) {
+  await assertPeriodNotLocked(params.periodId);
   const provider = createEcountProvider();
   const parsed = await provider.readMonthlyPurchaseReport({
     buffer: params.buffer,
@@ -130,6 +168,7 @@ export async function ingestEcountPurchaseReport(params: {
   );
 
   await prisma.$transaction(async (tx) => {
+    await assertPeriodNotLocked(params.periodId, tx);
     await tx.ecountPurchaseLine.deleteMany({
       where: { periodId: params.periodId },
     });
@@ -179,6 +218,8 @@ export async function ingestEcountPurchaseReport(params: {
         ecountAsOf: parsed.asOf,
         ecountFileName: params.fileName,
         ecountTemplateVersion: parsed.templateVersion,
+        status: "DRAFT",
+        reconciledAt: null,
       },
     });
   });
@@ -197,6 +238,7 @@ export async function ingestHometaxPurchaseExcel(params: {
   buffer: Buffer | Uint8Array;
   asOf?: Date;
 }) {
+  await assertPeriodNotLocked(params.periodId);
   const parsed = await parseHometaxPurchaseExcel({
     buffer: params.buffer,
     asOf: params.asOf,
@@ -206,6 +248,7 @@ export async function ingestHometaxPurchaseExcel(params: {
   const matcher = createVendorMatcher(vendors);
 
   await prisma.$transaction(async (tx) => {
+    await assertPeriodNotLocked(params.periodId, tx);
     await tx.hometaxInvoice.deleteMany({
       where: { periodId: params.periodId },
     });
@@ -242,6 +285,8 @@ export async function ingestHometaxPurchaseExcel(params: {
       data: {
         hometaxAsOf: parsed.asOf,
         hometaxFileName: params.fileName,
+        status: "DRAFT",
+        reconciledAt: null,
       },
     });
   });
@@ -259,10 +304,7 @@ export async function ingestInternalPurchaseExcel(params: {
   buffer: Buffer | Uint8Array;
   sheetName?: string;
 }) {
-  const period = await prisma.closingPeriod.findUnique({
-    where: { id: params.periodId },
-    select: { yearMonth: true },
-  });
+  const period = await assertPeriodNotLocked(params.periodId);
   const parsed = await parseInternalPurchaseExcel({
     buffer: params.buffer,
     yearMonth: period?.yearMonth,
@@ -279,6 +321,7 @@ export async function ingestInternalPurchaseExcel(params: {
   let unmappedCount = 0;
 
   await prisma.$transaction(async (tx) => {
+    await assertPeriodNotLocked(params.periodId, tx);
     await tx.internalPurchaseLine.deleteMany({
       where: { periodId: params.periodId },
     });
@@ -313,6 +356,7 @@ export async function ingestInternalPurchaseExcel(params: {
             totalAmount: r.totalAmount,
             taxType: r.taxType,
             paymentType: r.paymentType,
+            paymentTypeExplicit: r.paymentTypeExplicit,
             note: r.note,
             sortOrder: idx + 1,
           };
@@ -346,6 +390,8 @@ export async function ingestInternalPurchaseExcel(params: {
       where: { id: params.periodId },
       data: {
         internalFileName: params.fileName,
+        status: "DRAFT",
+        reconciledAt: null,
       },
     });
   });
@@ -376,6 +422,9 @@ export async function runPeriodReconciliation(
   if (!period) {
     throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
   }
+  if (period.status === "APPROVED" || period.status === "CLOSED") {
+    throw new ClosingPeriodLockedError(period.yearMonth, period.status);
+  }
 
   const summary = reconcileThreeWay({
     vendors,
@@ -387,6 +436,12 @@ export async function runPeriodReconciliation(
       vatAmount: l.vatAmount,
       totalAmount: l.totalAmount,
       taxType: l.taxType,
+      quantity: Number(l.quantity),
+      unitPrice: Number(l.unitPrice),
+      paymentType: l.paymentType,
+      paymentTypeExplicit: l.paymentTypeExplicit,
+      note: l.note,
+      itemName: l.itemName,
     })),
     ecountLines: period.ecountLines.map((l) => ({
       vendorId: l.vendorId,
@@ -469,6 +524,152 @@ export async function runPeriodReconciliation(
   return summary;
 }
 
+/**
+ * T14 · T19: 마감 회차 확정 및 잠금.
+ * - 차단 등급(ERROR) 예외가 1건이라도 존재하면(예: 중복 승인번호·타월 혼입·금액 불일치) 합계가 맞아도 확정을 차단한다.
+ * - 확정(CLOSED) 이후에는 원본 재업로드·재대사가 409 PERIOD_LOCKED로 차단된다.
+ */
+export async function confirmClosingPeriod(periodId: string, confirmedBy: string) {
+  return prisma.$transaction(async (tx) => {
+    const period = await tx.closingPeriod.findUnique({
+      where: { id: periodId },
+      include: {
+        exceptions: true,
+        reconciliationResults: true,
+      },
+    });
+    if (!period) {
+      throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+    }
+    if (period.status === "CLOSED") {
+      return { alreadyClosed: true, confirmedBy, period };
+    }
+    if (period.status !== "RECONCILED") {
+      throw new Error("먼저 대사를 실행한 회차만 마감 확정할 수 있습니다.");
+    }
+
+    const blocking = period.exceptions.filter((e) => e.severity === "ERROR");
+    if (blocking.length > 0) {
+      throw new ClosingConfirmBlockedError(
+        blocking.length,
+        blocking.map((b) => `${b.vendorName}: ${b.message}`)
+      );
+    }
+
+    // 항목 1: 상태가 RECONCILED일 때만 CLOSED로 전이하는 조건부 갱신
+    const updatedCount = await tx.closingPeriod.updateMany({
+      where: { id: periodId, status: "RECONCILED" },
+      data: {
+        status: "CLOSED",
+        confirmedBy,
+        confirmedAt: new Date(),
+      },
+    });
+    if (updatedCount.count === 0) {
+      throw new Error("회차 상태가 변경되어 확정할 수 없습니다. 다시 대사를 실행한 뒤 확정하세요.");
+    }
+
+    const updated = await tx.closingPeriod.findUniqueOrThrow({ where: { id: periodId } });
+    return { alreadyClosed: false, confirmedBy, period: updated };
+  });
+}
+
+function buildSummaryFromSavedPeriod(
+  period: NonNullable<Awaited<ReturnType<typeof getClosingPeriodDetail>>>
+): ReconciliationSummary {
+  const mode = period.ecountLines.length === 0 ? "TWO_WAY" : "THREE_WAY";
+  const vendors = period.reconciliationResults.map((r) => ({
+    vendorId: r.vendorId,
+    vendorKey: r.vendorKey,
+    vendorName: r.vendorName,
+    businessRegNo: r.businessRegNo,
+    taxType: r.taxType,
+    internalCount: 0,
+    internalSupply: r.internalSupply,
+    internalVat: r.internalVat,
+    internalTotal: r.internalTotal,
+    ecountCount: 0,
+    ecountSupply: r.ecountSupply,
+    ecountVat: r.ecountVat,
+    ecountTotal: r.ecountTotal,
+    hometaxCount: 0,
+    hometaxSupply: r.hometaxSupply,
+    hometaxVat: r.hometaxVat,
+    hometaxTotal: r.hometaxTotal,
+    diffEcountVsHometax: r.diffEcountVsHometax,
+    diffInternalVsEcount: r.diffInternalVsEcount,
+    diffInternalVsHometax: r.diffInternalVsHometax,
+    status: r.status,
+    exceptions: r.exceptions.map((e) => ({
+      vendorKey: r.vendorKey,
+      vendorName: e.vendorName,
+      businessRegNo: e.businessRegNo,
+      code: e.code,
+      severity: e.severity,
+      message: e.message,
+      amountDiff: e.amountDiff,
+    })),
+  }));
+
+  const exceptions = period.exceptions.map((e) => ({
+    vendorKey: e.businessRegNo ?? e.vendorName,
+    vendorName: e.vendorName,
+    businessRegNo: e.businessRegNo,
+    code: e.code,
+    severity: e.severity,
+    message: e.message,
+    amountDiff: e.amountDiff,
+  }));
+
+  let internalSupplyTotal = 0n;
+  let internalVatTotal = 0n;
+  let internalGrandTotal = 0n;
+  let ecountSupplyTotal = 0n;
+  let ecountVatTotal = 0n;
+  let ecountGrandTotal = 0n;
+  let hometaxSupplyTotal = 0n;
+  let hometaxVatTotal = 0n;
+  let hometaxGrandTotal = 0n;
+  for (const v of vendors) {
+    internalSupplyTotal += v.internalSupply;
+    internalVatTotal += v.internalVat;
+    internalGrandTotal += v.internalTotal;
+    ecountSupplyTotal += v.ecountSupply;
+    ecountVatTotal += v.ecountVat;
+    ecountGrandTotal += v.ecountTotal;
+    hometaxSupplyTotal += v.hometaxSupply;
+    hometaxVatTotal += v.hometaxVat;
+    hometaxGrandTotal += v.hometaxTotal;
+  }
+
+  const matchedCount = vendors.filter((v) => v.status === "MATCHED").length;
+  const unverifiedFreePriceCount = exceptions.filter((e) =>
+    e.message.includes("단가 미확인·무상 근거 누락")
+  ).length;
+
+  return {
+    mode,
+    vendorCount: vendors.length,
+    matchedCount,
+    exceptionVendorCount: vendors.length - matchedCount,
+    totalExceptions: exceptions.length,
+    internalSupplyTotal,
+    internalVatTotal,
+    internalGrandTotal,
+    ecountSupplyTotal,
+    ecountVatTotal,
+    ecountGrandTotal,
+    hometaxSupplyTotal,
+    hometaxVatTotal,
+    hometaxGrandTotal,
+    vendors,
+    exceptions,
+    unverifiedFreePriceCount,
+    r10ReceiptVerificationStatus: "NOT_VERIFIED_PHASE1",
+    r10Notice: "1차 마감 범위: 발주·입고(R10) 미검증",
+  };
+}
+
 export async function exportPeriodDraftExcel(periodId: string): Promise<{
   fileName: string;
   buffer: Buffer;
@@ -478,7 +679,11 @@ export async function exportPeriodDraftExcel(periodId: string): Promise<{
     throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
   }
 
-  const summary = await runPeriodReconciliation(periodId);
+  // 항목 2: CLOSED/APPROVED 회차는 재대사하지 않고 저장된 대사 결과로 생성한다.
+  const summary =
+    period.status === "CLOSED" || period.status === "APPROVED"
+      ? buildSummaryFromSavedPeriod(period)
+      : await runPeriodReconciliation(periodId);
 
   const draftLines: DraftListLine[] =
     period.internalLines.length > 0

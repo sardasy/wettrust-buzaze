@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
@@ -101,23 +100,69 @@ export async function POST(req: Request) {
       }
       const transferDateStr = (body.manual.transferDate || today).trim();
       const transferNo = `TR-${transferDateStr.replace(/-/g, "")}-${Date.now().toString().slice(-4)}`;
-      const created = await prisma.warehouseTransfer.create({
-        data: {
-          transferNo,
-          fromWarehouseCode: fromWh,
-          toWarehouseCode: mfr.ecountWarehouseCode,
-          manufacturerId: mfr.id,
-          materialItemCode: item.ecountCode!,
-          materialItemName: item.name,
-          qty: String(qty),
-          unit: item.stockUnit ?? item.unit ?? "EA",
-          transferDate: new Date(`${transferDateStr}T00:00:00.000Z`),
-          status: "PLANNED",
-          note: body.manual.note?.trim() || "세종→제조소 수동 창고이동",
-          createdBy: user,
-        },
+
+      // T10: 세종 가용재고(스냅숏 - 미반영 진행중 이동) 초과 이동을 트랜잭션 직렬화 잠금으로 차단
+      const txResult = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`transfer:${fromWh}:${item.ecountCode!}`}))`;
+        const latestStock = await tx.stockSnapshotImport.findFirst({
+          where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+          orderBy: [{ asOf: "desc" }, { id: "desc" }],
+          include: {
+            rows: {
+              where: { warehouseCode: fromWh, itemCode: item.ecountCode!, usable: true },
+            },
+          },
+        });
+        if (latestStock) {
+          const snapshotAsOfStr = kstDate(latestStock.asOf);
+          const snapshotQty = latestStock.rows.reduce((s, r) => s + Number(r.qty), 0);
+          const openTransfers = await tx.warehouseTransfer.findMany({
+            where: {
+              fromWarehouseCode: fromWh,
+              materialItemCode: item.ecountCode!,
+              status: { in: ["PLANNED", "EXPORTED"] },
+            },
+          });
+          const reservedQty = openTransfers
+            .filter((t) => !(t.status === "EXPORTED" && t.transferDate.toISOString().slice(0, 10) < snapshotAsOfStr))
+            .reduce((s, t) => s + Number(t.qty), 0);
+          const availableQty = Math.max(0, snapshotQty - reservedQty);
+          if (qty > availableQty + 0.0005) {
+            return { error: { availableQty, requestedQty: qty } as const };
+          }
+        }
+
+        const created = await tx.warehouseTransfer.create({
+          data: {
+            transferNo,
+            fromWarehouseCode: fromWh,
+            toWarehouseCode: mfr.ecountWarehouseCode,
+            manufacturerId: mfr.id,
+            materialItemCode: item.ecountCode!,
+            materialItemName: item.name,
+            qty: String(qty),
+            unit: item.stockUnit ?? item.unit ?? "EA",
+            transferDate: new Date(`${transferDateStr}T00:00:00.000Z`),
+            status: "PLANNED",
+            note: body.manual!.note?.trim() || "세종→제조소 수동 창고이동",
+            createdBy: user,
+          },
+        });
+        return { created };
       });
-      return NextResponse.json({ created: [created], skipped: 0 }, { status: 201 });
+
+      if ("error" in txResult && txResult.error) {
+        return NextResponse.json(
+          {
+            code: "INSUFFICIENT_SEJONG_STOCK",
+            message: `세종 가용재고 잔량(${txResult.error.availableQty.toLocaleString("ko-KR")})을 초과하여 이동할 수 없습니다 (요청: ${txResult.error.requestedQty.toLocaleString("ko-KR")}).`,
+            availableQty: txResult.error.availableQty,
+            requestedQty: txResult.error.requestedQty,
+          },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ created: [txResult.created], skipped: 0 }, { status: 201 });
     }
 
     const ids = [...new Set((body.mrpRunLineIds ?? []).filter((x) => typeof x === "string" && x.trim()))];
@@ -135,24 +180,76 @@ export async function POST(req: Request) {
     });
     const itemByCode = new Map(items.map((i) => [i.ecountCode!, i]));
 
-    const created = [];
-    let skipped = 0;
-    let seq = Date.now() % 10000;
+    // 항목 3: 교착 방지를 위해 품목코드 순으로 정렬하여 잠금 획득
+    const sortedMrpLines = [...mrpLines].sort(
+      (a, b) => a.materialItemId.localeCompare(b.materialItemId) || a.id.localeCompare(b.id)
+    );
 
-    for (const line of mrpLines) {
-      if (Number(line.transferSuggestedQty) <= 0) {
-        skipped++;
-        continue;
-      }
-      const mfr = mfrById.get(line.manufacturerId);
-      if (!mfr || mfr.code === "SEJONG") {
-        skipped++;
-        continue;
-      }
-      const item = itemByCode.get(line.materialItemId);
-      const transferNo = `TR-${today.replace(/-/g, "")}-${String(++seq).padStart(4, "0")}`;
-      try {
-        const rec = await prisma.warehouseTransfer.create({
+    const txResult = await prisma.$transaction(async (tx) => {
+      const created = [];
+      let skipped = 0;
+      let seq = Date.now() % 10000;
+
+      for (const line of sortedMrpLines) {
+        const reqQty = Number(line.transferSuggestedQty);
+        if (reqQty <= 0) {
+          skipped++;
+          continue;
+        }
+        const mfr = mfrById.get(line.manufacturerId);
+        if (!mfr || mfr.code === "SEJONG") {
+          skipped++;
+          continue;
+        }
+
+        // 항목 3 & 4: 품목코드 순 advisory lock 후 기존 mrpRunLineId 중복 선확인(P2002 예외로 트랜잭션 중단 금지)
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`transfer:${fromWh}:${line.materialItemId}`}))`;
+        const alreadyTransferred = await tx.warehouseTransfer.findUnique({
+          where: { mrpRunLineId: line.id },
+          select: { id: true },
+        });
+        if (alreadyTransferred) {
+          skipped++;
+          continue;
+        }
+
+        const latestStock = await tx.stockSnapshotImport.findFirst({
+          where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+          orderBy: [{ asOf: "desc" }, { id: "desc" }],
+          include: {
+            rows: {
+              where: { warehouseCode: fromWh, itemCode: line.materialItemId, usable: true },
+            },
+          },
+        });
+        if (latestStock) {
+          const snapshotAsOfStr = kstDate(latestStock.asOf);
+          const snapshotQty = latestStock.rows.reduce((s, r) => s + Number(r.qty), 0);
+          const openTransfers = await tx.warehouseTransfer.findMany({
+            where: {
+              fromWarehouseCode: fromWh,
+              materialItemCode: line.materialItemId,
+              status: { in: ["PLANNED", "EXPORTED"] },
+            },
+          });
+          const reservedQty = openTransfers
+            .filter((t) => !(t.status === "EXPORTED" && t.transferDate.toISOString().slice(0, 10) < snapshotAsOfStr))
+            .reduce((s, t) => s + Number(t.qty), 0);
+          const availableQty = Math.max(0, snapshotQty - reservedQty);
+          if (reqQty > availableQty + 0.0005) {
+            return {
+              error: {
+                materialItemCode: line.materialItemId,
+                availableQty,
+                requestedQty: reqQty,
+              } as const,
+            };
+          }
+        }
+
+        const item = itemByCode.get(line.materialItemId);
+        const transferNo = `TR-${today.replace(/-/g, "")}-${String(++seq).padStart(4, "0")}`;
+        const rec = await tx.warehouseTransfer.create({
           data: {
             transferNo,
             fromWarehouseCode: fromWh,
@@ -170,16 +267,24 @@ export async function POST(req: Request) {
           },
         });
         created.push(rec);
-      } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-          skipped++;
-        } else {
-          throw err;
-        }
       }
+      return { created, skipped };
+    });
+
+    if ("error" in txResult && txResult.error) {
+      return NextResponse.json(
+        {
+          code: "INSUFFICIENT_SEJONG_STOCK",
+          message: `세종 가용재고 잔량(${txResult.error.availableQty.toLocaleString("ko-KR")})을 초과하여 이동할 수 없습니다 (품목: ${txResult.error.materialItemCode}, 요청: ${txResult.error.requestedQty.toLocaleString("ko-KR")}).`,
+          materialItemCode: txResult.error.materialItemCode,
+          availableQty: txResult.error.availableQty,
+          requestedQty: txResult.error.requestedQty,
+        },
+        { status: 409 }
+      );
     }
 
-    return NextResponse.json({ created, skipped }, { status: 201 });
+    return NextResponse.json({ created: txResult.created, skipped: txResult.skipped }, { status: 201 });
   } catch (e) {
     return toM7Response(e);
   }

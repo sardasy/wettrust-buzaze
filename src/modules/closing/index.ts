@@ -9,10 +9,13 @@ export {
   parseInternalPurchaseExcel,
   type ParsedInternalLine,
 } from "./internal-parser";
-export { reconcileThreeWay } from "./reconcile";
+export { hasExplicitFreeEvidence, reconcileThreeWay } from "./reconcile";
 export {
+  ClosingConfirmBlockedError,
+  ClosingPeriodLockedError,
   comparePeriodWithAllocations,
   comparePeriodWithProcurement,
+  confirmClosingPeriod,
   createOrGetClosingPeriod,
   exportPeriodDraftExcel,
   generatePeriodErpDraft,

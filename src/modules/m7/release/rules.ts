@@ -9,13 +9,7 @@ export const UNIMPLEMENTED_TRACE_STAGES = [
     stage: "RETURN",
     label: "반품 처리",
     implemented: false,
-    reason: "WP-09 미구현 단계",
-  },
-  {
-    stage: "RECALL",
-    label: "회수(리콜) 관리",
-    implemented: false,
-    reason: "WP-09 미구현 단계",
+    reason: "수기 반품대장 병행 (시스템 자동화 미구현)",
   },
   {
     stage: "SETTLEMENT",

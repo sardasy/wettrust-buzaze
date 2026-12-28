@@ -7,6 +7,15 @@ import {
 } from "@/modules/master";
 import { parseStatementExcel, type ParsedStatementRow } from "./parser";
 
+export class StatementPeriodLockedError extends Error {
+  readonly code = "PERIOD_LOCKED" as const;
+  readonly status = 409 as const;
+  constructor(yearMonth: string, status: string) {
+    super(`확정 잠금된 마감 회차(${yearMonth}, 상태: ${status})의 명세서는 재업로드할 수 없습니다.`);
+    this.name = "StatementPeriodLockedError";
+  }
+}
+
 export async function ingestStatementRows(params: {
   yearMonth: string;
   sourceFileName: string;
@@ -62,6 +71,15 @@ export async function ingestStatementRows(params: {
   }
 
   return prisma.$transaction(async (tx) => {
+    // 항목 1: 기존 명세서를 삭제하기 전에 같은 트랜잭션에서 마감 회차 잠금 상태를 검사한다.
+    const period = await tx.closingPeriod.findUnique({
+      where: { yearMonth: params.yearMonth },
+      select: { status: true },
+    });
+    if (period && (period.status === "APPROVED" || period.status === "CLOSED")) {
+      throw new StatementPeriodLockedError(params.yearMonth, period.status);
+    }
+
     // Replace prior statements of this yearMonth (cascades StatementLine & Allocation)
     await tx.vendorStatement.deleteMany({
       where: { yearMonth: params.yearMonth },

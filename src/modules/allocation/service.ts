@@ -11,7 +11,30 @@ import type {
   UnitConversionRule,
 } from "./types";
 
+export class AllocationPeriodLockedError extends Error {
+  readonly code = "PERIOD_LOCKED" as const;
+  readonly status = 409 as const;
+  constructor(yearMonth: string, status: string) {
+    super(`확정 잠금된 마감 회차(${yearMonth}, 상태: ${status})의 배분은 재실행·확정·거절할 수 없습니다.`);
+    this.name = "AllocationPeriodLockedError";
+  }
+}
+
+async function assertAllocationPeriodOpen(
+  db: Pick<typeof prisma, "closingPeriod">,
+  yearMonth: string
+) {
+  const period = await db.closingPeriod.findUnique({
+    where: { yearMonth },
+    select: { status: true },
+  });
+  if (period && (period.status === "APPROVED" || period.status === "CLOSED")) {
+    throw new AllocationPeriodLockedError(yearMonth, period.status);
+  }
+}
+
 export async function executeMonthlyAllocation(yearMonth: string) {
+  await assertAllocationPeriodOpen(prisma, yearMonth);
   const [stmtRows, poOrders, conversions] = await Promise.all([
     listStatementLines(yearMonth),
     prisma.purchaseOrder.findMany({
@@ -165,31 +188,89 @@ export async function listAllocations(yearMonth: string) {
   });
 }
 
+export class AllocationOverLimitError extends Error {
+  readonly code = "ALLOCATION_OVER_LIMIT" as const;
+  readonly status = 409 as const;
+  constructor(
+    public readonly remainingQty: number,
+    public readonly requestedQty: number
+  ) {
+    super(
+      `발주 잔량(${remainingQty.toLocaleString("ko-KR")})을 초과하여 배분 확정할 수 없습니다 (요청: ${requestedQty.toLocaleString("ko-KR")}).`
+    );
+    this.name = "AllocationOverLimitError";
+  }
+}
+
 export async function decideAllocation(params: {
   allocationId: string;
   action: "CONFIRM" | "REJECT";
   poLineId?: string | null;
   closeRemainingShortage?: boolean;
   decidedBy?: string;
+  overrideReason?: string | null;
 }) {
-  const existing = await prisma.allocation.findUnique({
-    where: { id: params.allocationId },
-    include: { poLine: { include: { allocations: true } } },
-  });
-  if (!existing) {
-    throw new Error(`배분 기록을 찾을 수 없습니다: ${params.allocationId}`);
-  }
-
   const nextStatus = params.action === "CONFIRM" ? "CONFIRMED" : "REJECTED";
-  const targetPoLineId =
-    params.poLineId !== undefined ? params.poLineId : existing.poLineId;
+  const trimmedReason = params.overrideReason?.trim() || "";
 
   return prisma.$transaction(async (tx) => {
+    const existing = await tx.allocation.findUnique({
+      where: { id: params.allocationId },
+    });
+    if (!existing) {
+      throw new Error(`배분 기록을 찾을 수 없습니다: ${params.allocationId}`);
+    }
+
+    // 항목 6: CLOSED/APPROVED 마감 회차의 배분 확정·거절 차단 (409 PERIOD_LOCKED)
+    await assertAllocationPeriodOpen(tx, existing.yearMonth);
+
+    const targetPoLineId =
+      params.poLineId !== undefined ? params.poLineId : existing.poLineId;
+
+    let nextExplanation = existing.explanation ?? null;
+
+    // 항목 1 + T05: 동시 배분 확정 시 발주행(PurchaseOrderLine)을 FOR UPDATE 잠금.
+    // 발주 잔량 초과 시 사유가 없으면 409 차단, 사유가 있으면 허용하고 사유·확정자를 기록한다.
+    if (params.action === "CONFIRM" && targetPoLineId) {
+      const locked = await tx.$queryRaw<
+        { id: string; orderQty: string; closedShortageQty: string }[]
+      >`
+        SELECT id, "orderQty"::text AS "orderQty", "closedShortageQty"::text AS "closedShortageQty"
+        FROM "PurchaseOrderLine"
+        WHERE id = ${targetPoLineId}
+        FOR UPDATE
+      `;
+      if (locked.length === 0) {
+        throw new Error(`발주 품목행을 찾을 수 없습니다: ${targetPoLineId}`);
+      }
+      const otherConfirmed = await tx.allocation.findMany({
+        where: {
+          poLineId: targetPoLineId,
+          id: { not: existing.id },
+          status: { in: ["AUTO", "CONFIRMED"] },
+        },
+        select: { poUnitQty: true },
+      });
+      const orderQty = Number(locked[0].orderQty);
+      const closedShortage = Number(locked[0].closedShortageQty);
+      const usedQty = otherConfirmed.reduce((s, a) => s + Number(a.poUnitQty), 0);
+      const remainingQty = Math.max(0, orderQty - closedShortage - usedQty);
+      const requestedQty = Number(existing.poUnitQty);
+      if (requestedQty > remainingQty + 0.0005) {
+        if (!trimmedReason) {
+          throw new AllocationOverLimitError(remainingQty, requestedQty);
+        }
+        const tag = `[초과배분 사유: ${trimmedReason}]`;
+        nextExplanation = nextExplanation ? `${nextExplanation} | ${tag}` : tag;
+      }
+    }
+
     const updated = await tx.allocation.update({
       where: { id: existing.id },
       data: {
         status: nextStatus,
         poLineId: targetPoLineId,
+        explanation: nextExplanation,
         decidedBy: params.decidedBy ?? "SCM_USER",
         decidedAt: new Date(),
       },
