@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface IncidentEventItem {
   id: string;
@@ -226,7 +227,7 @@ export function Wp09Phase2Workbench() {
   const [subDate, setSubDate] = useState("");
 
   useEffect(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = kstDate(new Date());
     setInitAsOfDate((v) => v || today);
     setRcptDate((v) => v || today);
     setSubDate((v) => v || today);

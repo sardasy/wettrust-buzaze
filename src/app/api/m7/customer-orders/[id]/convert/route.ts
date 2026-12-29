@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getM7, requireM7User, toM7Response, withM7Transaction } from "@/modules/m7/planning-app/infra/runtime";
+import { OPEN_ORDER_CHANGE_STATUSES, QUEUE_STATUS_LABELS } from "@/modules/m7/order-intake";
 import { kstDate } from "@/modules/m7/shared/time";
 
 function parseIsoDateStrict(value: string): Date | null {
@@ -77,6 +78,25 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         return NextResponse.json(
           { code: "ORDER_CANCELLED", message: "취소된 주문은 생산발주로 전환할 수 없습니다." },
           { status: 400 }
+        );
+      }
+
+      // ADR-003: 처리하지 않은 변경·취소 요청이 있으면 옛 수량으로 생산이 확정될 수 있어 전환을 막는다.
+      const pendingChanges = await tx.orderIntakeQueueItem.findMany({
+        where: { linkedCustomerOrderId: id, status: { in: OPEN_ORDER_CHANGE_STATUSES } },
+        orderBy: { receivedAt: "asc" },
+        select: { id: true, status: true, mailSubject: true, receivedAt: true },
+      });
+      if (pendingChanges.length > 0) {
+        return NextResponse.json(
+          {
+            code: "PENDING_ORDER_CHANGE",
+            message: `처리하지 않은 변경·취소 요청이 ${pendingChanges.length}건 있어 전환할 수 없습니다(${[
+              ...new Set(pendingChanges.map((c) => QUEUE_STATUS_LABELS[c.status])),
+            ].join(", ")}). 접수 대기 큐에서 먼저 처리하세요.`,
+            pendingChanges,
+          },
+          { status: 409 }
         );
       }
 

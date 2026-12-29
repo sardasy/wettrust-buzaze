@@ -6,7 +6,10 @@ import type { MrpResult, OpenTransfer, RequirementSnapshot } from "../../mrp";
 import type { Completion, ProdLine } from "../../production-order";
 import { dec } from "../../shared/decimal";
 import type { Manufacturer, SupplyRuleSet } from "../../supply-rule";
-import { matchesLegacyStock, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot } from "..";
+import { kstDate } from "../../shared/time";
+import { composeStock, matchesLegacyStock, ownStockAsOf, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot, type WarehouseAsOf } from "..";
+
+export const INITIAL_EMPTY_STOCK = "M7-INITIAL-EMPTY-STOCK-SNAPSHOT";
 
 function toDateOnlyUtc(ymd: string): Date {
   return new Date(`${ymd}T00:00:00.000Z`);
@@ -44,12 +47,23 @@ function mapProdLine(l: {
   };
 }
 
-function mapPosting(p: Prisma.ConsumptionPostingGetPayload<object>): ConsumptionPosting {
+function mapPosting(p: Prisma.ConsumptionPostingGetPayload<object> & { exportBatch?: { createdAt: Date } | null }): ConsumptionPosting {
   return {
     id: p.id, completionId: p.completionId, requirementLineId: p.requirementLineId,
     materialItemCode: p.materialItemId, warehouseCode: p.warehouseCode, qty: dec(String(p.qtyStockUnit)),
     unit: p.unit, postingDate: fromDateOnlyUtc(p.postedOn), status: p.status, exportBatchId: p.exportBatchId,
+    exportedAt: p.exportBatch?.createdAt ?? null,
   };
+}
+
+/** 저장된 창고별 기준일을 읽습니다. 빈 초기 자료는 재고를 올린 적이 없는 것으로 봅니다. */
+export function mapWarehouseAsOf(s: { fileSha256: string; warehouseAsOf: Prisma.JsonValue }): WarehouseAsOf | undefined {
+  if (s.fileSha256 === INITIAL_EMPTY_STOCK) return {};
+  if (!s.warehouseAsOf) return undefined;
+  const stored = s.warehouseAsOf as Record<string, { asOf: string; importId: string; uploadedAt?: string }>;
+  return Object.fromEntries(Object.entries(stored).map(([wh, v]) => [wh, {
+    asOf: new Date(v.asOf), importId: v.importId, uploadedAt: v.uploadedAt ? new Date(v.uploadedAt) : undefined,
+  }]));
 }
 
 function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: true } }>): StockSnapshot {
@@ -57,6 +71,7 @@ function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: tru
     id: s.id,
     fileSha256: s.fileSha256,
     takenAt: s.asOf,
+    warehouseAsOf: mapWarehouseAsOf(s),
     rows: s.rows.map((row) => ({
       warehouseCode: row.warehouseCode,
       itemCode: row.itemCode,
@@ -67,9 +82,9 @@ function mapStock(s: Prisma.StockSnapshotImportGetPayload<{ include: { rows: tru
   };
 }
 
-async function readLatestStock(db: Prisma.TransactionClient) {
+export async function readLatestStock(db: Prisma.TransactionClient) {
   const realSnapshot = await db.stockSnapshotImport.findFirst({
-    where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
+    where: { fileSha256: { not: INITIAL_EMPTY_STOCK } },
     include: { rows: true },
     orderBy: [{ asOf: "desc" }, { id: "desc" }],
   });
@@ -80,6 +95,44 @@ async function readLatestStock(db: Prisma.TransactionClient) {
     orderBy: [{ asOf: "desc" }, { id: "desc" }],
   });
   return fallback ? mapStock(fallback) : null;
+}
+
+/** 그 창고를 직접 올린 재고 자료와 창고 기준일. 이어받은 자료는 뺍니다. */
+async function ownStockImports(warehouseCode: string, from?: Date) {
+  const imports = await prisma.stockSnapshotImport.findMany({
+    where: { ...(from ? { asOf: { gte: from } } : {}), rows: { some: { warehouseCode } } },
+    orderBy: [{ asOf: "desc" }, { id: "desc" }],
+    select: { id: true, fileSha256: true, asOf: true, warehouseAsOf: true, _count: { select: { rows: { where: { warehouseCode } } } } },
+  });
+  return imports.flatMap((s) => {
+    const asOf = ownStockAsOf({ id: s.id, fileSha256: s.fileSha256, takenAt: s.asOf, rows: [], warehouseAsOf: mapWarehouseAsOf(s) }, warehouseCode);
+    return asOf ? [{ id: s.id, asOf, rowCount: s._count.rows }] : [];
+  });
+}
+
+/** 월말 대조에 쓸 재고가 있는 달(최근 달부터). 달마다 findStockTakenBetween이 고르는 자료를 알려 줍니다. */
+export async function listStockMonths(warehouseCode: string) {
+  const months = new Map<string, { yearMonth: string; asOf: string; rowCount: number }>();
+  for (const s of await ownStockImports(warehouseCode)) {
+    const asOf = kstDate(s.asOf);
+    const yearMonth = asOf.slice(0, 7);
+    const current = months.get(yearMonth);
+    if (!current || asOf > current.asOf) months.set(yearMonth, { yearMonth, asOf, rowCount: s.rowCount });
+  }
+  return [...months.values()].sort((a, b) => b.yearMonth.localeCompare(a.yearMonth));
+}
+
+/**
+ * 기간 안의 날짜로 그 창고를 직접 올린 가장 새로운 재고 자료. 다른 창고를 올릴 때 이어받은 수량은 쓰지 않습니다(ADR-004).
+ */
+export async function findStockTakenBetween(warehouseCode: string, from: Date, to: Date) {
+  // 이른 날짜의 파일을 나중에 올리면 자료의 asOf가 창고 기준일보다 뒤일 수 있어 상한은 창고 기준일로만 봅니다.
+  const own = await ownStockImports(warehouseCode, from);
+  let best: { id: string; asOf: Date } | null = null;
+  for (const s of own) {
+    if (s.asOf >= from && s.asOf <= to && (!best || kstDate(s.asOf) > kstDate(best.asOf))) best = s;
+  }
+  return best && prisma.stockSnapshotImport.findUnique({ where: { id: best.id }, include: { rows: { where: { warehouseCode } } } });
 }
 
 export class PrismaPlanningStore implements PlanningStore {
@@ -368,6 +421,7 @@ export class PrismaPlanningStore implements PlanningStore {
   async postings(): Promise<ConsumptionPosting[]> {
     const rows = await this.reader.consumptionPosting.findMany({
       orderBy: [{ postedOn: "asc" }, { id: "asc" }],
+      include: { exportBatch: { select: { createdAt: true } } },
     });
     return rows.map(mapPosting);
   }
@@ -467,17 +521,22 @@ export class PrismaPlanningStore implements PlanningStore {
       }
 
       const previous = await readLatestStock(tx);
-      const selected = new Set(warehouses);
-      const carried = warehouses ? (previous?.rows ?? []).filter((row) => !selected.has(row.warehouseCode)) : [];
       // When an explicit snapshot date (기준일) is parsed from the ECOUNT file, preserve it for monthly reconciliation.
       // Otherwise keep monotonically increasing timestamps for concurrent uploads.
-      const asOf =
-        options.takenAt ??
-        new Date(Math.max(Date.now(), (previous?.takenAt.getTime() ?? 0) + 1));
-      const snapshot = { ...input, takenAt: asOf, rows: [...input.rows, ...carried] };
-      await tx.stockSnapshotImport.create({
+      const takenAt = options.takenAt ?? new Date(Math.max(Date.now(), (previous?.takenAt.getTime() ?? 0) + 1));
+      const { current, history, carriedRows, olderWarehouses } = composeStock(previous, { ...input, takenAt }, warehouses, !!options.takenAt);
+      if (history) {
+        // 같은 날짜의 과거 자료를 다시 올리면 나중 것이 월말 대조에 쓰이도록 1ms씩 뒤에 둡니다.
+        const sameDay = await tx.stockSnapshotImport.aggregate({
+          _max: { asOf: true },
+          where: { asOf: { gte: history.takenAt, lt: new Date(history.takenAt.getTime() + 1000) } },
+        });
+        if (sameDay._max.asOf) history.takenAt = new Date(sameDay._max.asOf.getTime() + 1);
+      }
+      for (const snapshot of [history, current]) if (snapshot) await tx.stockSnapshotImport.create({
         data: {
-          id: snapshot.id, fileSha256: snapshot.fileSha256, asOf, importedBy: options.importedBy ?? "SYSTEM",
+          id: snapshot.id, fileSha256: snapshot.fileSha256, asOf: snapshot.takenAt, importedBy: options.importedBy ?? "SYSTEM",
+          warehouseAsOf: snapshot.warehouseAsOf as unknown as Prisma.InputJsonValue | undefined,
           rows: {
             create: snapshot.rows.map((row) => ({
               warehouseCode: row.warehouseCode,
@@ -489,7 +548,7 @@ export class PrismaPlanningStore implements PlanningStore {
           },
         },
       });
-      return { duplicate: false, snapshot, carriedRows: carried.length };
+      return { duplicate: false, snapshot: (current ?? history)!, carriedRows, olderWarehouses };
     }, { timeout: 30_000 });
   }
 

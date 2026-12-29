@@ -19,6 +19,8 @@ export interface ConsumptionPosting {
   postingDate: string; // 생산완료일
   status: PostingStatus;
   exportBatchId: string | null;
+  /** 차감 엑셀을 만든 시각. 내보내기 전이거나 알 수 없으면 비웁니다. */
+  exportedAt?: Date | null;
 }
 
 /** 한 완료에 대한 전기. WT 사급이면서 재고수량관리 대상인 줄만(FF-15). 차이가 0인 줄은 만들지 않습니다. */
@@ -253,3 +255,16 @@ export function dailyAlerts(input: {
   }
   return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.ref.localeCompare(b.ref));
 }
+
+export {
+  buildMonthlyReconReportWorkbook,
+  derivePcsPerPack,
+  MonthlyStockParseError,
+  parseMonthlyStockWorkbook,
+  reconcileMonthlyStock,
+  type LedgerItemSummary,
+  type LedgerLotRow,
+  type MonthlyReconLineResult,
+  type MonthlyReconUnitMode,
+  type ParsedMonthlyStockWorkbook,
+} from "./monthly-stock-ledger";

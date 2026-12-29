@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
   classifyAttachmentFailure,
@@ -17,6 +17,14 @@ import {
 import type { FetchedImapMessage, ImapClientPort } from "@/modules/m7/order-intake/infra/imap-adapter";
 import { ingestEmlBuffer } from "@/modules/m7/order-intake/infra/mail-collector";
 import { acceptQueueItem } from "@/modules/m7/order-intake/infra/service";
+
+// 업무 DB의 주문을 지우지 않도록, prisma를 불러오기 전에 임시 스키마로 바꿉니다.
+const temp = await vi.hoisted(async () => (await import("./support/temp-schema")).createTempSchema("it_mail"));
+
+afterAll(async () => {
+  await prisma.$disconnect();
+  await temp?.drop();
+}, 30_000);
 
 const SAMPLE_PDF_PATH = join(
   process.cwd(),
@@ -201,7 +209,7 @@ describe("m7/order-intake collector pure rules", () => {
   });
 });
 
-describe("m7/order-intake mail collector integration (AC-01, AC-02, AC-04, AC-06, AC-07, AC-08)", () => {
+describe.skipIf(!temp)("m7/order-intake mail collector integration (AC-01, AC-02, AC-04, AC-06, AC-07, AC-08)", () => {
   const createdMailboxIds: string[] = [];
   const createdQueueIds: string[] = [];
   const createdOrderIds: string[] = [];

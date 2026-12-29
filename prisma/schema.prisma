@@ -919,10 +919,20 @@ enum OrderIntakeQueueStatus {
   NEEDS_PARSE_REVIEW
   NEEDS_BODY_REVIEW
   NEEDS_CHANGE_CONFIRM
+  /// 이미 생산발주로 전환된 주문의 변경·취소 요청 (ADR-003)
+  NEEDS_PRODUCTION_ADJUST
   ACCEPTED
   DUPLICATE_LINKED
   CHANGE_CONFIRMED
   EXCLUDED
+}
+
+/// 변경·취소 요청을 실제로 어떻게 처리했는지 (ADR-003)
+enum OrderChangeResolution {
+  APPLIED
+  ORDER_CANCELLED
+  REJECTED
+  PRODUCTION_ADJUSTED
 }
 
 enum SpfDkimStatus {
@@ -977,6 +987,7 @@ model OrderIntakeQueueItem {
   linkedCustomerOrder     CustomerOrder?         @relation(fields: [linkedCustomerOrderId], references: [id])
   linkedProductionOrderId String?
   linkedProductionOrder   ProductionOrder?       @relation(fields: [linkedProductionOrderId], references: [id])
+  resolutionAction        OrderChangeResolution?
   resolutionReason        String?
   resolvedBy              String?
   resolvedAt              DateTime?
@@ -1239,6 +1250,8 @@ model StockSnapshotImport {
   fileSha256 String             @unique
   asOf       DateTime
   importedBy String
+  /// 창고별 기준일 { 창고코드: { asOf, importId } } (ADR-004). null이면 asOf를 모든 창고에 쓴다.
+  warehouseAsOf Json?
   rows       StockSnapshotRow[]
 }
 
@@ -1375,21 +1388,30 @@ model MonthlyStockReconBatch {
   fileName         String
   fileSha256       String                  @unique
   ecountSnapshotId String?
+  unitMode         String                  @default("EA")
+  sourceColumns    String?
+  lotDetailsJson   Json?
   uploadedBy       String
   uploadedAt       DateTime                @default(now())
   lines            MonthlyStockReconLine[]
 }
 
 model MonthlyStockReconLine {
-  id        String                 @id @default(cuid())
-  batchId   String
-  itemCode  String
-  itemName  String
-  ecountQty Decimal                @db.Decimal(18, 3)
-  mfrQty    Decimal                @db.Decimal(18, 3)
-  diffQty   Decimal                @db.Decimal(18, 3)
-  status    String
-  batch     MonthlyStockReconBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  id            String                 @id @default(cuid())
+  batchId       String
+  itemCode      String
+  itemName      String
+  spec          String?
+  pcsPerPack    Int                    @default(1)
+  erpEaQty      Decimal?               @db.Decimal(18, 3)
+  warehouseQty  Decimal?               @db.Decimal(18, 3)
+  packagingQty  Decimal?               @db.Decimal(18, 3)
+  ecountQty     Decimal                @db.Decimal(18, 3)
+  mfrQty        Decimal                @db.Decimal(18, 3)
+  diffQty       Decimal                @db.Decimal(18, 3)
+  status        String
+  causeEstimate String?
+  batch         MonthlyStockReconBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
 }
 
 enum QaRecordType {

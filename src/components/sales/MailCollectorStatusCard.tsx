@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Settings,
 } from "lucide-react";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface MailboxView {
   id: string;
@@ -74,7 +75,7 @@ export function MailCollectorStatusCard({ onPolled }: { onPolled: () => void }) 
   const [passwordEnvKey, setPasswordEnvKey] = useState("");
   const [folder, setFolder] = useState("INBOX");
   const [pollIntervalMinutes, setPollIntervalMinutes] = useState("5");
-  const [startFromDate, setStartFromDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [startFromDate, setStartFromDate] = useState(() => kstDate(new Date()));
   const [enabled, setEnabled] = useState(false);
 
   const loadStatus = useCallback(async () => {

@@ -12,6 +12,7 @@ export const QUEUE_STATUS_LABELS: Record<OrderIntakeQueueStatus, string> = {
   NEEDS_PARSE_REVIEW: "파싱 확인 필요",
   NEEDS_BODY_REVIEW: "본문 확인 필요",
   NEEDS_CHANGE_CONFIRM: "변경·취소 확인",
+  NEEDS_PRODUCTION_ADJUST: "생산발주 조정 필요",
   ACCEPTED: "접수 완료",
   DUPLICATE_LINKED: "중복 연결",
   CHANGE_CONFIRMED: "변경·취소 확인 완료",
@@ -27,15 +28,23 @@ export const TERMINAL_QUEUE_STATUSES: ReadonlySet<OrderIntakeQueueStatus> = new 
 
 /** Allowed queue status transitions (P-7) */
 export const ALLOWED_QUEUE_TRANSITIONS: Record<OrderIntakeQueueStatus, ReadonlySet<OrderIntakeQueueStatus>> = {
-  READY_TO_ACCEPT: new Set(["ACCEPTED", "DUPLICATE_LINKED", "EXCLUDED"]),
-  NEEDS_PARSE_REVIEW: new Set(["READY_TO_ACCEPT", "ACCEPTED", "DUPLICATE_LINKED", "EXCLUDED"]),
-  NEEDS_BODY_REVIEW: new Set(["CHANGE_CONFIRMED", "DUPLICATE_LINKED", "EXCLUDED"]),
-  NEEDS_CHANGE_CONFIRM: new Set(["CHANGE_CONFIRMED", "DUPLICATE_LINKED", "EXCLUDED"]),
+  READY_TO_ACCEPT: new Set(["ACCEPTED", "DUPLICATE_LINKED", "EXCLUDED", "NEEDS_CHANGE_CONFIRM"]),
+  NEEDS_PARSE_REVIEW: new Set(["READY_TO_ACCEPT", "ACCEPTED", "DUPLICATE_LINKED", "EXCLUDED", "NEEDS_CHANGE_CONFIRM"]),
+  NEEDS_BODY_REVIEW: new Set(["CHANGE_CONFIRMED", "DUPLICATE_LINKED", "EXCLUDED", "NEEDS_PRODUCTION_ADJUST"]),
+  NEEDS_CHANGE_CONFIRM: new Set(["CHANGE_CONFIRMED", "DUPLICATE_LINKED", "EXCLUDED", "NEEDS_PRODUCTION_ADJUST"]),
+  NEEDS_PRODUCTION_ADJUST: new Set(["CHANGE_CONFIRMED"]),
   ACCEPTED: new Set(),
   DUPLICATE_LINKED: new Set(),
   CHANGE_CONFIRMED: new Set(),
   EXCLUDED: new Set(),
 };
+
+/** 이 상태의 항목이 연결된 주문은 생산발주로 전환할 수 없다 (ADR-003). */
+export const OPEN_ORDER_CHANGE_STATUSES: OrderIntakeQueueStatus[] = [
+  "NEEDS_CHANGE_CONFIRM",
+  "NEEDS_BODY_REVIEW",
+  "NEEDS_PRODUCTION_ADJUST",
+];
 
 export function canTransitionQueueStatus(
   from: OrderIntakeQueueStatus,

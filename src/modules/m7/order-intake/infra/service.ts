@@ -10,6 +10,7 @@ import {
   normalizeBusinessNo,
   normalizeOrderNo,
 } from "../rules";
+import { extractOrderNoCandidates } from "../order-change";
 import type {
   OrderIntakeQueueStatus,
   OrderIntakeSourceType,
@@ -85,7 +86,7 @@ export async function storeIntakeDocument(input: {
   }
 }
 
-function buildSnapshotFromOrder(order: {
+export function buildSnapshotFromOrder(order: {
   orderNo: string;
   customerName: string;
   businessNo: string | null;
@@ -135,6 +136,25 @@ function buildSnapshotFromOrder(order: {
       matchReason: l.matchReason ?? "",
     })),
   };
+}
+
+/**
+ * R-1 개정(ADR-003): 비교 기준은 마지막으로 적용한 발주서이고, 적용 이력이 없으면 최초 접수 원본이다.
+ */
+export async function loadBaselineSnapshot(
+  client: Prisma.TransactionClient,
+  order: Parameters<typeof buildSnapshotFromOrder>[0] & { id: string; parsedSnapshot: Prisma.JsonValue | null }
+): Promise<{ snapshot: ParsedOrderSnapshot; appliedReceivedAt: Date | null }> {
+  const applied = await client.orderIntakeQueueItem.findFirst({
+    where: { linkedCustomerOrderId: order.id, resolutionAction: "APPLIED" },
+    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    select: { parsedSnapshot: true, receivedAt: true },
+  });
+  const snapshot =
+    (applied?.parsedSnapshot as ParsedOrderSnapshot | null | undefined) ??
+    (order.parsedSnapshot as ParsedOrderSnapshot | null) ??
+    buildSnapshotFromOrder(order);
+  return { snapshot, appliedReceivedAt: applied?.receivedAt ?? null };
 }
 
 export async function enqueuePdfIntake(input: {
@@ -249,8 +269,7 @@ export async function enqueuePdfIntake(input: {
   if (existingOrder) {
     linkedCustomerOrderId = existingOrder.id;
     const confirmedSnap = buildSnapshotFromOrder(existingOrder);
-    const originalSnap =
-      (existingOrder.parsedSnapshot as ParsedOrderSnapshot | null) ?? confirmedSnap;
+    const { snapshot: originalSnap } = await loadBaselineSnapshot(prisma, existingOrder);
     const cmp = compareParsedSnapshots(snapshot, originalSnap, confirmedSnap);
 
     if (existingOrder.status === "CANCELLED") {
@@ -364,6 +383,18 @@ export async function enqueuePdfIntake(input: {
   };
 }
 
+/** 제목·본문의 주문번호가 기존 주문 1건과 정확히 일치할 때만 연결한다. 여러 건이면 담당자가 고른다. */
+async function findOrderMentionedIn(source: string) {
+  const candidates = extractOrderNoCandidates(source);
+  if (candidates.length === 0) return null;
+  const matches = await prisma.customerOrder.findMany({
+    where: { normalizedOrderNo: { in: candidates } },
+    select: { id: true, orderNo: true, status: true },
+    take: 2,
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 export async function enqueueBodyReview(input: {
   sourceType?: "MAIL_BODY" | "BOARD_LINK";
   sourceRef?: string | null;
@@ -396,7 +427,7 @@ export async function enqueueBodyReview(input: {
             orderBy: { receivedAt: "desc" },
             select: { id: true, orderNo: true, status: true },
           })
-        : null;
+        : await findOrderMentionedIn(`${input.mailSubject}\n${input.mailBody}`);
 
   return prisma.orderIntakeQueueItem.create({
     data: {
@@ -477,10 +508,10 @@ export async function acceptQueueItem(input: {
       }
     }
 
-    if (q.status === "NEEDS_CHANGE_CONFIRM" || q.status === "NEEDS_BODY_REVIEW") {
+    if (q.status === "NEEDS_CHANGE_CONFIRM" || q.status === "NEEDS_BODY_REVIEW" || q.status === "NEEDS_PRODUCTION_ADJUST") {
       throw new OrderIntakeError(
         "CHANGE_CONFIRM_REQUIRED",
-        "변경·취소 확인 또는 본문 확인 대상은 자동 주문 생성할 수 없습니다. 검토 후 '변경·취소 확인 완료' 또는 '중복 연결'로 처리하세요.",
+        "변경·취소 확인 또는 본문 확인 대상은 자동 주문 생성할 수 없습니다. 검토 후 적용, 주문 취소, 기각 중 하나로 처리하세요.",
         409
       );
     }
@@ -585,6 +616,27 @@ export async function acceptQueueItem(input: {
       }));
 
     if (existing) {
+      // ADR-003: 같은 주문번호라도 내용이 다르면 중복으로 닫지 않고 변경 확인으로 돌린다.
+      if (snap) {
+        const { snapshot: baseline } = await loadBaselineSnapshot(tx, existing);
+        const cmp = compareParsedSnapshots(snap, baseline, buildSnapshotFromOrder(existing));
+        if (cmp.relation === "CHANGED") {
+          const changedQ = await tx.orderIntakeQueueItem.update({
+            where: { id: q.id },
+            data: {
+              status: "NEEDS_CHANGE_CONFIRM",
+              linkedCustomerOrderId: existing.id,
+              diffSummary: {
+                kind: "ORDER_CHANGED",
+                existingOrderStatus: existing.status,
+                originalDiffs: cmp.originalDiffs,
+                confirmedDiffs: cmp.confirmedDiffs,
+              } as unknown as Prisma.InputJsonValue,
+            },
+          });
+          return { reused: true, changeDetected: true, queueItem: changedQ, order: existing };
+        }
+      }
       const updatedQ = await tx.orderIntakeQueueItem.update({
         where: { id: q.id },
         data: {
@@ -757,6 +809,14 @@ export async function resolveQueueItem(input: {
   if (!reason) {
     throw new OrderIntakeError("REASON_REQUIRED", "처리 사유를 입력하세요.", 400);
   }
+  // ADR-003: '확인만 하고 닫기'를 허용하지 않는다. 처리 방법은 resolveOrderChange로만 정한다.
+  if (input.targetStatus === "CHANGE_CONFIRMED") {
+    throw new OrderIntakeError(
+      "ACTION_REQUIRED",
+      "변경·취소 요청은 적용, 주문 취소, 기각 중 처리 방법을 선택해야 합니다.",
+      400
+    );
+  }
 
   return prisma.$transaction(async (tx) => {
     const q = await tx.orderIntakeQueueItem.findUnique({ where: { id: input.queueItemId } });
@@ -812,6 +872,9 @@ export async function reparseQueueItem(input: { queueItemId: string; actor: stri
     q.status === "EXCLUDED"
   ) {
     throw new OrderIntakeError("ALREADY_CLOSED", "이미 종료된 큐 항목은 재추출할 수 없습니다.", 409);
+  }
+  if (q.status === "NEEDS_CHANGE_CONFIRM" || q.status === "NEEDS_PRODUCTION_ADJUST") {
+    throw new OrderIntakeError("CHANGE_CONFIRM_REQUIRED", "기존 주문의 변경 요청은 재추출할 수 없습니다. 처리 방법을 선택하세요.", 409);
   }
 
   const items = await prisma.item.findMany({

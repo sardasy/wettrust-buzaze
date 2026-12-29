@@ -2,8 +2,12 @@ import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { parseEcountStockGrid, StockImportError, type GridCell } from "@/modules/m7/consumption/stock-import";
 import { applyStockCodeAliases, buildStockCodeAliasMap } from "@/modules/m7/consumption/stock-bom-match";
+import { warehousesWithoutMaterials } from "@/modules/m7/consumption/stock-material-check";
 import { readWorkbook } from "@/modules/m7/excel-io";
+import { readLatestStock } from "@/modules/m7/planning-app/infra/prisma";
 import { getM7, requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { stockAsOf } from "@/modules/m7/planning-app/stock-cutoff";
+import { kstDate } from "@/modules/m7/shared/time";
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
@@ -111,10 +115,44 @@ export async function POST(req: Request) {
     const aliased = applyStockCodeAliases(parsed.rows, aliasMap);
 
     const fileWarehouses = [...new Set(aliased.rows.map((row) => row.warehouseCode))];
+    const warehouseName = (wh: string) => manufacturers.find((m) => m.ecountWarehouseCode === wh)?.name ?? wh;
+
+    // 완제품만 든 파일은 그 창고의 부자재 재고를 0으로 만들므로 확인을 받습니다(ADR-006).
+    if (form.get("confirmNoMaterials") !== "true") {
+      const [bomLines, items, current] = await Promise.all([
+        prisma.bomLine.findMany({ where: { version: { status: "EFFECTIVE" } }, select: { materialItemId: true }, distinct: ["materialItemId"] }),
+        prisma.item.findMany({ where: { ecountCode: { in: [...new Set(aliased.rows.map((r) => r.itemCode))] } }, select: { ecountCode: true, kind: true } }),
+        readLatestStock(prisma),
+      ]);
+      const missing = warehousesWithoutMaterials(
+        aliased.rows, new Set(bomLines.map((l) => l.materialItemId)), new Map(items.map((i) => [i.ecountCode!, i.kind])),
+      ).filter((w) => {
+        // 이력으로만 남을 옛 자료는 현재고를 바꾸지 않습니다.
+        const currentAsOf = current?.rows.some((r) => r.warehouseCode === w.warehouseCode) ? stockAsOf(current, w.warehouseCode) : undefined;
+        return !(takenAt && currentAsOf && kstDate(takenAt) < currentAsOf);
+      }).map((w) => ({ ...w, warehouse: warehouseName(w.warehouseCode) }));
+      if (missing.length > 0) {
+        return Response.json({
+          code: "NO_MATERIAL_STOCK",
+          message: `아직 반영하지 않았습니다. 이 파일의 ${missing.map((w) => `${w.warehouse}(완제품·상품 ${w.finishedRows}행, 기타 ${w.otherRows}행)`).join(", ")} 재고에는 BOM 자재가 없습니다. 그대로 반영하면 이 창고의 부자재 재고가 0으로 계산됩니다.`,
+          warehouses: missing,
+        }, { status: 409 });
+      }
+    }
+
     const result = await getM7().planning.importStockSnapshot(bytes, aliased.rows, {
       importedBy: user,
       replaceWarehouses: fileWarehouses,
       takenAt,
+    });
+
+    // 더 새로운 재고가 있어 현재고에 쓰지 않은 창고는 반영 행수·창고에서 뺍니다.
+    const older = new Set(result.olderWarehouses ?? []);
+    const appliedRows = aliased.rows.filter((row) => !older.has(row.warehouseCode));
+
+    const appliedWarehouses = fileWarehouses.filter((wh) => !older.has(wh));
+    const pendingDeductionCount = await prisma.consumptionPosting.count({
+      where: { status: "PENDING_EXPORT", warehouseCode: { in: appliedWarehouses } },
     });
 
     return Response.json({
@@ -122,10 +160,13 @@ export async function POST(req: Request) {
       snapshotId: result.snapshot.id,
       asOf: result.snapshot.takenAt.toISOString(),
       fileName: file.name,
-      importedRows: aliased.rows.length,
+      importedRows: appliedRows.length,
+      rowCount: aliased.rows.length,
       aliasRemappedCount: aliased.remappedCount,
       carriedRows: result.carriedRows,
-      warehouses: fileWarehouses,
+      olderWarehouses: [...older].map((wh) => warehouseName(wh)),
+      warehouses: appliedWarehouses,
+      pendingDeductionCount,
       mappedWarehouseColumns: parsed.mappedWarehouseColumns ?? [],
       unmappedWarehouseColumns: parsed.unmappedWarehouseColumns ?? [],
       omittedCount: parsed.omittedRows?.length ?? 0,

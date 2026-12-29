@@ -12,7 +12,9 @@ import {
   X,
 } from "lucide-react";
 import { filterCustomerOrders } from "../views/order-filters";
+import { OrderDeliveryEditor } from "./OrderDeliveryEditor";
 import { OrderIntakeQueueSection } from "./OrderIntakeQueueSection";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface CustomerOrderLineView {
   id: string;
@@ -60,6 +62,8 @@ interface CustomerOrderView {
   totalEaQty: number;
   totalPcsQty: number;
   totalCtQty: number;
+  queueItems?: Array<{ id: string; status: string }>;
+  editLogs?: React.ComponentProps<typeof OrderDeliveryEditor>["order"]["editLogs"];
   lines: CustomerOrderLineView[];
 }
 
@@ -354,9 +358,14 @@ export function CustomerOrderIntakePanel({
   };
 
   const filteredOrders = filterCustomerOrders(orders, statusFilter, orderNumberQuery);
+  // ADR-003: 처리하지 않은 변경·취소 요청이 있으면 서버도 전환을 거부한다(409 PENDING_ORDER_CHANGE).
+  const pendingChangeCount = (selectedOrder?.queueItems ?? []).filter((qi) =>
+    ["NEEDS_CHANGE_CONFIRM", "NEEDS_BODY_REVIEW", "NEEDS_PRODUCTION_ADJUST"].includes(qi.status)
+  ).length;
   const canConvertSelected =
     selectedOrder !== null &&
     selectedOrder.status === "RECEIVED" &&
+    pendingChangeCount === 0 &&
     Boolean(convertMfrId) &&
     selectedOrder.lines.length > 0 &&
     selectedOrder.lines.every(
@@ -460,7 +469,7 @@ export function CustomerOrderIntakePanel({
                 ))}
               </div>
             )}
-            {pdfDraft.dueDate && pdfDraft.dueDate < new Date().toISOString().slice(0, 10) && (
+            {pdfDraft.dueDate && pdfDraft.dueDate < kstDate(new Date()) && (
               <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                 <span>
@@ -825,11 +834,13 @@ export function CustomerOrderIntakePanel({
             <div>
               <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <Boxes className="h-4 w-4 text-violet-600" />
-                3. 생산발주 전환 — {selectedOrder.orderNo} ({selectedOrder.customerName})
+                {selectedOrder.status === "RECEIVED" ? "3. 생산발주 전환" : "주문 상세"} — {selectedOrder.orderNo} ({selectedOrder.customerName})
               </h4>
-              <p className="mt-0.5 text-xs text-slate-500">
-                제조사를 선택하고 BOM 상태와 소요량을 확인한 뒤 전환 확정하면 생산발주 확정 + MRP 네팅이 한 번에 실행됩니다.
-              </p>
+              {selectedOrder.status === "RECEIVED" && (
+                <p className="mt-0.5 text-xs text-slate-500">
+                  제조사를 선택하고 BOM 상태와 소요량을 확인한 뒤 전환 확정하면 생산발주 확정 + MRP 네팅이 한 번에 실행됩니다.
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -887,10 +898,16 @@ export function CustomerOrderIntakePanel({
               </select>
             </div>
             <div className="text-xs text-slate-600">
-              납기일: <strong className="font-mono">{selectedOrder.dueDate}</strong> · 총{" "}
-              <strong>{selectedOrder.totalEaQty.toLocaleString("ko-KR")} EA</strong>
+              총 <strong>{selectedOrder.totalEaQty.toLocaleString("ko-KR")} EA</strong>
             </div>
           </div>
+
+          <OrderDeliveryEditor
+            key={selectedOrder.id}
+            order={selectedOrder}
+            blocked={(selectedOrder.queueItems ?? []).some((qi) => ["NEEDS_CHANGE_CONFIRM", "NEEDS_BODY_REVIEW"].includes(qi.status))}
+            onSaved={loadOrders}
+          />
 
           {/* Order Lines BOM Check */}
           <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
@@ -988,7 +1005,9 @@ export function CustomerOrderIntakePanel({
             <div className="mt-4 flex items-center justify-end gap-2">
               {!canConvertSelected && (
                 <span className="text-[11px] font-semibold text-rose-700">
-                  모든 라인의 품번 매칭 · 적용중 BOM · EA 수량 확인이 완료되어야 전환할 수 있습니다.
+                  {pendingChangeCount > 0
+                    ? `처리하지 않은 변경·취소 요청 ${pendingChangeCount}건을 접수 대기 큐에서 먼저 처리하세요.`
+                    : "모든 라인의 품번 매칭 · 적용중 BOM · EA 수량 확인이 완료되어야 전환할 수 있습니다."}
                 </span>
               )}
               <button

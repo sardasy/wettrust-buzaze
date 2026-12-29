@@ -6,6 +6,7 @@ import {
   isInvestigationStatus,
   isQualityIncidentType,
 } from "@/modules/m7/quality-incident";
+import { kstDate } from "@/modules/m7/shared/time";
 
 function parseIsoDateStrict(value: string): Date | null {
   const m = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -218,7 +219,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const dateTag = kstDate(new Date()).replace(/-/g, "");
     const suffix = createHash("sha256")
       .update(`QI:${lot.id}:${incidentType}:${Date.now()}:${Math.random()}`)
       .digest("hex")

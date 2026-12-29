@@ -1,5 +1,7 @@
 # 기능 스펙: 발주서 접수 대기 큐 및 원본 문서 보관 (1단계)
 
+> **개정 (2026-12-28, [ADR-003](../adr/ADR-003-order-change-apply.md))**: 변경·취소 요청은 확인과 동시에 주문에 적용한다. R-1의 비교 기준은 마지막으로 적용한 발주서다. 상태 `NEEDS_PRODUCTION_ADJUST`를 추가했다. 상세: [m7-order-change-apply.md](./m7-order-change-apply.md)
+
 - 기준 커밋: `c99a67e`
 - 선행 스펙: [m7-order-intake.md](./m7-order-intake.md) (본 스펙이 중복·변경·원본 보관 규칙을 확장·개정함)
 
@@ -38,8 +40,10 @@
    - 허용 전이:
      - `READY_TO_ACCEPT` → `ACCEPTED`, `DUPLICATE_LINKED`, `EXCLUDED`
      - `NEEDS_PARSE_REVIEW` → `READY_TO_ACCEPT`(보정 후), `ACCEPTED`(보정값 제출 시), `DUPLICATE_LINKED`, `EXCLUDED`
-     - `NEEDS_BODY_REVIEW` → `CHANGE_CONFIRMED`, `DUPLICATE_LINKED`, `EXCLUDED`
-     - `NEEDS_CHANGE_CONFIRM` → `CHANGE_CONFIRMED`, `DUPLICATE_LINKED`, `EXCLUDED`
+     - `NEEDS_BODY_REVIEW` → `CHANGE_CONFIRMED`, `NEEDS_PRODUCTION_ADJUST`, `DUPLICATE_LINKED`, `EXCLUDED`
+     - `NEEDS_CHANGE_CONFIRM` → `CHANGE_CONFIRMED`, `NEEDS_PRODUCTION_ADJUST`, `DUPLICATE_LINKED`, `EXCLUDED`
+     - `NEEDS_PRODUCTION_ADJUST` → `CHANGE_CONFIRMED`
+     - `READY_TO_ACCEPT`·`NEEDS_PARSE_REVIEW` → `NEEDS_CHANGE_CONFIRM` (접수 시 같은 주문이 이미 있고 내용이 다를 때)
    - 종료 상태: `ACCEPTED`, `DUPLICATE_LINKED`, `CHANGE_CONFIRMED`, `EXCLUDED` (재수집 시 동일 SHA-256/출처 제외 건은 다시 뜨지 않음)
 7. **불변 수정 이력 & ECOUNT 주문서 번호 (R-4, R-9)**
    - `CustomerOrder.parsedSnapshot`은 불변으로 유지한다.

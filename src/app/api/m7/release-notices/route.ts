@@ -7,6 +7,7 @@ import {
   computeCompletedQtyByLotIds,
   type ReleaseNoticeSnapshotRow,
 } from "@/modules/m7/release/infra/service";
+import { kstDate } from "@/modules/m7/shared/time";
 
 async function buildNoticeWorkbookFromSnapshot(params: {
   noticeKind: string;
@@ -163,7 +164,7 @@ export async function POST(req: Request) {
       passLots.map((l) => l.id)
     );
 
-    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const dateTag = kstDate(new Date()).replace(/-/g, "");
     const suffix = createHash("sha256")
       .update(`${manufacturerCode}:${Date.now()}:${passLots.map((l) => l.id).join(",")}`)
       .digest("hex")

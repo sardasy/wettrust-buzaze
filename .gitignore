@@ -1,6 +1,6 @@
 node_modules/
 .next/
-.pgdata/
+.pgdata*/
 .storage/
 .env
 .env.local

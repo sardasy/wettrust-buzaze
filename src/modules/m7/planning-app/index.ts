@@ -12,17 +12,13 @@ import {
   buildEcountExport, postingsForCompletion, type ConsumptionPosting, type ExportBatch, negativeIssues, projectedStock, type ReconIssue, type StockRow,
 } from "../consumption";
 import { sha256 } from "../shared/hash";
-import { kstDate } from "../shared/time";
+import { isReflectedInStock, kstDate } from "../shared/time";
+import { isDeductionInStock, stockAsOf, type StockSnapshot } from "./stock-cutoff";
+
+export * from "./stock-cutoff";
 
 export interface BomQuery {
   getEffectiveBom(fgCode: string, at: Date): Promise<BomVersionRecord | null>;
-}
-
-export interface StockSnapshot {
-  id: string;
-  fileSha256: string;
-  takenAt: Date;
-  rows: StockRow[];
 }
 
 export type BuildExport = (postings: ConsumptionPosting[], id?: string, by?: string, at?: Date) => Promise<ExportBatch | null>;
@@ -39,6 +35,8 @@ export interface StockImportResult {
   duplicate: boolean;
   snapshot: StockSnapshot;
   carriedRows: number;
+  /** 더 새로운 자료가 있어 현재고에 반영하지 않은 창고 */
+  olderWarehouses?: string[];
 }
 
 export function matchesLegacyStock(snapshot: StockSnapshot, input: StockSnapshot, warehouses: string[]) {
@@ -111,6 +109,15 @@ export class PlanningApp {
     });
     if (!r.ok) throw new PlanningError("SNAPSHOT_REJECTED", "라인을 확정할 수 없습니다", r.errors satisfies SnapshotError[]);
     return r.snapshot;
+  }
+
+  /** 입고 확인 수량을 제조소의 ECOUNT 창고 기준으로 바꿉니다. */
+  private async receipts(mfrs: Manufacturer[]) {
+    const warehouseOf = new Map(mfrs.map((m) => [m.id, m.ecountWarehouseCode]));
+    return ((await this.d.openPurchases.listReceipts?.()) ?? []).flatMap((r) => {
+      const warehouseCode = warehouseOf.get(r.manufacturerId);
+      return warehouseCode ? [{ warehouseCode, itemCode: r.materialItemCode, qty: r.qty, receivedOn: r.receivedOn }] : [];
+    });
   }
 
   /**
@@ -212,8 +219,17 @@ export class PlanningApp {
     const mfr = await this.mfr(line.manufacturerId);
     const postings = postingsForCompletionSafe(snap, completion, plan.prevCumulative, mfr.ecountWarehouseCode, this.d.newId);
     const stock = await this.d.store.latestStock();
-    const unconfirmed = [...(await this.d.store.postings()).filter((p) => p.status !== "CONFIRMED_IN_ECOUNT"), ...postings];
-    const proj = projectedStock(stock?.rows ?? [], unconfirmed);
+    // 반영 완료로 표시했어도 그 뒤 재고를 올리지 않았으면 아직 빼야 합니다(ADR-004).
+    const unreflected = [...await this.d.store.postings(), ...postings]
+      .filter((p) => p.status !== "CONFIRMED_IN_ECOUNT" || !isDeductionInStock(p, stock));
+    const received = (await this.receipts(await this.d.manufacturers()))
+      .filter((r) => !isReflectedInStock(r.receivedOn, stockAsOf(stock, r.warehouseCode)));
+    // 엑셀로 내보낸 이동은 두 창고 재고에 각각 더하고 뺍니다. 지시만 한 이동은 아직 움직이지 않은 것으로 봅니다.
+    const moved = ((await this.d.store.openTransfers?.()) ?? []).filter((t) => t.status !== "PLANNED").flatMap((t) => [
+      { warehouseCode: t.fromWarehouseCode, itemCode: t.materialItemCode, qty: t.qty.neg(), date: t.expectedDate },
+      { warehouseCode: t.toWarehouseCode, itemCode: t.materialItemCode, qty: t.qty, date: t.expectedDate },
+    ]).filter((m) => !isReflectedInStock(m.date, stockAsOf(stock, m.warehouseCode)));
+    const proj = projectedStock([...(stock?.rows ?? []), ...received, ...moved], unreflected);
     const issues = negativeIssues(proj, postings, await this.d.store.issues(), this.d.now());
     const next: ProdLine = { ...line, completedQty: completion.cumulativeQty, status: plan.newStatus };
     await this.d.store.saveCompletion(completion, postings, issues, next);
@@ -249,7 +265,7 @@ export class PlanningApp {
     const warehouses = options.replaceWarehouses?.slice().sort();
     const scopedHash = warehouses ? sha256(JSON.stringify([fileSha256, warehouses])) : fileSha256;
     return this.d.store.importStock(
-      { id: this.d.newId(), fileSha256: scopedHash, takenAt: options.takenAt ?? this.d.now(), rows },
+      { id: this.d.newId(), fileSha256: scopedHash, takenAt: options.takenAt ?? this.d.now(), uploadedAt: this.d.now(), rows },
       { ...options, legacyFileSha256: warehouses ? fileSha256 : undefined },
     );
   }
@@ -267,16 +283,27 @@ export class PlanningApp {
     }
     const sejongMfr = mfrs.find((m) => m.code === "SEJONG");
     const openTransfers = (await this.d.store.openTransfers?.()) ?? [];
+    const stockRows = stock?.rows ?? [];
+    const postings = await this.d.store.postings();
+    const warehouses = new Set([
+      ...mfrs.map((m) => m.ecountWarehouseCode), ...stockRows.map((r) => r.warehouseCode), ...postings.map((p) => p.warehouseCode),
+      ...openTransfers.flatMap((t) => [t.fromWarehouseCode, t.toWarehouseCode]),
+    ]);
+    const stockAsOfByWarehouse: Record<string, string> = {};
+    for (const wh of [...warehouses].sort()) {
+      const asOf = stockAsOf(stock, wh);
+      if (asOf) stockAsOfByWarehouse[wh] = asOf;
+    }
     const result = runMrp({
       today: kstDate(now),
       stockSnapshotId: stock?.id ?? "NONE",
-      stockSnapshotAsOf: stock ? kstDate(stock.takenAt) : undefined,
+      stockAsOfByWarehouse,
       warehouseOf: Object.fromEntries(mfrs.map((m) => [m.id, m.ecountWarehouseCode])),
       storageWarehouseCode: sejongMfr?.ecountWarehouseCode,
-      stock: stock?.rows ?? [],
-      unpostedPostings: (await this.d.store.postings())
-        .filter((p) => p.status !== "CONFIRMED_IN_ECOUNT")
-        .map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty, postingDate: p.postingDate })),
+      stock: stockRows,
+      // 반영 완료 표시와 관계없이 모두 넘깁니다. 재고에 들어 있는지는 창고 기준일과 내보낸 시각으로 판단합니다.
+      unpostedPostings: postings.map((p) => ({ warehouseCode: p.warehouseCode, itemCode: p.materialItemCode, qty: p.qty, postingDate: p.postingDate, inStock: isDeductionInStock(p, stock) })),
+      receipts: await this.receipts(mfrs),
       openPurchases: await this.d.openPurchases.listOpen(),
       openTransfers,
       params: (material, manufacturerId) => {

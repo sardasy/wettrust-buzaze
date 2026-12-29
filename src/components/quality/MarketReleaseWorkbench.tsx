@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
+import { kstDateTime } from "@/modules/m7/shared/time";
 
 interface LotSummary {
   id: string;
@@ -218,12 +219,12 @@ export function MarketReleaseWorkbench() {
     });
     const j = await res.json();
     if (!res.ok) {
-      setNotice({ type: "err", text: j.message || "출하 가능 LOT 목록 생성 실패" });
+      setNotice({ type: "err", text: j.message || "출하허가 통보서 발급 실패" });
       return;
     }
     setNotice({
       type: "ok",
-      text: `출하 허가 통보(${j.notice.noticeNo}) 생성 완료 — PASS ${j.notice.lotCount}건`,
+      text: `출하허가 통보서(${j.notice.noticeNo}) 발급 완료 — PASS ${j.notice.lotCount}건`,
     });
     window.open(j.downloadUrl, "_blank");
   };
@@ -274,7 +275,7 @@ export function MarketReleaseWorkbench() {
               WP-08A 시장출하 판정 · 출하 허가 통보 (제조소 검사 수신과 분리)
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              제조소 검사 PASS와 별개로 COA 증빙 첨부 후 시장출하 PASS를 판정해야 ECOUNT 판매출고 엑셀이 열립니다. 모든 판정·증빙은 DB 불변 기록입니다.
+              제조소 검사 PASS와 별개로 COA 증빙 첨부 후 시장출하 PASS를 판정해야 ECOUNT 판매출고 엑셀이 열립니다. 모든 판정·증빙은 DB 불변 기록입니다. 통보서는 누를 때마다 새로 발급되고 이력에 남으니, 판정을 모두 끝낸 뒤 발급하세요.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -292,7 +293,7 @@ export function MarketReleaseWorkbench() {
               className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
             >
               <Download className="h-3.5 w-3.5" />
-              출하 가능 LOT 목록 (.xlsx)
+              출하허가 통보서 발급 (.xlsx)
             </button>
           </div>
         </div>
@@ -340,7 +341,7 @@ export function MarketReleaseWorkbench() {
             <ul className="mt-1 list-disc pl-4 font-mono text-[11px]">
               {affectedExports.map((a, idx) => (
                 <li key={idx}>
-                  {a.fileName} ({a.exportedAt.slice(0, 16)}) · {a.traceKey}
+                  {a.fileName} ({kstDateTime(a.exportedAt)}) · {a.traceKey}
                 </li>
               ))}
             </ul>

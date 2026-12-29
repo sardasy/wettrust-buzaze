@@ -73,7 +73,10 @@ export async function requireM7User(req: Request): Promise<string | Response> {
 }
 
 export function toM7Response(e: unknown): Response {
-  if (e instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2025", "P2034"].includes(e.code)) {
+  // 40001: 직렬화 트랜잭션이 행 잠금을 기다리는 동안 다른 작업이 먼저 끝난 경우
+  const isConflict = e instanceof Prisma.PrismaClientKnownRequestError &&
+    (["P2002", "P2025", "P2034"].includes(e.code) || (e.code === "P2010" && e.message.includes("40001")));
+  if (isConflict) {
     return Response.json({
       code: "M7_CONFLICT", message: "다른 작업에서 데이터가 변경되었습니다. 새로고침 후 다시 시도하세요.",
     }, { status: 409 });

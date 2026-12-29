@@ -25,7 +25,7 @@
    - `QualityInspectionRecord`의 `PATCH /api/m7/quality-records` 엔드포인트를 제거한다.
    - `ShipmentLine.batch`의 `onDelete: Cascade`를 `Restrict`로 변경해 출하 이력의 연쇄 삭제를 방지한다.
 5. **출하 통제 (`G-1`~`G-3`, `M-4`)**:
-   - **G-1 출하 허가 통보**: 현재 판정이 `PASS`인 LOT만 모아 제조소 발송용 "출하 가능 LOT 목록(.xlsx)"을 생성하고 `ReleaseNotice`에 기록한다.
+   - **G-1 출하 허가 통보**: 현재 판정이 `PASS`인 LOT만 모아 제조소 발송용 "출하허가 통보서(.xlsx)"을 생성하고 `ReleaseNotice`에 기록한다.
    - **G-2 무판정 출하 사건**: 출하보고 업로드 시 연결 LOT의 최신 시장출하 판정이 `PASS`가 아니거나 LOT 미연결이면 `UnreleasedShipmentIncident` (`UNRELEASED_SHIPMENT`)를 자동 기록한다.
    - **G-3 해소 경로**: 사후 `PASS` 판정 후 사건에 처리 사유(`resolutionNote`)를 기록해 `RESOLVED_PASS`로 전환하면 엑셀 생성을 허용한다. `FAIL`은 `ESCALATED_RECALL`로 넘긴다.
    - **M-4 출하 수량 초과 경고**: LOT 누적 출하 수량 > LOT 누적 완료 수량이면 경고(`SHIPPED_EXCEEDS_COMPLETED`)를 반환한다.

@@ -22,27 +22,29 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
       lines?: LinePatch[];
     };
 
-    const existing = await prisma.customerOrder.findUnique({
-      where: { id },
-      include: { lines: true },
-    });
-    if (!existing) {
-      return NextResponse.json({ code: "NOT_FOUND", message: "주문을 찾을 수 없습니다." }, { status: 404 });
-    }
-
-    // R-9: Allow updating ecountOrderNo even after CONVERTED, but block line/status mutations after CONVERTED
-    const hasNonEcountMutation =
-      (Array.isArray(body.lines) && body.lines.length > 0) || body.status === "CANCELLED";
-    if (existing.status === "CONVERTED" && hasNonEcountMutation) {
-      return NextResponse.json(
-        { code: "ALREADY_CONVERTED", message: "이미 생산발주로 전환된 주문은 수정할 수 없습니다." },
-        { status: 409 }
-      );
-    }
-
     const editReason = body.reason?.trim() || null;
 
-    const updated = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      // 전환과 같은 행을 잠근 뒤 상태를 읽어야, 전환이 끝난 주문을 고치지 않습니다(ADR-007).
+      await tx.$queryRaw`SELECT "id" FROM "CustomerOrder" WHERE "id" = ${id} FOR UPDATE`;
+      const existing = await tx.customerOrder.findUnique({
+        where: { id },
+        include: { lines: true },
+      });
+      if (!existing) {
+        return NextResponse.json({ code: "NOT_FOUND", message: "주문을 찾을 수 없습니다." }, { status: 404 });
+      }
+
+      // R-9: Allow updating ecountOrderNo even after CONVERTED, but block line/status mutations after CONVERTED
+      const hasNonEcountMutation =
+        (Array.isArray(body.lines) && body.lines.length > 0) || body.status === "CANCELLED";
+      if (existing.status === "CONVERTED" && hasNonEcountMutation) {
+        return NextResponse.json(
+          { code: "ALREADY_CONVERTED", message: "이미 생산발주로 전환된 주문은 수정할 수 없습니다." },
+          { status: 409 }
+        );
+      }
+
       const editLogs: Array<{
         customerOrderId: string;
         lineNo?: number;
@@ -144,10 +146,11 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
         }
       }
 
-      if (Object.keys(headerUpdates).length > 0) {
+      // 품목만 바뀌어도 주문 행을 갱신해, 잠금을 기다리던 전환이 옛 품목을 읽지 못하게 합니다.
+      if (Object.keys(headerUpdates).length > 0 || hasNonEcountMutation) {
         await tx.customerOrder.update({
           where: { id },
-          data: headerUpdates,
+          data: { status: existing.status, ...headerUpdates },
         });
       }
 
@@ -156,16 +159,14 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
         await tx.customerOrderEditLog.createMany({ data: editLogs });
       }
 
-      return tx.customerOrder.findUniqueOrThrow({
+      return NextResponse.json(await tx.customerOrder.findUniqueOrThrow({
         where: { id },
         include: {
           lines: { orderBy: { lineNo: "asc" } },
           editLogs: { orderBy: { editedAt: "desc" }, take: 50 },
         },
-      });
+      }));
     });
-
-    return NextResponse.json(updated);
   } catch (e) {
     return toM7Response(e);
   }

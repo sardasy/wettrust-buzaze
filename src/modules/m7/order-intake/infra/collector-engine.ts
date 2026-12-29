@@ -18,7 +18,7 @@ import {
 import type { OrderIntakeQueueStatus, ParsedOrderSnapshot } from "../types";
 import { ImapFlowReadOnlyAdapter, type ImapClientPort, type ImapConnectionConfig } from "./imap-adapter";
 import { ingestEmlBuffer } from "./mail-collector";
-import { OrderIntakeError, parseIsoDateStrict, storeIntakeDocument } from "./service";
+import { loadBaselineSnapshot, OrderIntakeError, parseIsoDateStrict, storeIntakeDocument } from "./service";
 
 const STALE_LOCK_MS = 15 * 60 * 1000;
 
@@ -706,7 +706,7 @@ export async function attachPdfToBoardQueueItem(input: {
         matchReason: l.matchReason ?? "",
       })),
     };
-    const origSnap = (existingOrder.parsedSnapshot as ParsedOrderSnapshot | null) ?? confirmedSnap;
+    const { snapshot: origSnap } = await loadBaselineSnapshot(prisma, existingOrder);
     const cmp = compareParsedSnapshots(snapshot, origSnap, confirmedSnap);
     if (existingOrder.status === "CANCELLED" || cmp.relation === "CHANGED") {
       nextStatus = "NEEDS_CHANGE_CONFIRM";

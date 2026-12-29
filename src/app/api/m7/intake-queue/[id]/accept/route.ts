@@ -26,6 +26,16 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       actor: user,
     });
 
+    if (result.changeDetected) {
+      return NextResponse.json(
+        {
+          code: "CHANGE_CONFIRM_REQUIRED",
+          message: `같은 주문(${result.order.orderNo})이 이미 있고 내용이 다릅니다. '변경·취소 확인'으로 옮겼으니 적용 여부를 선택하세요.`,
+        },
+        { status: 409 }
+      );
+    }
+
     // R-3: Idempotent retry returns 200 + existing order; new order creation returns 201
     return NextResponse.json(result, { status: result.reused ? 200 : 201 });
   } catch (e) {

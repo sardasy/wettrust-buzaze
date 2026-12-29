@@ -5,6 +5,7 @@ import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import {
+  displayAmountDiff,
   parseEcountSalesGridWithMeta,
   reconcileShipmentVsEcountSales,
   type ExportedAmountSnapshot,
@@ -51,7 +52,7 @@ function serializeLine(l: {
     erpVat: l.erpVat !== null ? Number(l.erpVat) : null,
     expectedTotal: l.expectedTotal !== null ? Number(l.expectedTotal) : null,
     erpTotal: l.erpTotal !== null ? Number(l.erpTotal) : null,
-    amountDiff: Number(l.amountDiff),
+    amountDiff: ((d) => (d === null ? null : Number(d)))(displayAmountDiff(l)),
     status: l.status,
     note: l.note,
   };

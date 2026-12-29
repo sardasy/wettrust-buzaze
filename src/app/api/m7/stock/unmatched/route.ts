@@ -5,6 +5,7 @@ import {
   findUnmatchedStockRows,
   makeStockCodeAlias,
 } from "@/modules/m7/consumption/stock-bom-match";
+import { isSalesItem } from "@/modules/m7/consumption/stock-material-check";
 import { dec } from "@/modules/m7/shared/decimal";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
@@ -43,6 +44,7 @@ export async function GET(req: Request) {
         asOf: null,
         unmatchedCount: 0,
         sejongUnmatchedCount: 0,
+        excludedFinishedCount: 0,
         unmatchedRows: [],
         bomMaterials: bomItems.map((i) => ({
           ecountCode: i.ecountCode!,
@@ -58,16 +60,17 @@ export async function GET(req: Request) {
       rowCodes.length > 0
         ? await prisma.item.findMany({
             where: { ecountCode: { in: rowCodes } },
-            select: { ecountCode: true, name: true },
+            select: { ecountCode: true, name: true, kind: true },
           })
         : [];
-    const nameByCode = new Map(stockCatalogItems.map((i) => [i.ecountCode!, i.name]));
+    const itemByCode = new Map(stockCatalogItems.map((i) => [i.ecountCode!, i]));
 
     const unmatched = findUnmatchedStockRows(
       latest.rows.map((r) => ({
         warehouseCode: r.warehouseCode,
         itemCode: r.itemCode,
-        itemName: nameByCode.get(r.itemCode) ?? null,
+        itemName: itemByCode.get(r.itemCode)?.name ?? null,
+        itemKind: itemByCode.get(r.itemCode)?.kind ?? null,
         qty: String(r.qty),
         usable: r.usable,
       })),
@@ -79,6 +82,11 @@ export async function GET(req: Request) {
       }))
     );
 
+    const bomCodes = new Set(bomMatCodes);
+    const excludedFinishedCount = latest.rows.filter(
+      (r) => Number(r.qty) > 0 && !bomCodes.has(r.itemCode) && isSalesItem(itemByCode.get(r.itemCode)?.kind)
+    ).length;
+
     const sejongUnmatchedCount = unmatched.filter((u) => u.warehouseCode === "W-SJ").length;
 
     return NextResponse.json({
@@ -86,6 +94,7 @@ export async function GET(req: Request) {
       asOf: latest.asOf.toISOString(),
       unmatchedCount: unmatched.length,
       sejongUnmatchedCount,
+      excludedFinishedCount,
       unmatchedRows: unmatched.slice(0, 100),
       bomMaterials: bomItems.map((i) => ({
         ecountCode: i.ecountCode!,
@@ -114,6 +123,14 @@ export async function POST(req: Request) {
     if (!sourceItemCode || !targetBomMaterialCode) {
       return NextResponse.json(
         { code: "INVALID_INPUT", message: "원본 재고 품목코드와 매핑할 BOM 자재 품번을 모두 선택하세요." },
+        { status: 400 }
+      );
+    }
+
+    const sourceItem = await prisma.item.findUnique({ where: { ecountCode: sourceItemCode }, select: { kind: true, name: true } });
+    if (isSalesItem(sourceItem?.kind)) {
+      return NextResponse.json(
+        { code: "FINISHED_SOURCE", message: `${sourceItemCode}(${sourceItem!.name})은 완제품·상품이라 BOM 자재로 매핑할 수 없습니다.` },
         { status: 400 }
       );
     }

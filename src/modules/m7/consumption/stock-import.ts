@@ -75,7 +75,12 @@ const PIVOT_META_HEADERS = new Set([
   "품목명",
   "품명",
   "규격",
+  "규격명",
   "단위",
+  "재고PCS",
+  "재고EA",
+  "안전재고",
+  "안전재고EA",
   "합계",
   "총계",
   "소계",
@@ -103,7 +108,7 @@ export function parseEcountStockGrid(
   for (let i = 0; i < headerIdx && !detectedAsOfDate; i++) {
     for (const cell of grid[i] ?? []) {
       const txt = String(cell ?? "");
-      const m = txt.match(/(20\d{2})[-./년\s]+(0?[1-9]|1[0-2])[-./월\s]+(0?[1-9]|[12]\d|3[01])/);
+      const m = txt.match(/(20\d{2})[-./년\s]+(1[0-2]|0?[1-9])[-./월\s]+(3[01]|[12]\d|0?[1-9])/);
       if (m) {
         const candidate = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
         const dt = new Date(`${candidate}T00:00:00Z`);

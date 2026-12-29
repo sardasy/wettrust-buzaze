@@ -38,6 +38,7 @@ interface QueueItemView {
     | "NEEDS_PARSE_REVIEW"
     | "NEEDS_BODY_REVIEW"
     | "NEEDS_CHANGE_CONFIRM"
+    | "NEEDS_PRODUCTION_ADJUST"
     | "ACCEPTED"
     | "DUPLICATE_LINKED"
     | "CHANGE_CONFIRMED"
@@ -53,6 +54,7 @@ interface QueueItemView {
   partialParseBlocked: boolean;
   parseWarnings: string[];
   parsedSnapshot?: {
+    ocrUsed?: boolean;
     lines?: Array<{
       lineNo?: number;
       rawName?: string;
@@ -82,6 +84,7 @@ interface QueueItemView {
     orderNo: string;
     orderedOn: string;
   } | null;
+  resolutionAction: "APPLIED" | "ORDER_CANCELLED" | "REJECTED" | "PRODUCTION_ADJUSTED" | null;
   resolutionReason: string | null;
   resolvedBy: string | null;
   resolvedAt: string | null;
@@ -92,10 +95,20 @@ const QUEUE_STATUS_META: Record<QueueItemView["status"], { label: string; cls: s
   NEEDS_PARSE_REVIEW: { label: "파싱 확인 필요", cls: "bg-amber-100 text-amber-800" },
   NEEDS_BODY_REVIEW: { label: "본문 확인 필요", cls: "bg-purple-100 text-purple-800" },
   NEEDS_CHANGE_CONFIRM: { label: "변경·취소 확인", cls: "bg-rose-100 text-rose-800" },
+  NEEDS_PRODUCTION_ADJUST: { label: "생산발주 조정 필요", cls: "bg-orange-100 text-orange-800" },
   ACCEPTED: { label: "접수 완료", cls: "bg-sky-100 text-sky-800" },
   DUPLICATE_LINKED: { label: "중복 연결", cls: "bg-slate-100 text-slate-700" },
   CHANGE_CONFIRMED: { label: "변경·취소 확인 완료", cls: "bg-indigo-100 text-indigo-800" },
   EXCLUDED: { label: "제외", cls: "bg-slate-200 text-slate-600" },
+};
+
+type OrderChangeAction = "APPLY" | "CANCEL_ORDER" | "REJECT" | "PRODUCTION_ADJUSTED";
+
+const RESOLUTION_LABEL: Record<NonNullable<QueueItemView["resolutionAction"]>, string> = {
+  APPLIED: "주문에 적용됨",
+  ORDER_CANCELLED: "주문 취소됨",
+  REJECTED: "기각 (주문 유지)",
+  PRODUCTION_ADJUSTED: "생산발주 조정 완료",
 };
 
 const SOURCE_LABEL: Record<QueueItemView["sourceType"], string> = {
@@ -118,6 +131,8 @@ export function OrderIntakeQueueSection({
   const [actionErrById, setActionErrById] = useState<Record<string, string>>({});
   const [actionOkById, setActionOkById] = useState<Record<string, string>>({});
   const [reasonById, setReasonById] = useState<Record<string, string>>({});
+  const [linkOrderNoById, setLinkOrderNoById] = useState<Record<string, string>>({});
+  const [changeNotice, setChangeNotice] = useState<string | null>(null);
   const [ecountOrderNoById, setEcountOrderNoById] = useState<Record<string, string>>({});
   const [confirmOriginalById, setConfirmOriginalById] = useState<Record<string, boolean>>({});
   const [confirmSplitById, setConfirmSplitById] = useState<Record<string, boolean>>({});
@@ -334,6 +349,7 @@ export function OrderIntakeQueueSection({
       const json = await res.json();
       if (!res.ok) {
         setActionErrById((p) => ({ ...p, [q.id]: json.message || "접수 확정 실패" }));
+        if (json.code === "CHANGE_CONFIRM_REQUIRED") await loadQueue();
         return;
       }
       setActionOkById((p) => ({
@@ -375,7 +391,7 @@ export function OrderIntakeQueueSection({
 
   const handleResolve = async (
     q: QueueItemView,
-    targetStatus: "DUPLICATE_LINKED" | "CHANGE_CONFIRMED" | "EXCLUDED"
+    targetStatus: "DUPLICATE_LINKED" | "EXCLUDED"
   ) => {
     setActionErrById((p) => ({ ...p, [q.id]: "" }));
     setActionOkById((p) => ({ ...p, [q.id]: "" }));
@@ -407,11 +423,53 @@ export function OrderIntakeQueueSection({
     }
   };
 
+  // ADR-003: 변경·취소 요청은 처리 방법을 골라야 닫히고, 고른 즉시 주문에 반영된다.
+  const handleChangeAction = async (q: QueueItemView, action: OrderChangeAction) => {
+    setActionErrById((p) => ({ ...p, [q.id]: "" }));
+    setActionOkById((p) => ({ ...p, [q.id]: "" }));
+    setChangeNotice(null);
+    const reason = (reasonById[q.id] ?? "").trim();
+    if (!reason) {
+      setActionErrById((p) => ({ ...p, [q.id]: "처리 사유를 입력한 뒤 버튼을 누르세요." }));
+      return;
+    }
+    try {
+      const res = await fetch(`/api/m7/intake-queue/${q.id}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          reason,
+          linkedCustomerOrderId: q.linkedCustomerOrder?.id,
+          linkedOrderNo: q.linkedCustomerOrder ? undefined : linkOrderNoById[q.id]?.trim(),
+          confirmOriginalVerified: Boolean(confirmOriginalById[q.id]),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionErrById((p) => ({ ...p, [q.id]: json.message || "처리 실패" }));
+        return;
+      }
+      const orderNo = json.queueItem?.linkedCustomerOrder?.orderNo ?? "";
+      const result = json.queueItem?.resolutionAction as QueueItemView["resolutionAction"];
+      setChangeNotice(
+        result
+          ? `${orderNo}: ${RESOLUTION_LABEL[result]}`
+          : `${orderNo}: 이미 생산발주로 전환된 주문이라 자동으로 바꾸지 않았습니다. 생산발주를 직접 조정한 뒤 '생산발주 조정 완료'를 누르세요.`
+      );
+      await loadQueue();
+      onOrderAccepted();
+    } catch (e) {
+      setActionErrById((p) => ({ ...p, [q.id]: e instanceof Error ? e.message : "처리 오류" }));
+    }
+  };
+
   const pendingTotal =
     (counts.READY_TO_ACCEPT ?? 0) +
     (counts.NEEDS_PARSE_REVIEW ?? 0) +
     (counts.NEEDS_BODY_REVIEW ?? 0) +
-    (counts.NEEDS_CHANGE_CONFIRM ?? 0);
+    (counts.NEEDS_CHANGE_CONFIRM ?? 0) +
+    (counts.NEEDS_PRODUCTION_ADJUST ?? 0);
 
   return (
     <div className="rounded-xl border border-indigo-200 bg-white p-4 shadow-sm">
@@ -505,6 +563,12 @@ export function OrderIntakeQueueSection({
           }`}
         >
           {uploadNotice.text}
+        </div>
+      )}
+
+      {changeNotice && (
+        <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+          {changeNotice}
         </div>
       )}
 
@@ -694,6 +758,7 @@ export function OrderIntakeQueueSection({
                     {q.linkedCustomerOrder
                       ? `고객주문 ${q.linkedCustomerOrder.orderNo} (${q.linkedCustomerOrder.status})`
                       : `생산발주 ${q.linkedProductionOrder?.orderNo}`}
+                    {q.resolutionAction ? ` · ${RESOLUTION_LABEL[q.resolutionAction]}` : ""}
                     {q.resolutionReason ? ` · ${q.resolutionReason}` : ""}
                   </p>
                 )}
@@ -806,23 +871,79 @@ export function OrderIntakeQueueSection({
                       />
 
                       {(q.status === "NEEDS_CHANGE_CONFIRM" || q.status === "NEEDS_BODY_REVIEW") && (
-                        <button
-                          type="button"
-                          onClick={() => void handleResolve(q, "CHANGE_CONFIRMED")}
-                          className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700"
-                        >
-                          변경·취소 확인 완료
-                        </button>
+                        <>
+                          {!q.linkedCustomerOrder && (
+                            <input
+                              value={linkOrderNoById[q.id] ?? ""}
+                              onChange={(e) => setLinkOrderNoById((p) => ({ ...p, [q.id]: e.target.value }))}
+                              placeholder="대상 주문번호 (필수)"
+                              aria-label="대상 주문번호"
+                              className="w-44 rounded border border-purple-300 bg-white px-2 py-1 text-xs"
+                            />
+                          )}
+                          {q.status === "NEEDS_CHANGE_CONFIRM" && q.parsedSnapshot?.ocrUsed && (
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(confirmOriginalById[q.id])}
+                                onChange={(e) => setConfirmOriginalById((p) => ({ ...p, [q.id]: e.target.checked }))}
+                              />
+                              원본 PDF와 대조함
+                            </label>
+                          )}
+                          {q.status === "NEEDS_CHANGE_CONFIRM" && (
+                            <button
+                              type="button"
+                              onClick={() => void handleChangeAction(q, "APPLY")}
+                              className="rounded bg-indigo-600 px-2.5 py-1 font-semibold text-white hover:bg-indigo-700"
+                            >
+                              변경 적용
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleChangeAction(q, "CANCEL_ORDER")}
+                            className="rounded bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700"
+                          >
+                            주문 취소
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleChangeAction(q, "REJECT")}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            기각 (주문 유지)
+                          </button>
+                        </>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => void handleResolve(q, "EXCLUDED")}
-                        className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        제외
-                      </button>
+                      {q.status === "NEEDS_PRODUCTION_ADJUST" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handleChangeAction(q, "PRODUCTION_ADJUSTED")}
+                            className="rounded bg-orange-600 px-2.5 py-1 font-semibold text-white hover:bg-orange-700"
+                          >
+                            생산발주 조정 완료
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleChangeAction(q, "REJECT")}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            기각 (생산발주 유지)
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleResolve(q, "EXCLUDED")}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          제외
+                        </button>
+                      )}
                     </div>
 
                     {manualOpenById[q.id] && manualDraftById[q.id] && (

@@ -31,6 +31,7 @@ export function SejongStockRemapPanel({
   const [loading, setLoading] = useState(false);
   const [unmatchedRows, setUnmatchedRows] = useState<UnmatchedRowView[]>([]);
   const [sejongCount, setSejongCount] = useState(0);
+  const [excludedCount, setExcludedCount] = useState(0);
   const [bomMaterials, setBomMaterials] = useState<BomMaterialOption[]>([]);
   const [pickByCode, setPickByCode] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -44,21 +45,14 @@ export function SejongStockRemapPanel({
       const json = (await res.json()) as {
         unmatchedRows: UnmatchedRowView[];
         sejongUnmatchedCount: number;
+        excludedFinishedCount?: number;
         bomMaterials: BomMaterialOption[];
       };
       const rows = json.unmatchedRows ?? [];
       setUnmatchedRows(rows);
       setSejongCount(json.sejongUnmatchedCount ?? 0);
       setBomMaterials(json.bomMaterials ?? []);
-      setPickByCode((prev) => {
-        const next = { ...prev };
-        for (const r of rows) {
-          if (!next[r.itemCode] && r.suggestedBomCode) {
-            next[r.itemCode] = r.suggestedBomCode;
-          }
-        }
-        return next;
-      });
+      setExcludedCount(json.excludedFinishedCount ?? 0);
     } finally {
       setLoading(false);
     }
@@ -114,7 +108,7 @@ export function SejongStockRemapPanel({
           <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
           <span>
             BOM 미매칭 현재고 {unmatchedRows.length}건
-            {sejongCount > 0 ? ` (세종 창고 ${sejongCount}건)` : ""} — 1클릭 품목 매핑으로 세종 가용재고 반영
+            {sejongCount > 0 ? ` (세종 창고 ${sejongCount}건)` : ""} — 같은 자재인지 확인하고 매핑
           </span>
         </button>
         <button
@@ -145,6 +139,12 @@ export function SejongStockRemapPanel({
         </div>
       )}
 
+      {open && (
+        <p className="mt-2 text-[11px] text-slate-600">
+          추천은 이름이 비슷한 자재일 뿐입니다. 같은 자재인지 확인하고 직접 고르세요. 매핑하면 다음 재고 파일에도 계속 적용됩니다.
+          {excludedCount > 0 ? ` 완제품·상품 ${excludedCount}건은 자재가 아니라서 목록에서 뺐습니다.` : ""}
+        </p>
+      )}
       {open && (
         <div className="mt-2 max-h-72 overflow-y-auto rounded border border-amber-200 bg-white">
           <table className="w-full text-left text-[11px]">

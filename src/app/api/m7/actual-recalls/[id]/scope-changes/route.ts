@@ -7,6 +7,7 @@ import {
   loadSerializedActualRecallCase,
   parseIsoDateStrict,
 } from "@/app/api/m7/actual-recalls/_shared";
+import { kstDate } from "@/modules/m7/shared/time";
 
 /**
  * POST /api/m7/actual-recalls/[id]/scope-changes
@@ -175,7 +176,7 @@ export async function POST(
     }
 
     // ADD_SHIPMENT: single atomic transaction with FOR UPDATE + scope change audit log
-    const newAsOfDate = (body.newScopeAsOfDate ?? new Date().toISOString().slice(0, 10)).trim();
+    const newAsOfDate = (body.newScopeAsOfDate ?? kstDate(new Date())).trim();
     if (!parseIsoDateStrict(newAsOfDate)) {
       return NextResponse.json(
         { code: "INVALID_DATE", message: `범위 기준일 형식이 올바르지 않습니다(${newAsOfDate}).` },

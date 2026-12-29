@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { PrismaOpenPurchasePort } from "@/modules/m7/planning-app/infra/open-purchases-prisma";
+import { stockAsOf } from "@/modules/m7/planning-app";
+import { mapWarehouseAsOf } from "@/modules/m7/planning-app/infra/prisma";
 import { preferredM7Vendors } from "@/modules/m7/planning-app/infra/vendors";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 
@@ -50,7 +52,7 @@ export async function GET(req: Request) {
       }),
       prisma.item.findMany({
         where: { isActive: true, ecountCode: { not: null } },
-        select: { id: true, ecountCode: true, kind: true, name: true, spec: true, vendorId: true },
+        select: { id: true, ecountCode: true, kind: true, name: true, spec: true, vendorId: true, unit: true, defaultUnitPrice: true },
         orderBy: { ecountCode: "asc" },
       }),
       prisma.bomVersion.findMany({
@@ -229,6 +231,13 @@ export async function GET(req: Request) {
             asOf: latestStock.asOf.toISOString(),
             rowCount: latestStock._count.rows,
             importedBy: latestStock.importedBy,
+            warehouses: manufacturers.map((m) => ({
+              name: m.name,
+              asOf: stockAsOf(
+                { id: latestStock.id, fileSha256: latestStock.fileSha256, takenAt: latestStock.asOf, rows: [], warehouseAsOf: mapWarehouseAsOf(latestStock) },
+                m.ecountWarehouseCode
+              ) ?? null,
+            })),
           }
         : null,
       bomVersions: bomVersions.map((v) => {
@@ -339,6 +348,8 @@ export async function GET(req: Request) {
                 needDate: l.needDate ? l.needDate.toISOString().slice(0, 10) : null,
                 orderByDate: l.orderByDate ? l.orderByDate.toISOString().slice(0, 10) : null,
                 urgent: l.urgent,
+                purchaseUnit: matInfo?.unit ?? null,
+                defaultUnitPrice: matInfo?.defaultUnitPrice == null ? null : Number(matInfo.defaultUnitPrice),
                 vendorId: preferredVendorId ?? null,
                 vendorName: preferredVendorId ? vendorName.get(preferredVendorId) ?? null : null,
                 adoptedPo: adoptionByRunLine.get(l.id) ?? null,

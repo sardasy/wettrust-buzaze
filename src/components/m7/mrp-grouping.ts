@@ -25,6 +25,9 @@ export interface MrpLineView {
   needDate: string | null;
   orderByDate: string | null;
   urgent: boolean;
+  /** 발주 단위와 품목 기본 단가. 단가가 null이면 발주 전에 입력해야 합니다. */
+  purchaseUnit?: string | null;
+  defaultUnitPrice?: number | null;
   vendorId: string | null;
   vendorName: string | null;
   adoptedPo: { id: string; poNumber: string } | null;

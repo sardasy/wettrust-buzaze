@@ -1,20 +1,74 @@
 import { createHash } from "node:crypto";
-import ExcelJS from "exceljs";
+import type { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { endOfKstMonth, isValidYearMonth } from "@/lib/date-validation";
+import {
+  MonthlyStockParseError,
+  parseMonthlyStockWorkbook,
+  reconcileMonthlyStock,
+} from "@/modules/m7/consumption";
+import { findStockTakenBetween, listStockMonths } from "@/modules/m7/planning-app/infra/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
+import { kstMonth } from "@/modules/m7/shared/time";
 
-function normHeader(v: unknown): string {
-  return String(v ?? "").replace(/\s+/g, "").trim().toLowerCase();
-}
-
-function cellText(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "object" && "result" in (v as Record<string, unknown>)) {
-    return cellText((v as { result: unknown }).result);
-  }
-  return String(v).trim();
+function serializeBatch(b: {
+  id: string;
+  yearMonth: string;
+  manufacturerCode: string;
+  warehouseCode: string;
+  fileName: string;
+  unitMode: string;
+  sourceColumns: string | null;
+  lotDetailsJson: Prisma.JsonValue | null;
+  uploadedBy: string;
+  uploadedAt: Date;
+  lines: {
+    id: string;
+    itemCode: string;
+    itemName: string;
+    spec: string | null;
+    pcsPerPack: number;
+    erpEaQty: Prisma.Decimal | null;
+    warehouseQty: Prisma.Decimal | null;
+    packagingQty: Prisma.Decimal | null;
+    ecountQty: Prisma.Decimal;
+    mfrQty: Prisma.Decimal;
+    diffQty: Prisma.Decimal;
+    status: string;
+    causeEstimate: string | null;
+  }[];
+}) {
+  const lotCount = Array.isArray(b.lotDetailsJson) ? b.lotDetailsJson.length : 0;
+  return {
+    id: b.id,
+    yearMonth: b.yearMonth,
+    manufacturerCode: b.manufacturerCode,
+    warehouseCode: b.warehouseCode,
+    fileName: b.fileName,
+    unitMode: b.unitMode,
+    sourceColumns: b.sourceColumns,
+    lotCount,
+    uploadedBy: b.uploadedBy,
+    uploadedAt: b.uploadedAt.toISOString(),
+    matchCount: b.lines.filter((l) => l.status === "MATCH").length,
+    diffCount: b.lines.filter((l) => l.status !== "MATCH").length,
+    lines: b.lines.map((l) => ({
+      id: l.id,
+      itemCode: l.itemCode,
+      itemName: l.itemName,
+      spec: l.spec,
+      pcsPerPack: l.pcsPerPack,
+      erpEaQty: l.erpEaQty !== null ? String(l.erpEaQty) : null,
+      warehouseQty: l.warehouseQty !== null ? String(l.warehouseQty) : null,
+      packagingQty: l.packagingQty !== null ? String(l.packagingQty) : null,
+      ecountQty: String(l.ecountQty),
+      mfrQty: String(l.mfrQty),
+      diffQty: String(l.diffQty),
+      status: l.status,
+      causeEstimate: l.causeEstimate,
+    })),
+  };
 }
 
 export async function GET(req: Request) {
@@ -22,51 +76,26 @@ export async function GET(req: Request) {
   if (user instanceof Response) return user;
 
   try {
-    const [batches, manufacturers, latestStock] = await Promise.all([
+    const [batches, manufacturers] = await Promise.all([
       prisma.monthlyStockReconBatch.findMany({
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         take: 20,
         include: { lines: { orderBy: { itemCode: "asc" } } },
       }),
       prisma.manufacturer.findMany({
-        where: { active: true, code: { not: "SEJONG" } },
+        where: { active: true },
         orderBy: { code: "asc" },
         select: { id: true, code: true, name: true, ecountWarehouseCode: true },
       }),
-      prisma.stockSnapshotImport.findFirst({
-        where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
-        orderBy: [{ asOf: "desc" }, { id: "desc" }],
-        include: { _count: { select: { rows: true } } },
-      }),
     ]);
+    const stockMonths = Object.fromEntries(
+      await Promise.all(manufacturers.map(async (m) => [m.code, await listStockMonths(m.ecountWarehouseCode)] as const)),
+    );
 
     return NextResponse.json({
-      batches: batches.map((b) => ({
-        id: b.id,
-        yearMonth: b.yearMonth,
-        manufacturerCode: b.manufacturerCode,
-        warehouseCode: b.warehouseCode,
-        fileName: b.fileName,
-        uploadedBy: b.uploadedBy,
-        uploadedAt: b.uploadedAt.toISOString(),
-        matchCount: b.lines.filter((l) => l.status === "MATCH").length,
-        diffCount: b.lines.filter((l) => l.status !== "MATCH").length,
-        lines: b.lines.map((l) => ({
-          ...l,
-          ecountQty: String(l.ecountQty),
-          mfrQty: String(l.mfrQty),
-          diffQty: String(l.diffQty),
-        })),
-      })),
+      batches: batches.map(serializeBatch),
       manufacturers,
-      latestEcountStock: latestStock
-        ? {
-            id: latestStock.id,
-            asOf: latestStock.asOf.toISOString().slice(0, 10),
-            rowCount: latestStock._count.rows,
-            importedAt: latestStock.asOf.toISOString(),
-          }
-        : null,
+      stockMonths,
     });
   } catch (e) {
     return toM7Response(e);
@@ -81,68 +110,58 @@ export async function POST(req: Request) {
     const form = await req.formData();
     const file = form.get("file");
     const manufacturerCode = String(form.get("manufacturerCode") || "").trim();
-    const yearMonth = String(form.get("yearMonth") || new Date().toISOString().slice(0, 7)).trim();
+    const yearMonth = String(form.get("yearMonth") || kstMonth(new Date())).trim();
 
     if (!(file instanceof File)) {
-      return NextResponse.json({ code: "INVALID_INPUT", message: "제조소 월말 재고표 엑셀(.xlsx)을 업로드하세요." }, { status: 400 });
+      return NextResponse.json(
+        { code: "INVALID_INPUT", message: "제조소 월말 재고표 엑셀(.xlsx)을 업로드하세요." },
+        { status: 400 }
+      );
     }
     if (!isValidYearMonth(yearMonth)) {
-      return NextResponse.json({ code: "INVALID_YEAR_MONTH", message: `유효한 기준월(YYYY-MM)이 아닙니다: ${yearMonth}` }, { status: 400 });
+      return NextResponse.json(
+        { code: "INVALID_YEAR_MONTH", message: `유효한 기준월(YYYY-MM)이 아닙니다: ${yearMonth}` },
+        { status: 400 }
+      );
     }
-    if (!manufacturerCode || manufacturerCode === "SEJONG") {
-      return NextResponse.json({ code: "INVALID_MANUFACTURER", message: "대조할 제조소(뉴앤뉴/다이아제약)를 선택하세요." }, { status: 400 });
+    if (!manufacturerCode) {
+      return NextResponse.json(
+        {
+          code: "INVALID_MANUFACTURER",
+          message: "대조할 창고/제조소(세종·뉴앤뉴·다이아제약)를 선택하세요.",
+        },
+        { status: 400 }
+      );
     }
-    const mfr = await prisma.manufacturer.findFirst({ where: { code: manufacturerCode, active: true } });
+    const mfr = await prisma.manufacturer.findFirst({
+      where: { code: manufacturerCode, active: true },
+    });
     if (!mfr) {
-      return NextResponse.json({ code: "INVALID_MANUFACTURER", message: "제조소를 찾을 수 없습니다." }, { status: 400 });
+      return NextResponse.json(
+        { code: "INVALID_MANUFACTURER", message: "제조소를 찾을 수 없습니다." },
+        { status: 400 }
+      );
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(Buffer.from(bytes) as unknown as Parameters<typeof wb.xlsx.load>[0]);
-    const ws = wb.worksheets[0];
-    if (!ws) return NextResponse.json({ code: "EMPTY", message: "시트가 비어 있습니다." }, { status: 400 });
-
-    const grid: unknown[][] = [];
-    ws.eachRow({ includeEmpty: false }, (row) => {
-      grid.push(Array.isArray(row.values) ? row.values.slice(1) : []);
-    });
-
-    const headerIdx = grid.findIndex(
-      (r) =>
-        r.some((c) => /품목코드|품번/.test(normHeader(c))) &&
-        r.some((c) => /재고|수량|현재고|기말/.test(normHeader(c)))
-    );
-    if (headerIdx < 0) {
-      return NextResponse.json({ code: "NO_HEADER", message: "월말 재고표 헤더(품목코드, 재고수량)를 찾을 수 없습니다." }, { status: 400 });
-    }
-
-    const header = grid[headerIdx].map(normHeader);
-    const codeCol = header.findIndex((h) => /품목코드|품번/.test(h));
-    const nameCol = header.findIndex((h) => /품목명|품명/.test(h));
-    const qtyCol = header.findIndex((h) => /기말재고|재고수량|현재고|재고|수량/.test(h));
-
-    const mfrQtyByCode = new Map<string, { qty: number; name: string }>();
-    for (let i = headerIdx + 1; i < grid.length; i++) {
-      const r = grid[i];
-      const code = cellText(r[codeCol]);
-      if (!code || /합계|소계|총계/.test(code)) continue;
-      const qty = Number(cellText(r[qtyCol]).replace(/,/g, ""));
-      if (!Number.isFinite(qty)) continue;
-      const name = (nameCol >= 0 ? cellText(r[nameCol]) : "") || code;
-      const cur = mfrQtyByCode.get(code);
-      mfrQtyByCode.set(code, { qty: (cur?.qty ?? 0) + qty, name: cur?.name || name });
+    let parsed;
+    try {
+      parsed = await parseMonthlyStockWorkbook(bytes, yearMonth);
+    } catch (e) {
+      if (e instanceof MonthlyStockParseError) {
+        return NextResponse.json({ code: e.code, message: e.message }, { status: 400 });
+      }
+      throw e;
     }
 
     const startAt = new Date(`${yearMonth}-01T00:00:00+09:00`);
     const cutoffAt = endOfKstMonth(yearMonth);
     const [latestStock, items] = await Promise.all([
-      prisma.stockSnapshotImport.findFirst({
-        where: { asOf: { gte: startAt, lte: cutoffAt } },
-        orderBy: [{ asOf: "desc" }, { id: "desc" }],
-        include: { rows: { where: { warehouseCode: mfr.ecountWarehouseCode } } },
+      findStockTakenBetween(mfr.ecountWarehouseCode, startAt, cutoffAt),
+      prisma.item.findMany({
+        where: { ecountCode: { not: null } },
+        select: { ecountCode: true, name: true, spec: true },
       }),
-      prisma.item.findMany({ where: { ecountCode: { not: null } }, select: { ecountCode: true, name: true } }),
     ]);
 
     if (!latestStock || latestStock.rows.length === 0) {
@@ -156,12 +175,12 @@ export async function POST(req: Request) {
     }
 
     // Content-based idempotency key (survives re-saved Excel copies whose ZIP bytes differ)
-    const canonicalContent = [...mfrQtyByCode.entries()]
-      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([code, v]) => `${code}=${Number(v.qty.toFixed(6))}`)
+    const canonicalContent = [...parsed.items.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([code, v]) => `${code}=${Number(v.totalQty.toFixed(6))}`)
       .join("|");
     const fileSha256 = createHash("sha256")
-      .update(`${yearMonth}:${mfr.code}:${latestStock.id}:${canonicalContent}`)
+      .update(`${yearMonth}:${mfr.code}:${latestStock.id}:${parsed.unitMode}:${canonicalContent}`)
       .digest("hex");
 
     const existingByHash = await prisma.monthlyStockReconBatch.findUnique({
@@ -170,18 +189,22 @@ export async function POST(req: Request) {
     });
 
     // Also detect duplicates against legacy batches (stored with raw file byte hash)
-    // using the same ECOUNT snapshot; corrected snapshots require a fresh comparison.
     let existing = existingByHash;
     if (!existing) {
       const sameScopeBatches = await prisma.monthlyStockReconBatch.findMany({
-        where: { yearMonth, manufacturerCode: mfr.code, ecountSnapshotId: latestStock.id },
+        where: {
+          yearMonth,
+          manufacturerCode: mfr.code,
+          ecountSnapshotId: latestStock.id,
+          unitMode: parsed.unitMode,
+        },
         orderBy: [{ uploadedAt: "desc" }, { id: "desc" }],
         include: { lines: { orderBy: { itemCode: "asc" } } },
       });
       existing =
         sameScopeBatches.find((b) => {
           const existingCanonical = b.lines
-            .filter((l) => Number(l.mfrQty) !== 0 || mfrQtyByCode.has(l.itemCode))
+            .filter((l) => Number(l.mfrQty) !== 0 || parsed.items.has(l.itemCode))
             .map((l) => `${l.itemCode}=${Number(Number(l.mfrQty).toFixed(6))}`)
             .sort()
             .join("|");
@@ -195,51 +218,24 @@ export async function POST(req: Request) {
           code: "DUPLICATE_RECON",
           duplicate: true,
           message: `이미 동일한 ${yearMonth} ${mfr.code} 월말 재고표가 등록되어 있습니다 (중복 업로드 차단).`,
-          batch: {
-            ...existing,
-            uploadedAt: existing.uploadedAt.toISOString(),
-            matchCount: existing.lines.filter((l) => l.status === "MATCH").length,
-            diffCount: existing.lines.filter((l) => l.status !== "MATCH").length,
-            lines: existing.lines.map((l) => ({
-              ...l,
-              ecountQty: String(l.ecountQty),
-              mfrQty: String(l.mfrQty),
-              diffQty: String(l.diffQty),
-            })),
-          },
+          batch: serializeBatch(existing),
         },
         { status: 200 }
       );
     }
 
-    const ecountQtyByCode = new Map<string, number>();
+    const ecountEaByCode = new Map<string, number>();
     for (const row of latestStock.rows) {
-      ecountQtyByCode.set(row.itemCode, (ecountQtyByCode.get(row.itemCode) ?? 0) + Number(row.qty));
+      ecountEaByCode.set(row.itemCode, (ecountEaByCode.get(row.itemCode) ?? 0) + Number(row.qty));
     }
-    const itemNameByCode = new Map(items.map((i) => [i.ecountCode!, i.name]));
+    const itemMetaByCode = new Map(
+      items.map((i) => [i.ecountCode!, { name: i.name, spec: i.spec ?? null }])
+    );
 
-    const allCodes = [...new Set([...mfrQtyByCode.keys(), ...ecountQtyByCode.keys()])].sort();
-    const lines = allCodes.map((code) => {
-      const ecountQty = ecountQtyByCode.get(code) ?? 0;
-      const mfrEntry = mfrQtyByCode.get(code);
-      const mfrQty = mfrEntry?.qty ?? 0;
-      const diffQty = Number((mfrQty - ecountQty).toFixed(3));
-      const known = itemNameByCode.has(code);
-      const status = !known
-        ? "UNMAPPED"
-        : Math.abs(diffQty) < 0.0005
-          ? "MATCH"
-          : diffQty > 0
-            ? "SURPLUS"
-            : "SHORTAGE";
-      return {
-        itemCode: code,
-        itemName: itemNameByCode.get(code) ?? mfrEntry?.name ?? code,
-        ecountQty: String(ecountQty),
-        mfrQty: String(mfrQty),
-        diffQty: String(diffQty),
-        status,
-      };
+    const recon = reconcileMonthlyStock({
+      parsed,
+      ecountEaByCode,
+      itemMetaByCode,
     });
 
     const created = await prisma.monthlyStockReconBatch.create({
@@ -250,8 +246,26 @@ export async function POST(req: Request) {
         fileName: file.name,
         fileSha256,
         ecountSnapshotId: latestStock.id,
+        unitMode: parsed.unitMode,
+        sourceColumns: parsed.sourceColumns.join(", ") || null,
+        lotDetailsJson: parsed.lotRows as unknown as Prisma.InputJsonValue,
         uploadedBy: user,
-        lines: { create: lines },
+        lines: {
+          create: recon.lines.map((l) => ({
+            itemCode: l.itemCode,
+            itemName: l.itemName,
+            spec: l.spec,
+            pcsPerPack: l.pcsPerPack,
+            erpEaQty: String(l.erpEaQty),
+            warehouseQty: String(l.warehouseQty),
+            packagingQty: String(l.packagingQty),
+            ecountQty: String(l.ecountQty),
+            mfrQty: String(l.mfrQty),
+            diffQty: String(l.diffQty),
+            status: l.status,
+            causeEstimate: l.causeEstimate || null,
+          })),
+        },
       },
       include: { lines: { orderBy: { itemCode: "asc" } } },
     });
@@ -259,18 +273,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         duplicate: false,
-        batch: {
-          ...created,
-          uploadedAt: created.uploadedAt.toISOString(),
-          matchCount: created.lines.filter((l) => l.status === "MATCH").length,
-          diffCount: created.lines.filter((l) => l.status !== "MATCH").length,
-          lines: created.lines.map((l) => ({
-            ...l,
-            ecountQty: String(l.ecountQty),
-            mfrQty: String(l.mfrQty),
-            diffQty: String(l.diffQty),
-          })),
-        },
+        batch: serializeBatch(created),
       },
       { status: 201 }
     );

@@ -14,9 +14,11 @@ import {
   Truck,
   Upload,
 } from "lucide-react";
+import { NoMaterialStockConfirm } from "@/components/m7/NoMaterialStockConfirm";
 import { MarketReleaseWorkbench } from "@/components/quality/MarketReleaseWorkbench";
 import { RecallWorkbench } from "@/components/quality/RecallWorkbench";
 import { SalesReconAndSummaryPanel } from "@/components/logistics/SalesReconAndSummaryPanel";
+import { kstDate, kstMonth } from "@/modules/m7/shared/time";
 
 function useEnsureM7Session() {
   useEffect(() => {
@@ -78,6 +80,7 @@ export function WarehouseTransferPanel() {
   const [manualQty, setManualQty] = useState("");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [diffOnlyByBatch, setDiffOnlyByBatch] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     const res = await fetch("/api/m7/transfers", { cache: "no-store" });
@@ -157,7 +160,7 @@ export function WarehouseTransferPanel() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `ECOUNT_창고이동_세종_${new Date().toISOString().slice(0, 10).replace(/-/g, "")}.xlsx`;
+      a.download = `ECOUNT_창고이동_세종_${kstDate(new Date()).replace(/-/g, "")}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
       setNotice({ type: "ok", text: "ECOUNT 창고이동 엑셀(.xlsx) 다운로드 완료." });
@@ -422,6 +425,7 @@ export function ShipmentReportPanel() {
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [diffOnlyByBatch, setDiffOnlyByBatch] = useState<Record<string, boolean>>({});
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -804,6 +808,9 @@ interface ReconBatchView {
   manufacturerCode: string;
   warehouseCode: string;
   fileName: string;
+  unitMode?: "PCS" | "EA" | string;
+  sourceColumns?: string | null;
+  lotCount?: number;
   uploadedAt: string;
   matchCount: number;
   diffCount: number;
@@ -811,32 +818,35 @@ interface ReconBatchView {
     id: string;
     itemCode: string;
     itemName: string;
+    spec?: string | null;
+    pcsPerPack?: number;
+    erpEaQty?: string | null;
+    warehouseQty?: string | null;
+    packagingQty?: string | null;
     ecountQty: string;
     mfrQty: string;
     diffQty: string;
     status: string;
+    causeEstimate?: string | null;
   }[];
 }
 
-export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?: string }) {
+export function MonthlyStockReconPanel() {
   useEnsureM7Session();
   const [batches, setBatches] = useState<ReconBatchView[]>([]);
   const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
-  const [latestEcountStock, setLatestEcountStock] = useState<{
-    id: string;
-    asOf: string;
-    rowCount: number;
-    importedAt: string;
-  } | null>(null);
+  // 제조소별로 월말 대조에 쓸 ECOUNT 재고가 있는 달(최근 달부터)
+  const [stockMonths, setStockMonths] = useState<Record<string, { yearMonth: string; asOf: string; rowCount: number }[]>>({});
+  const [stockConfirm, setStockConfirm] = useState<{ file: File; message: string } | null>(null);
   const [mfrCode, setMfrCode] = useState("NEWNNEW");
-  const [yearMonth, setYearMonth] = useState(
-    () => defaultYearMonth || new Date().toISOString().slice(0, 7)
-  );
-  useEffect(() => {
-    if (defaultYearMonth) setYearMonth(defaultYearMonth);
-  }, [defaultYearMonth]);
+  // 직접 고르기 전에는 이 제조소의 재고가 있는 가장 최근 달을 씁니다.
+  const [pickedMonth, setPickedMonth] = useState("");
+  const yearMonth = pickedMonth || stockMonths[mfrCode]?.[0]?.yearMonth || kstMonth(new Date());
+  const readyStock = stockMonths[mfrCode]?.find((m) => m.yearMonth === yearMonth);
+  const mfrName = mfrs.find((m) => m.code === mfrCode)?.name ?? mfrCode;
   const [notice, setNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [diffOnlyByBatch, setDiffOnlyByBatch] = useState<Record<string, boolean>>({});
 
   const load = useCallback(async () => {
     const res = await fetch("/api/m7/stock/monthly-recon", { cache: "no-store" });
@@ -844,26 +854,39 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
     const j = await res.json();
     setBatches(j.batches ?? []);
     setMfrs(j.manufacturers ?? []);
-    setLatestEcountStock(j.latestEcountStock ?? null);
+    setStockMonths(j.stockMonths ?? {});
   }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const handleUploadEcountStock = async (file: File | undefined) => {
+  const handleUploadEcountStock = async (file: File | undefined, confirmed = false) => {
     if (!file) return;
     setLoading(true);
     setNotice(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
+      if (confirmed) fd.append("confirmNoMaterials", "true");
+      setStockConfirm(null);
       const res = await fetch("/api/m7/stock/import", { method: "POST", body: fd });
       const j = await res.json();
+      if (j.code === "NO_MATERIAL_STOCK") {
+        setStockConfirm({ file, message: j.message });
+        return;
+      }
       if (!res.ok) throw new Error(j.message || "ECOUNT 재고현황 업로드 실패");
+      const reflectedCount = Number(j.importedRows ?? j.rowCount ?? 0);
+      const whSummary =
+        Array.isArray(j.warehouses) && j.warehouses.length > 0
+          ? ` (${j.warehouses.join(", ")})`
+          : "";
       setNotice({
         type: "ok",
-        text: `ECOUNT 창고별 재고현황 업로드 완료 — 기준일 ${String(j.asOf ?? "").slice(0, 10)} · ${j.rowCount ?? 0}행 반영. 이제 제조소 월말 재고표를 업로드하세요.`,
+        text: j.duplicate
+          ? `동일한 ECOUNT 재고 파일이 이미 반영되어 있습니다 — 기준일 ${j.asOf ? kstDate(new Date(j.asOf)) : "-"} · ${reflectedCount}행${whSummary}. 이제 제조소 월말 재고표를 업로드하세요.`
+          : `ECOUNT 창고별 재고현황 업로드 완료 — 기준일 ${j.asOf ? kstDate(new Date(j.asOf)) : "-"} · ${reflectedCount}행 반영${whSummary}. 이제 제조소 월말 재고표를 업로드하세요.`,
       });
       await load();
     } catch (e) {
@@ -909,16 +932,16 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
               ECOUNT vs 제조소 월말 재고표 대조
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
-              1단계로 ECOUNT 창고별 재고현황(.xlsx)을 올린 뒤, 2단계로 뉴앤뉴·다이아제약 월말 재고표(.xlsx)를 업로드하면 자동 대조됩니다.
+              1단계로 ECOUNT 창고별 재고현황(.xlsx)을 올린 뒤, 2단계로 세종·뉴앤뉴·다이아제약 월말 재고표(.xlsx)를 업로드하면 자동 대조됩니다.
             </p>
             <div className="mt-1.5 text-[11px]">
-              {latestEcountStock ? (
+              {readyStock ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">
-                  ECOUNT 재고 스냅숏 준비됨: 기준일 {latestEcountStock.asOf} ({latestEcountStock.rowCount}행)
+                  {mfrName} {yearMonth} ECOUNT 재고 준비됨: 기준일 {readyStock.asOf} ({readyStock.rowCount}행)
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">
-                  ECOUNT 재고 스냅숏 없음 — 먼저 &quot;1. ECOUNT 재고현황 업로드&quot;를 진행하세요
+                  {mfrName} {yearMonth} ECOUNT 재고 없음 — 이 달 날짜의 재고를 &quot;1. ECOUNT 재고현황 업로드&quot;로 먼저 올리세요
                 </span>
               )}
             </div>
@@ -942,7 +965,7 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
             <input
               type="month"
               value={yearMonth}
-              onChange={(e) => setYearMonth(e.target.value)}
+              onChange={(e) => setPickedMonth(e.target.value)}
               className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
             />
             <select
@@ -973,6 +996,18 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
             </label>
           </div>
         </div>
+        {stockConfirm && (
+          <div className="mt-3">
+            <NoMaterialStockConfirm
+              fileName={stockConfirm.file.name}
+              message={stockConfirm.message}
+              disabled={loading}
+              onCancel={() => setStockConfirm(null)}
+              onConfirm={() => void handleUploadEcountStock(stockConfirm.file, true)}
+            />
+          </div>
+        )}
+
         {notice && (
           <div
             className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
@@ -986,45 +1021,145 @@ export function MonthlyStockReconPanel({ defaultYearMonth }: { defaultYearMonth?
         )}
       </div>
 
-      {batches.map((b) => (
-        <div key={b.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-          <div className="border-b border-slate-100 px-4 py-2.5 text-xs font-bold text-slate-800">
-            {b.yearMonth} · {b.manufacturerCode} ({b.warehouseCode}) · {b.fileName} — 일치 {b.matchCount}건 / 차이 {b.diffCount}건
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
-                <tr>
-                  <th className="px-3 py-2">품목코드</th>
-                  <th className="px-3 py-2">품명</th>
-                  <th className="px-3 py-2 text-right">ECOUNT 재고</th>
-                  <th className="px-3 py-2 text-right">제조소 월말재고</th>
-                  <th className="px-3 py-2 text-right">차이 (제조소−ECOUNT)</th>
-                  <th className="px-3 py-2">판정</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {b.lines.map((l) => (
-                  <tr key={l.id} className={l.status !== "MATCH" ? "bg-amber-50/40" : undefined}>
-                    <td className="px-3 py-2 font-mono font-semibold">{l.itemCode}</td>
-                    <td className="px-3 py-2">{l.itemName}</td>
-                    <td className="px-3 py-2 text-right font-mono">{Number(l.ecountQty).toLocaleString("ko-KR")}</td>
-                    <td className="px-3 py-2 text-right font-mono">{Number(l.mfrQty).toLocaleString("ko-KR")}</td>
-                    <td className={`px-3 py-2 text-right font-mono font-bold ${Number(l.diffQty) === 0 ? "text-emerald-700" : "text-rose-700"}`}>
-                      {Number(l.diffQty) > 0 ? `+${Number(l.diffQty).toLocaleString("ko-KR")}` : Number(l.diffQty).toLocaleString("ko-KR")}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${l.status === "MATCH" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
-                        {l.status === "MATCH" ? "일치" : l.status === "SHORTAGE" ? "부족" : l.status === "SURPLUS" ? "과다" : "미매핑"}
-                      </span>
-                    </td>
+      {batches.map((b) => {
+        const isPcs = b.unitMode === "PCS";
+        const diffOnly = Boolean(diffOnlyByBatch[b.id]);
+        const visibleLines = diffOnly ? b.lines.filter((l) => l.status !== "MATCH") : b.lines;
+        return (
+          <div key={b.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-800">
+                  <span>
+                    {b.yearMonth} · {b.manufacturerCode} ({b.warehouseCode}) · {b.fileName}
+                  </span>
+                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                    {isPcs ? "일자별 수불부 (PCS 환산)" : "단순 재고표 (EA)"}
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-700">일치 {b.matchCount}건</span>
+                  <span className="text-[11px] font-semibold text-rose-700">차이 {b.diffCount}건</span>
+                  {(b.lotCount ?? 0) > 0 && (
+                    <span className="text-[11px] font-medium text-slate-500">LOT {b.lotCount}행</span>
+                  )}
+                </div>
+                {b.sourceColumns && (
+                  <div className="text-[11px] text-slate-500">사용 열: {b.sourceColumns}</div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {b.diffCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDiffOnlyByBatch((prev) => ({ ...prev, [b.id]: !prev[b.id] }))
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                      diffOnly
+                        ? "border-amber-300 bg-amber-50 text-amber-900"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {diffOnly ? `전체 보기 (${b.lines.length}건)` : `차이만 보기 (${b.diffCount}건)`}
+                  </button>
+                )}
+                <a
+                  href={`/api/m7/stock/monthly-recon/${b.id}/export`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  감리 보고서 다운로드 (.xlsx)
+                </a>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2">품목코드</th>
+                    <th className="px-3 py-2">품명</th>
+                    {isPcs && <th className="px-3 py-2">규격</th>}
+                    {isPcs && <th className="px-3 py-2 text-right">PCS/팩</th>}
+                    {isPcs && <th className="px-3 py-2 text-right">ERP(EA)</th>}
+                    <th className="px-3 py-2 text-right">{isPcs ? "ERP(PCS)" : "ECOUNT 재고"}</th>
+                    {isPcs && <th className="px-3 py-2 text-right">창고(PCS)</th>}
+                    {isPcs && <th className="px-3 py-2 text-right">포장실(PCS)</th>}
+                    <th className="px-3 py-2 text-right">{isPcs ? "합계(PCS)" : "제조소 월말재고"}</th>
+                    <th className="px-3 py-2 text-right">{isPcs ? "차이(PCS)" : "차이 (제조소−ECOUNT)"}</th>
+                    <th className="px-3 py-2">판정</th>
+                    {isPcs && <th className="px-3 py-2">원인 추정</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleLines.map((l) => (
+                    <tr key={l.id} className={l.status !== "MATCH" ? "bg-amber-50/40" : undefined}>
+                      <td className="px-3 py-2 font-mono font-semibold">{l.itemCode}</td>
+                      <td className="px-3 py-2">{l.itemName}</td>
+                      {isPcs && <td className="px-3 py-2 text-slate-600">{l.spec || "-"}</td>}
+                      {isPcs && (
+                        <td className="px-3 py-2 text-right font-mono text-slate-600">
+                          {l.pcsPerPack ?? 1}
+                        </td>
+                      )}
+                      {isPcs && (
+                        <td className="px-3 py-2 text-right font-mono text-slate-600">
+                          {Number(l.erpEaQty ?? 0).toLocaleString("ko-KR")}
+                        </td>
+                      )}
+                      <td className="px-3 py-2 text-right font-mono">
+                        {Number(l.ecountQty).toLocaleString("ko-KR")}
+                      </td>
+                      {isPcs && (
+                        <td className="px-3 py-2 text-right font-mono text-slate-700">
+                          {Number(l.warehouseQty ?? 0).toLocaleString("ko-KR")}
+                        </td>
+                      )}
+                      {isPcs && (
+                        <td className="px-3 py-2 text-right font-mono text-slate-700">
+                          {Number(l.packagingQty ?? 0).toLocaleString("ko-KR")}
+                        </td>
+                      )}
+                      <td className="px-3 py-2 text-right font-mono">
+                        {Number(l.mfrQty).toLocaleString("ko-KR")}
+                      </td>
+                      <td
+                        className={`px-3 py-2 text-right font-mono font-bold ${
+                          Number(l.diffQty) === 0 ? "text-emerald-700" : "text-rose-700"
+                        }`}
+                      >
+                        {Number(l.diffQty) > 0
+                          ? `+${Number(l.diffQty).toLocaleString("ko-KR")}`
+                          : Number(l.diffQty).toLocaleString("ko-KR")}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            l.status === "MATCH"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {l.status === "MATCH"
+                            ? "일치"
+                            : l.status === "SHORTAGE"
+                              ? "부족"
+                              : l.status === "SURPLUS"
+                                ? "과다"
+                                : "미매핑"}
+                        </span>
+                      </td>
+                      {isPcs && (
+                        <td className="px-3 py-2 text-[11px] text-slate-600">
+                          {l.causeEstimate || ""}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

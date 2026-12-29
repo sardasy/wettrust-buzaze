@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { OverdueOrderView } from "../procurement/types";
 import { filterProductionScheduleOrders } from "./order-filters";
+import { kstDate } from "@/modules/m7/shared/time";
 
 export interface M7LightOverview {
   bomVersions: {
@@ -101,7 +102,7 @@ export function ProductionScheduleView({
 }) {
   const data = useM7LightOverview();
   const [manufacturerId, setManufacturerId] = useState("");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = kstDate(new Date());
 
   const orders = data?.productionOrders ?? [];
   const manufacturers = [...new Map(orders.map(({ manufacturer }) => [manufacturer.id, manufacturer])).values()]

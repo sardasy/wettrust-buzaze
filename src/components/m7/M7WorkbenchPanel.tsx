@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { NoMaterialStockConfirm } from "./NoMaterialStockConfirm";
 import { MrpResultPanel } from "./MrpResultPanel";
 import { SejongStockRemapPanel } from "./SejongStockRemapPanel";
 import {
@@ -22,6 +23,7 @@ import {
   Warehouse,
   X,
 } from "lucide-react";
+import { addDays, kstDate, kstDateTime } from "@/modules/m7/shared/time";
 
 interface RequirementPreviewProduct {
   finishedItemCode: string;
@@ -127,7 +129,7 @@ interface M7Overview {
   };
   finishedItems: { id: string; ecountCode: string | null; name: string; spec: string | null }[];
   vendors: { id: string; name: string }[];
-  latestStock: { id: string; asOf: string; rowCount: number; importedBy: string } | null;
+  latestStock: { id: string; asOf: string; rowCount: number; importedBy: string; warehouses: { name: string; asOf: string | null }[] } | null;
   bomVersions: {
     id: string;
     finishedItemCode: string;
@@ -223,6 +225,8 @@ interface M7Overview {
       needDate: string | null;
       orderByDate: string | null;
       urgent: boolean;
+      purchaseUnit?: string | null;
+      defaultUnitPrice?: number | null;
       vendorId: string | null;
       vendorName: string | null;
       adoptedPo: { id: string; poNumber: string } | null;
@@ -401,21 +405,18 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // New production order form
-  const [poNo, setPoNo] = useState(`PROD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-01`);
+  const [poNo, setPoNo] = useState(`PROD-${kstDate(new Date()).replace(/-/g, "")}-01`);
   const [mfrId, setMfrId] = useState("");
   const [fgCode, setFgCode] = useState("");
   const [orderQty, setOrderQty] = useState("1000");
-  const [orderedOn, setOrderedOn] = useState(() => new Date().toISOString().slice(0, 10));
+  const [orderedOn, setOrderedOn] = useState(() => kstDate(new Date()));
   const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 21);
-    return d.toISOString().slice(0, 10);
+    return addDays(kstDate(new Date()), 21);
   });
   const [pdfDraft, setPdfDraft] = useState<ParsedPoDraft | null>(null);
 
   // Inline completion inputs by lineId
-  const kstTodayIso = () =>
-    new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const kstTodayIso = () => kstDate(new Date());
 
   const getCorrectableCompletions = (
     completions: NonNullable<M7Overview["productionOrders"][number]["lines"][number]["completions"]>
@@ -448,12 +449,16 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     fileName: string;
     duplicate: boolean;
     importedRows: number;
+    olderWarehouses: string[];
+    pendingDeductionCount: number;
     carriedRows: number;
     warehouses: string[];
     unmappedWarehouseColumns: string[];
     omittedCount: number;
     omittedRows: { rowNumber: number; itemCode: string; reason: string }[];
   } | null>(null);
+  // 부자재가 없는 재고 파일은 사용자가 확인해야 반영합니다(ADR-006).
+  const [stockConfirm, setStockConfirm] = useState<{ file: File; warehouseCode: string; message: string } | null>(null);
   const [pendingCompletionWarn, setPendingCompletionWarn] = useState<{
     lineId: string;
     manufacturerName: string;
@@ -464,6 +469,9 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
   const [mrpSelected, setMrpSelected] = useState<Set<string>>(() => new Set());
   const [mrpNotice, setMrpNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [vendorPick, setVendorPick] = useState<Record<string, string>>({});
+  // 기본 단가가 없는 자재의 단가(자재 코드별)와 업체에 요청할 납기
+  const [pricePick, setPricePick] = useState<Record<string, string>>({});
+  const [deliveryDate, setDeliveryDate] = useState("");
   const [pendingBomTransition, setPendingBomTransition] = useState<{
     file: File;
     impacts: {
@@ -731,7 +739,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         text: mode === "DRAFT" ? `생산발주 ${poNo} 초안 저장 · ${lineCnt}개 라인` : `생산발주 ${poNo} 확정 · ${lineCnt}개 라인 스냅숏 고정 및 MRP 계산 완료`,
       });
       setPdfDraft(null);
-      setPoNo(`PROD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${Math.floor(10 + Math.random() * 89)}`);
+      setPoNo(`PROD-${kstDate(new Date()).replace(/-/g, "")}-${Math.floor(10 + Math.random() * 89)}`);
       await loadOverview();
     } catch (err) {
       onNotify({ type: "err", text: err instanceof Error ? err.message : "생산발주 오류" });
@@ -770,7 +778,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
     const lotNo =
       compLotMap[lineId]?.trim() ||
-      `LOT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+      `LOT-${kstDate(new Date()).replace(/-/g, "")}`;
 
     // 미입고 사급 자재가 남아 있는 상태에서 생산완료 등록 시 1회 경고 확인
     if (!force && qty > 0) {
@@ -957,25 +965,35 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
     }
   };
 
-  const handleStockUpload = async (file: File | undefined) => {
+  const handleStockUpload = async (file: File | undefined, confirmed?: { warehouseCode: string }) => {
     if (!file) return;
     setLoading(true);
     onNotify(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
-      if (stockWarehouse) fd.append("warehouseCode", stockWarehouse);
+      const warehouseCode = confirmed?.warehouseCode ?? stockWarehouse;
+      if (warehouseCode) fd.append("warehouseCode", warehouseCode);
+      if (confirmed) fd.append("confirmNoMaterials", "true");
+      setStockConfirm(null);
+      setStockUploadReport(null);
       const res = await fetch("/api/m7/stock/import", {
         method: "POST",
         headers: m7Headers(),
         body: fd,
       });
       const json = await res.json();
+      if (json.code === "NO_MATERIAL_STOCK") {
+        setStockConfirm({ file, warehouseCode, message: json.message });
+        return;
+      }
       if (!res.ok) throw new Error(json.message || "현재고 업로드 실패");
       setStockUploadReport({
         fileName: file.name,
         duplicate: Boolean(json.duplicate),
         importedRows: Number(json.importedRows ?? 0),
+        olderWarehouses: Array.isArray(json.olderWarehouses) ? json.olderWarehouses : [],
+        pendingDeductionCount: Number(json.pendingDeductionCount ?? 0),
         carriedRows: Number(json.carriedRows ?? 0),
         warehouses: Array.isArray(json.warehouses) ? json.warehouses : [],
         unmappedWarehouseColumns: Array.isArray(json.unmappedWarehouseColumns)
@@ -985,8 +1003,10 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
         omittedRows: Array.isArray(json.omittedRows) ? json.omittedRows : [],
       });
       onNotify({
-        type: json.skippedCount > 0 ? "err" : "ok",
-        text: json.duplicate
+        type: json.skippedCount > 0 || json.olderWarehouses?.length > 0 ? "err" : "ok",
+        text: json.olderWarehouses?.length > 0
+          ? `${json.olderWarehouses.join(", ")}은(는) 더 새로운 재고가 있어 현재고에 반영하지 않았습니다. 업로드 결과를 확인하세요.`
+          : json.duplicate
           ? `이미 반영된 재고 파일입니다 (${file.name}). 새 파일을 올리거나 바로 MRP를 실행하세요.`
           : `ECOUNT 현재고 반영 완료 — ${json.importedRows}행 (창고 ${json.warehouses.join(", ")})` +
             (json.carriedRows > 0 ? `, 다른 창고 ${json.carriedRows}행은 직전 값 유지` : "") +
@@ -1017,13 +1037,29 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       }
       vendorByMaterial[l.materialItemCode] = v;
     }
+    const unitPriceByMaterial: Record<string, number> = {};
+    for (const l of lines) {
+      if (l.defaultUnitPrice != null) continue;
+      const raw = (pricePick[l.materialItemCode] ?? "").trim();
+      const price = Number(raw);
+      if (!raw || !Number.isFinite(price) || price < 0) {
+        setMrpNotice({ type: "err", text: `${l.materialItemName ?? l.materialItemCode}의 단가를 입력하세요. 무상이면 0을 입력합니다.` });
+        return;
+      }
+      unitPriceByMaterial[l.materialItemCode] = price;
+    }
     setLoading(true);
     onNotify(null);
     try {
       const res = await fetch("/api/m7/mrp/adopt", {
         method: "POST",
         headers: m7Headers({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ mrpRunLineIds: lines.map((l) => l.id), vendorByMaterial }),
+        body: JSON.stringify({
+          mrpRunLineIds: lines.map((l) => l.id),
+          vendorByMaterial,
+          unitPriceByMaterial,
+          deliveryDate: deliveryDate || undefined,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.message || "부자재 발주 전환 실패");
@@ -1067,6 +1103,8 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
       onNotify(msg);
       setMrpSelected(new Set());
       setVendorPick({});
+      setPricePick({});
+      setDeliveryDate("");
       await loadOverview();
     } catch (e) {
       const errMsg = { type: "err" as const, text: e instanceof Error ? e.message : "부자재 발주 전환 오류" };
@@ -1707,7 +1745,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             <td className="px-3 py-2">
                               {v.effectiveAt ? (
                                 <span className="text-[11px] text-slate-600">
-                                  {v.effectiveAt.slice(0, 10)} {v.appliedBy && `· ${v.appliedBy}`}
+                                  {kstDate(new Date(v.effectiveAt))} {v.appliedBy && `· ${v.appliedBy}`}
                                 </span>
                               ) : (
                                 <span className="text-[11px] text-slate-500">미적용</span>
@@ -1847,10 +1885,20 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                   {!data
                     ? "현재고 불러오는 중..."
                     : data.latestStock && data.latestStock.rowCount > 0
-                      ? `최근 ${data.latestStock.asOf.slice(0, 16).replace("T", " ")} · ${data.latestStock.rowCount}행`
+                      ? `재고 기준일: ${data.latestStock.warehouses.map((w) => `${w.name} ${w.asOf ?? "자료 없음"}`).join(" · ")} (총 ${data.latestStock.rowCount}행)`
                       : "아직 없음 — 예상 재고가 0에서 시작해 음수로 보입니다"}
                 </span>
               </div>
+
+              {stockConfirm && (
+                <NoMaterialStockConfirm
+                  fileName={stockConfirm.file.name}
+                  message={stockConfirm.message}
+                  disabled={loading}
+                  onCancel={() => setStockConfirm(null)}
+                  onConfirm={() => void handleStockUpload(stockConfirm.file, { warehouseCode: stockConfirm.warehouseCode })}
+                />
+              )}
 
               {stockUploadReport && (
                 <div className="w-full rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-sky-950">
@@ -1871,6 +1919,16 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                       닫기
                     </button>
                   </div>
+                  {stockUploadReport.olderWarehouses.length > 0 && (
+                    <p className="mt-1 text-[10px] font-semibold text-amber-900">
+                      {stockUploadReport.olderWarehouses.join(", ")}은(는) 더 새로운 재고가 이미 있어 현재고에 반영하지 않고, 월말 재고대조용 이력으로만 보관했습니다.
+                    </p>
+                  )}
+                  {stockUploadReport.pendingDeductionCount > 0 && (
+                    <p className="mt-1 text-[10px] font-semibold text-amber-900">
+                      아직 ECOUNT로 내보내지 않은 차감 {stockUploadReport.pendingDeductionCount}건은 이 재고에서 계속 뺍니다. 차감 엑셀을 내보내 ECOUNT에 반영한 뒤 새 재고 파일을 올리면 정리됩니다.
+                    </p>
+                  )}
                   {stockUploadReport.unmappedWarehouseColumns.length > 0 && (
                     <p className="mt-1 text-[10px] text-sky-800">
                       미매핑 창고 열(SCM 3창고 외): {stockUploadReport.unmappedWarehouseColumns.join(", ")}
@@ -2812,6 +2870,10 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             setMrpSelected={setMrpSelected}
             vendorPick={vendorPick}
             setVendorPick={setVendorPick}
+            pricePick={pricePick}
+            setPricePick={setPricePick}
+            deliveryDate={deliveryDate}
+            setDeliveryDate={setDeliveryDate}
             mrpNotice={mrpNotice}
             onAdoptMrp={handleAdoptMrp}
           />
@@ -2873,7 +2935,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                         <td className="px-3 py-2 font-mono text-[11px]">{b.id}</td>
                         <td className="px-3 py-2 text-right">{b.rowCount}</td>
                         <td className="px-3 py-2">
-                          {b.createdBy} · {b.createdAt.slice(0, 16).replace("T", " ")}
+                          {b.createdBy} · {kstDateTime(b.createdAt)}
                         </td>
                         <td className="px-3 py-2">
                           {b.confirmedAt ? (
@@ -2909,7 +2971,7 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                               </button>
                             ) : (
                               <span className="text-[11px] text-slate-400">
-                                {b.confirmedAt?.slice(0, 16).replace("T", " ") ?? "차감 엑셀 생성 필요"}
+                                {b.confirmedAt ? kstDateTime(b.confirmedAt) : "차감 엑셀 생성 필요"}
                               </span>
                             )}
                           </div>

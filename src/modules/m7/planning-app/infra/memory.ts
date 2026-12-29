@@ -2,7 +2,7 @@
 import type { Completion, ProdLine } from "../../production-order";
 import type { MrpResult, RequirementSnapshot } from "../../mrp";
 import type { ConsumptionPosting, ExportBatch, ReconIssue } from "../../consumption";
-import { matchesLegacyStock, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot } from "..";
+import { composeStock, matchesLegacyStock, type BuildExport, type PlanningStore, type StockImportWriteOptions, type StockSnapshot } from "..";
 
 export class MemoryPlanningStore implements PlanningStore {
   lines = new Map<string, ProdLine>();
@@ -31,7 +31,10 @@ export class MemoryPlanningStore implements PlanningStore {
     this.issueList.push(...i);
     this.lines.set(line.id, line);
   }
-  async postings() { return [...this.postingList]; }
+  async postings() {
+    const exportedAt = new Map(this.exportList.map((b) => [b.id, b.createdAt]));
+    return this.postingList.map((p) => ({ ...p, exportedAt: p.exportBatchId ? exportedAt.get(p.exportBatchId) : null }));
+  }
   private exportQueue = Promise.resolve();
 
   async createExport(build: BuildExport): Promise<ExportBatch | null> {
@@ -60,12 +63,10 @@ export class MemoryPlanningStore implements PlanningStore {
       (warehouses && snapshot.fileSha256 === options.legacyFileSha256 && matchesLegacyStock(snapshot, input, warehouses))
     );
     if (duplicate) return { duplicate: true, snapshot: duplicate, carriedRows: 0 };
-    const selected = new Set(warehouses);
-    const previous = this.stockList.at(-1);
-    const carried = warehouses ? (previous?.rows ?? []).filter((row) => !selected.has(row.warehouseCode)) : [];
-    const snapshot = { ...input, rows: [...input.rows, ...carried] };
-    this.stockList.push(snapshot);
-    return { duplicate: false, snapshot, carriedRows: carried.length };
+    const { current, history, carriedRows, olderWarehouses } = composeStock(this.stockList.at(-1) ?? null, input, warehouses, !!options.takenAt);
+    if (history) this.stockList.unshift(history);
+    if (current) this.stockList.push(current);
+    return { duplicate: false, snapshot: (current ?? history)!, carriedRows, olderWarehouses };
   }
   async issues() { return [...this.issueList]; }
   async saveMrpRun(r: MrpResult & { id: string }) { this.runs.push(r); }

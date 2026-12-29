@@ -142,9 +142,9 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     return db.mrpRunLine.findMany({ where: { runId: run.id, materialItemId: code } });
   }
 
-  const adopt = (ids: string[], date = orderDate, vendorByMaterial?: Record<string, string>) => adoptRoute.POST(new Request("http://localhost", {
+  const adopt = (ids: string[], date = orderDate, vendorByMaterial?: Record<string, string>, extra: Record<string, unknown> = {}) => adoptRoute.POST(new Request("http://localhost", {
     method: "POST", headers: { cookie, "content-type": "application/json" },
-    body: JSON.stringify({ mrpRunLineIds: ids, orderDate: date, vendorByMaterial }),
+    body: JSON.stringify({ mrpRunLineIds: ids, orderDate: date, vendorByMaterial, ...extra }),
   }));
 
   it("rejects stale runs and unverified units, exports converted quantities to each actual warehouse", async () => {
@@ -195,7 +195,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
   });
 
   it("commits at most one order for concurrent adoption of the same recommendation", async () => {
-    await db.item.create({ data: { name: "Race", ecountCode: "RACE", vendorId } });
+    await db.item.create({ data: { name: "Race", ecountCode: "RACE", vendorId, defaultUnitPrice: 1 } });
     await demand("RACE", manufacturers[0].id);
     const [line] = await runMrp("RACE");
     const results = await Promise.all([adopt([line.id], "2095-01-02"), adopt([line.id], "2095-01-03")]);
@@ -205,6 +205,51 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
     await expect(db.suggestionAdoption.create({ data: {
       mrpRunLineId: adoption.mrpRunLineId, purchaseOrderLineId: "different-line", adoptedBy: "regression",
     } })).rejects.toMatchObject({ code: "P2002" });
+  });
+
+  it("requires a price for unpriced materials and never turns a missing price into a free order", async () => {
+    await db.item.create({ data: { name: "Unpriced", ecountCode: "UNPRICED", vendorId } });
+    await demand("UNPRICED", manufacturers[0].id);
+    const [line] = await runMrp("UNPRICED");
+    const missing = await adopt([line.id]);
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toMatchObject({ code: "PRICE_REQUIRED" });
+    for (const bad of [-1, "abc", null]) {
+      expect(await (await adopt([line.id], orderDate, undefined, { unitPriceByMaterial: { UNPRICED: bad } })).json()).toMatchObject({ code: "PRICE_REQUIRED" });
+    }
+    expect(await db.purchaseOrderLine.count({ where: { itemName: "Unpriced" } })).toBe(0);
+
+    const res = await adopt([line.id], orderDate, undefined, { unitPriceByMaterial: { UNPRICED: 34.5 } });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    const created = await db.purchaseOrderLine.findFirstOrThrow({ where: { itemName: "Unpriced" } });
+    expect([created.unitPrice.toNumber(), created.paymentType]).toEqual([34.5, "PAID"]);
+  });
+
+  it("creates a free line only when the operator explicitly enters 0", async () => {
+    await db.item.create({ data: { name: "FreeSample", ecountCode: "FREE", vendorId } });
+    await demand("FREE", manufacturers[0].id);
+    const [line] = await runMrp("FREE");
+    expect((await adopt([line.id], orderDate, undefined, { unitPriceByMaterial: { FREE: 0 } })).status).toBe(200);
+    expect((await db.purchaseOrderLine.findFirstOrThrow({ where: { itemName: "FreeSample" } })).paymentType).toBe("FREE");
+  });
+
+  it("requires a real delivery date once the need date has passed, and still counts that order in MRP", async () => {
+    await db.item.create({ data: { name: "Late", ecountCode: "LATE", vendorId, defaultUnitPrice: 10 } });
+    await demand("LATE", manufacturers[0].id);
+    const [line] = await runMrp("LATE");
+    const need = line.needDate!.toISOString().slice(0, 10);
+    const after = "2095-01-25";
+    expect(need < after).toBe(true);
+    expect(await (await adopt([line.id], after)).json()).toMatchObject({ code: "DELIVERY_DATE_REQUIRED" });
+    for (const bad of ["2095-01-24", "2095-02-30"]) {
+      expect(await (await adopt([line.id], after, undefined, { deliveryDate: bad })).json()).toMatchObject({ code: "INVALID_INPUT" });
+    }
+    const res = await adopt([line.id], after, undefined, { deliveryDate: "2095-02-03" });
+    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    const po = await db.purchaseOrder.findFirstOrThrow({ where: { lines: { some: { itemName: "Late" } } } });
+    expect(po.requestedDeliveryDate).toBe("2095-02-03");
+    // 늦게 오는 발주라도 이미 이 소요를 위해 낸 것이므로 같은 수량을 다시 권고하지 않는다
+    expect((await runMrp("LATE")).map((l) => l.suggestedQty.toNumber())).toEqual([0]);
   });
 
   function bomRow(fg: string, material: string, qty: number) {
@@ -352,7 +397,7 @@ describe.skipIf(!baseUrl)("M7 PostgreSQL workflow regressions", () => {
   });
 
   it("suggests a recent vendor, remembers the operator's selection with the purchase, and audits the change", async () => {
-    const item = await db.item.create({ data: { name: "Remember Vendor", ecountCode: "REMEMBER" } });
+    const item = await db.item.create({ data: { name: "Remember Vendor", ecountCode: "REMEMBER", defaultUnitPrice: 1 } });
     const recentVendor = await db.vendor.create({ data: {
       name: "Recent Vendor", businessRegNo: "100-00-00000", businessRegNoDigits: "1000000000",
     } });

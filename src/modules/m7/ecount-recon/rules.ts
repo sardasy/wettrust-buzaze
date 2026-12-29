@@ -88,6 +88,15 @@ export interface SalesReconLineResult {
   note: string;
 }
 
+/** 화면에 보여 줄 금액 차이(ERP - 예상). 비교할 금액이 없으면 0원으로 보이지 않게 null을 돌려줍니다. */
+export function displayAmountDiff(
+  line: Pick<SalesReconLineResult, "amountDiff" | "expectedTotal" | "erpTotal"> & { status: string },
+): bigint | null {
+  if (line.amountDiff !== 0n) return line.amountDiff;
+  const erpTotal = line.status === "UNREFLECTED" ? 0n : line.erpTotal;
+  return line.expectedTotal === null || erpTotal === null ? null : erpTotal - line.expectedTotal;
+}
+
 function normHeader(v: unknown): string {
   return String(v ?? "").replace(/\s+/g, "").trim().toLowerCase();
 }

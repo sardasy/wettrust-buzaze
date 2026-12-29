@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { evaluateReceiptException } from "@/modules/m7/recall";
 import { loadSerializedActualRecallCase, parseIsoDateStrict } from "@/app/api/m7/actual-recalls/_shared";
+import { kstDate } from "@/modules/m7/shared/time";
 
 function computeReceiptPayloadHash(params: {
   recallCaseId: string;
@@ -56,7 +57,7 @@ export async function POST(
     };
 
     const idempotencyKey = (body.idempotencyKey ?? "").trim() || randomUUID();
-    const receivedOn = (body.receivedOn ?? new Date().toISOString().slice(0, 10)).trim();
+    const receivedOn = (body.receivedOn ?? kstDate(new Date())).trim();
     const qty = Number(body.qty);
     const warehouseName = (body.warehouseName ?? "").trim();
     const correctionOfId = body.correctionOfId?.trim() || null;

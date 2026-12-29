@@ -8,6 +8,7 @@ import type {
   ProcurementVendor,
   PurchaseOrderView,
 } from "./types";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface DraftLine {
   itemId: string;
@@ -29,7 +30,7 @@ const DELIVERY_PRESETS = [
 ];
 
 function todayYmd(): string {
-  return new Date().toISOString().slice(0, 10);
+  return kstDate(new Date());
 }
 
 function addDaysYmd(baseYmd: string, days: number): string {

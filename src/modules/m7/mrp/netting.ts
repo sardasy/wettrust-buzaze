@@ -1,7 +1,7 @@
 // WT 사급 자재 발주 필요량(네팅). (자재, 보낼 곳)별, 납기 순서로 가용량을 배정합니다(A25·A26). 순수 함수.
 import { Decimal, dec, decStr } from "../shared/decimal";
 import { sha256, stableStringify } from "../shared/hash";
-import { addDays } from "../shared/time";
+import { addDays, isReflectedInStock } from "../shared/time";
 import { remainingRequirement } from "./requirement";
 import type { RequirementLine } from "./snapshot";
 
@@ -30,11 +30,15 @@ export interface MrpInput {
   stockSnapshotId: string;
   /** 스냅숏 기준일(YYYY-MM-DD). 이보다 이전 날짜의 거래(postingDate < stockSnapshotAsOf)는 이중 차감하지 않음. */
   stockSnapshotAsOf?: string;
+  /** 창고별 기준일(ADR-004). 있으면 stockSnapshotAsOf 대신 쓰고, 여기 없는 창고는 아무 거래도 반영되지 않은 것으로 봅니다. */
+  stockAsOfByWarehouse?: Record<string, string>;
   warehouseOf: Record<string, string>; // manufacturerId → ECOUNT 창고
   /** 세종 보관창고 코드 (예: W-SJ). 지정 시 사용가능 재고에서 제조소로 이동 권고를 먼저 차감하고 잔여분만 신규 발주 권고. */
   storageWarehouseCode?: string;
   stock: { warehouseCode: string; itemCode: string; qty: Decimal; usable?: boolean }[];
-  unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal; postingDate?: string }[]; // 스냅숏 이후 미반영 차감
+  unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal; postingDate?: string; /** 재고 자료에 들어 있는지. 없으면 창고 기준일로만 판단 */ inStock?: boolean }[]; // 스냅숏 이후 미반영 차감
+  /** 입고 확인 수량(반품은 음수). 창고 기준일 이후 것만 재고에 더합니다. */
+  receipts?: { warehouseCode: string; itemCode: string; qty: Decimal; receivedOn: string }[];
   openPurchases: { materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[];
   /** 이미 지시·내보내기 완료된 세종→제조소 진행중 창고이동 (재권고 방지 및 입고예정 반영) */
   openTransfers?: OpenTransfer[];
@@ -89,6 +93,7 @@ function roundUpToMultiple(x: Decimal, mult: Decimal): Decimal {
 }
 
 export function runMrp(input: MrpInput): MrpResult {
+  const asOf = (warehouseCode: string) => (input.stockAsOfByWarehouse ? input.stockAsOfByWarehouse[warehouseCode] : input.stockSnapshotAsOf);
   const demands = [...input.demands].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.poLineId.localeCompare(b.poLineId));
   const perPair = new Map<string, { m: string; w: string; entries: { rem: Decimal; need: string }[] }>();
   const draftRef = new Map<string, Decimal>();
@@ -134,35 +139,29 @@ export function runMrp(input: MrpInput): MrpResult {
     const k = pairKey(s.itemCode, mfr);
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).plus(s.qty));
   }
-  for (const s of input.unpostedPostings) {
-    // 스냅숏 기준일 이전 거래는 이미 스냅숏에 반영되었으므로 이중 차감 제외
-    if (input.stockSnapshotAsOf && s.postingDate && s.postingDate < input.stockSnapshotAsOf) {
-      continue;
-    }
+  // 그 창고의 기준일 이전 거래는 이미 재고 자료에 들어 있으므로 다시 계산하지 않음
+  const movements = [
+    ...input.unpostedPostings.map((p) => ({ ...p, qty: p.qty.neg(), date: p.postingDate })),
+    ...(input.receipts ?? []).map((r) => ({ ...r, date: r.receivedOn, inStock: undefined })),
+  ];
+  for (const s of movements) {
+    if (s.inStock ?? isReflectedInStock(s.date, asOf(s.warehouseCode))) continue;
     if (storageWh && s.warehouseCode === storageWh) {
-      sejongUsablePool.set(s.itemCode, (sejongUsablePool.get(s.itemCode) ?? dec(0)).minus(s.qty));
+      sejongUsablePool.set(s.itemCode, (sejongUsablePool.get(s.itemCode) ?? dec(0)).plus(s.qty));
     }
     const mfr = whToMfr.get(s.warehouseCode);
     if (!mfr) continue;
     const k = pairKey(s.itemCode, mfr);
-    stockBy.set(k, (stockBy.get(k) ?? dec(0)).minus(s.qty));
+    stockBy.set(k, (stockBy.get(k) ?? dec(0)).plus(s.qty));
   }
   // 진행중(PLANNED/EXPORTED) 세종→제조소 창고이동은 세종 가용재고에서 선차감해 재권고 방지
-  // 단, 이미 ECOUNT로 내보낸(EXPORTED) 이동 중 스냅숏 기준일 이전(expectedDate < stockSnapshotAsOf) 건은
-  // 최신 ECOUNT 재고 스냅숏에 이미 반영된 과거 이동이므로 이중 차감·이중 입고예정에서 제외한다.
-  const openTransfers = (input.openTransfers ?? []).filter((t) => {
-    if (
-      t.status === "EXPORTED" &&
-      input.stockSnapshotAsOf &&
-      t.expectedDate &&
-      t.expectedDate < input.stockSnapshotAsOf
-    ) {
-      return false;
-    }
-    return true;
-  });
+  // 단, 이미 ECOUNT로 내보낸(EXPORTED) 이동은 창고 기준일 이전이면 그 창고 재고에 이미 반영된 것이다.
+  // 보내는 창고(차감)와 받는 창고(입고예정)의 기준일이 다를 수 있어 각각 판단한다(ADR-004).
+  const openTransfers = input.openTransfers ?? [];
+  const transferReflectedAt = (t: OpenTransfer, warehouseCode: string) =>
+    t.status === "EXPORTED" && isReflectedInStock(t.expectedDate, asOf(warehouseCode));
   for (const t of openTransfers) {
-    if (storageWh && t.fromWarehouseCode === storageWh) {
+    if (storageWh && t.fromWarehouseCode === storageWh && !transferReflectedAt(t, t.fromWarehouseCode)) {
       sejongUsablePool.set(t.materialItemCode, (sejongUsablePool.get(t.materialItemCode) ?? dec(0)).minus(t.qty));
     }
   }
@@ -184,7 +183,7 @@ export function runMrp(input: MrpInput): MrpResult {
       .filter((x) => x.materialItemCode === p.m && x.manufacturerId === p.w)
       .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || decStr(a.openQty).localeCompare(decStr(b.openQty)));
     const incomingTransfers = openTransfers
-      .filter((t) => t.materialItemCode === p.m && t.manufacturerId === p.w)
+      .filter((t) => t.materialItemCode === p.m && t.manufacturerId === p.w && !transferReflectedAt(t, t.toWarehouseCode))
       .map((t) => ({ expectedDate: t.expectedDate, qty: t.qty }))
       .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
 
@@ -273,6 +272,8 @@ export function runMrp(input: MrpInput): MrpResult {
     today: input.today, stockSnapshotId: input.stockSnapshotId, warehouseOf: input.warehouseOf,
     stock: [...input.stock].map(ser).sort((a: any, b: any) => (a.warehouseCode + a.itemCode).localeCompare(b.warehouseCode + b.itemCode)),
     unposted: [...input.unpostedPostings].map(ser).sort((a: any, b: any) => stableStringify(a).localeCompare(stableStringify(b))),
+    stockAsOfByWarehouse: input.stockAsOfByWarehouse,
+    receipts: input.receipts?.map(ser).sort((a: any, b: any) => stableStringify(a).localeCompare(stableStringify(b))),
     open: [...input.openPurchases].map(ser).sort((a: any, b: any) => stableStringify(a).localeCompare(stableStringify(b))),
     demands: demands.map((d) => ser({ ...d, lines: [...d.lines].sort((a, b) => a.materialItemCode.localeCompare(b.materialItemCode)).map((l) => ({ ...l, id: undefined })) })),
   })));

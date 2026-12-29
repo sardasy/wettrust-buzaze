@@ -43,6 +43,7 @@ import type {
   ProcurementMasterItem,
   PurchaseOrderView,
 } from "./procurement/types";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface PeriodListItem {
   id: string;
@@ -191,7 +192,7 @@ export function ClosingWorkbench() {
   const [overdueOrders, setOverdueOrders] = useState<OverdueOrderView[]>([]);
   const [overdueRefDate, setOverdueRefDate] = useState<string>("");
   useEffect(() => {
-    setOverdueRefDate((prev) => prev || new Date().toISOString().slice(0, 10));
+    setOverdueRefDate((prev) => prev || kstDate(new Date()));
   }, []);
   const [exceptionReceipts, setExceptionReceipts] = useState<ExceptionReceiptView[]>([]);
   const [activeNav, setActiveNav] = useState<NavKey>("executive");
@@ -738,11 +739,7 @@ export function ClosingWorkbench() {
       {activeNav === "logi-shipments" && <ShipmentReportPanel />}
       {activeNav === "logi-stock-diff" && (
         <div className="space-y-6">
-          <MonthlyStockReconPanel
-            defaultYearMonth={
-              detail?.yearMonth ?? periods.find((p) => p.id === selectedId)?.yearMonth
-            }
-          />
+          <MonthlyStockReconPanel />
           <StockDiffView />
         </div>
       )}

@@ -2,6 +2,7 @@ export {
   aggregateShipmentsByCustomer,
   aggregateShipmentsByLot,
   parseEcountSalesGrid,
+  displayAmountDiff,
   parseEcountSalesGridWithMeta,
   reconcileShipmentVsEcountSales,
   RETURNS_EXCLUDED_NOTE,

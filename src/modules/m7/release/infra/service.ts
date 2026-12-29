@@ -241,7 +241,7 @@ export async function issueRevocationNoticeIfAffected(
   const completedMap = await computeCompletedQtyByLotIds(tx, [params.lot.id]);
   const completedQty = completedMap.get(params.lot.id) ?? 0;
 
-  const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const dateTag = kstDate(new Date()).replace(/-/g, "");
   const suffix = createHash("sha256")
     .update(`REV:${params.lot.id}:${params.decision.id}:${Date.now()}`)
     .digest("hex")

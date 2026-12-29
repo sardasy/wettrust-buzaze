@@ -39,7 +39,7 @@ interface ReconLine {
   erpVat: number | null;
   expectedTotal: number | null;
   erpTotal: number | null;
-  amountDiff: number;
+  amountDiff: number | null;
   status: string;
   note: string | null;
 }
@@ -367,7 +367,8 @@ export function SalesReconAndSummaryPanel() {
                     <th className="px-2.5 py-1.5">품목 / LOT</th>
                     <th className="px-2.5 py-1.5 text-right">출하 / ERP</th>
                     <th className="px-2.5 py-1.5 text-right">ERP 합계</th>
-                    <th className="px-2.5 py-1.5 text-right">차이</th>
+                    <th className="px-2.5 py-1.5 text-right">수량 차이</th>
+                    <th className="px-2.5 py-1.5 text-right">금액 차이</th>
                     <th className="px-2.5 py-1.5">판정</th>
                     <th className="px-2.5 py-1.5">비고</th>
                   </tr>
@@ -392,6 +393,11 @@ export function SalesReconAndSummaryPanel() {
                       </td>
                       <td className="px-2.5 py-1.5 text-right font-mono font-bold">
                         {l.qtyDiff > 0 ? `+${l.qtyDiff.toLocaleString()}` : l.qtyDiff.toLocaleString()}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-right font-mono font-bold">
+                        {l.amountDiff === null
+                          ? "-"
+                          : `${l.amountDiff > 0 ? "+" : ""}${l.amountDiff.toLocaleString("ko-KR")}원`}
                       </td>
                       <td className="px-2.5 py-1.5">
                         <span

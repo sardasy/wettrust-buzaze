@@ -1,11 +1,19 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { parsePoPdfBuffer } from "@/lib/po-pdf-parser";
 import { decodeRfc2047Header, parseEmlBuffer } from "@/modules/m7/order-intake";
 import { ingestEmlBuffer } from "@/modules/m7/order-intake/infra/mail-collector";
+
+// 업무 DB의 주문을 지우지 않도록, prisma를 불러오기 전에 임시 스키마로 바꿉니다.
+const temp = await vi.hoisted(async () => (await import("./support/temp-schema")).createTempSchema("it_eml"));
+
+afterAll(async () => {
+  await prisma.$disconnect();
+  await temp?.drop();
+}, 30_000);
 
 const REAL_EML_DIR = "c:/Users/wettrust/Downloads/23-5월 받은 메일/23-5월 받은 메일";
 const REAL_BOARD_215 = join(
@@ -101,7 +109,7 @@ describe("m7/order-intake EML parser (Stage 2 & 3 — ECOUNT webmail format)", (
   });
 });
 
-describe("m7/order-intake EML ingestion DB integration", () => {
+describe.skipIf(!temp)("m7/order-intake EML ingestion DB integration", () => {
   const createdQueueIds: string[] = [];
 
   afterAll(async () => {

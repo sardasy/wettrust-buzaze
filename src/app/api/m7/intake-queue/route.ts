@@ -27,6 +27,7 @@ const VALID_STATUSES = new Set<OrderIntakeQueueStatus>([
   "NEEDS_PARSE_REVIEW",
   "NEEDS_BODY_REVIEW",
   "NEEDS_CHANGE_CONFIRM",
+  "NEEDS_PRODUCTION_ADJUST",
   "ACCEPTED",
   "DUPLICATE_LINKED",
   "CHANGE_CONFIRMED",
@@ -54,6 +55,7 @@ export async function GET(req: Request) {
                   "NEEDS_PARSE_REVIEW",
                   "NEEDS_BODY_REVIEW",
                   "NEEDS_CHANGE_CONFIRM",
+                  "NEEDS_PRODUCTION_ADJUST",
                 ] as OrderIntakeQueueStatus[],
               },
             };
@@ -132,6 +134,7 @@ export async function GET(req: Request) {
               orderedOn: q.linkedProductionOrder.orderedOn.toISOString().slice(0, 10),
             }
           : null,
+        resolutionAction: q.resolutionAction,
         resolutionReason: q.resolutionReason,
         resolvedBy: q.resolvedBy,
         resolvedAt: q.resolvedAt ? q.resolvedAt.toISOString() : null,

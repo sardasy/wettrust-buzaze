@@ -17,6 +17,7 @@ import {
   type MrpFilterState,
   type MrpLineView,
 } from "./mrp-grouping";
+import { kstDate, kstDateTime } from "@/modules/m7/shared/time";
 
 interface MrpResultPanelProps {
   latestMrpRun: {
@@ -36,6 +37,10 @@ interface MrpResultPanelProps {
   setMrpSelected: React.Dispatch<React.SetStateAction<Set<string>>>;
   vendorPick: Record<string, string>;
   setVendorPick: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  pricePick: Record<string, string>;
+  setPricePick: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  deliveryDate: string;
+  setDeliveryDate: (value: string) => void;
   mrpNotice: { type: "ok" | "err"; text: string } | null;
   onAdoptMrp: () => void;
 }
@@ -52,6 +57,10 @@ export function MrpResultPanel({
   setMrpSelected,
   vendorPick,
   setVendorPick,
+  pricePick,
+  setPricePick,
+  deliveryDate,
+  setDeliveryDate,
   mrpNotice,
   onAdoptMrp,
 }: MrpResultPanelProps) {
@@ -63,7 +72,11 @@ export function MrpResultPanel({
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [showBulkSection, setShowBulkSection] = useState(false);
 
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayIso = useMemo(() => kstDate(new Date()), []);
+  const orderDate = kstDate(new Date());
+  const overdueCount = (latestMrpRun?.lines ?? []).filter(
+    (l) => mrpSelected.has(l.id) && !l.adoptedPo && l.needDate !== null && l.needDate < orderDate
+  ).length;
   const combinedSearch = [globalSearchQuery, localSearch].filter(Boolean).join(" ").trim();
 
   const filteredLines = useMemo(
@@ -208,6 +221,24 @@ export function MrpResultPanel({
               ))}
             </select>
           )}
+          {selectable && l.defaultUnitPrice == null && (
+            <label className="mt-1 flex items-center gap-1 text-[11px] text-amber-900">
+              단가
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={pricePick[l.materialItemCode] ?? ""}
+                onChange={(e) => setPricePick((prev) => ({ ...prev, [l.materialItemCode]: e.target.value }))}
+                placeholder="무상은 0"
+                aria-label={`${l.materialItemName ?? l.materialItemCode} 단가`}
+                className={`w-20 rounded border bg-white px-1.5 py-0.5 text-right ${
+                  pricePick[l.materialItemCode] ? "border-emerald-300" : "border-amber-400"
+                }`}
+              />
+              원/{l.purchaseUnit ?? "EA"}
+            </label>
+          )}
         </td>
       </tr>
     );
@@ -281,9 +312,26 @@ export function MrpResultPanel({
         <div className="flex flex-wrap items-center gap-2">
           {latestMrpRun && (
             <span className="font-mono text-[11px] text-slate-500">
-              실행: {latestMrpRun.runAt.slice(0, 16).replace("T", " ")} ({latestMrpRun.runBy}) · hash{" "}
+              실행: {kstDateTime(latestMrpRun.runAt)} ({latestMrpRun.runBy}) · hash{" "}
               {latestMrpRun.resultHash.slice(0, 10)}
             </span>
+          )}
+          {mrpSelected.size > 0 && (
+            <label className="flex items-center gap-1 text-[11px] text-slate-600">
+              납기요청일
+              <input
+                type="date"
+                min={orderDate}
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className={`rounded border bg-white px-1.5 py-1 text-[11px] ${
+                  overdueCount > 0 && !deliveryDate ? "border-amber-400" : "border-slate-300"
+                }`}
+              />
+              <span className={overdueCount > 0 && !deliveryDate ? "font-semibold text-amber-900" : "text-slate-500"}>
+                {overdueCount > 0 ? `필요일이 지난 자재 ${overdueCount}건 — 입력 필수` : "비우면 필요일 사용"}
+              </span>
+            </label>
           )}
           <button
             type="button"

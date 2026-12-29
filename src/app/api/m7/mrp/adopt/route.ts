@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { isValidIsoDate } from "@/lib/date-validation";
 import { prisma } from "@/lib/prisma";
 import { normUnit, sameUnit } from "@/modules/m7/item-master";
 import { PlanningError } from "@/modules/m7/planning-app";
@@ -12,6 +13,10 @@ interface AdoptBody {
   mrpRunLineIds?: string[];
   orderDate?: string;
   vendorByMaterial?: Record<string, string>;
+  /** 발주 단위당 단가. 품목 기본 단가가 없으면 필수이고, 0은 무상 발주를 뜻합니다. */
+  unitPriceByMaterial?: Record<string, number>;
+  /** 납기요청일. 비우면 MRP 필요일을 쓰고, 필요일이 발주일보다 앞이면 필수입니다. */
+  deliveryDate?: string;
 }
 
 const key = (material: string, manufacturer: string) => JSON.stringify([material, manufacturer]);
@@ -30,6 +35,10 @@ export async function POST(req: Request) {
     const parsedDate = new Date(`${orderDate}T00:00:00.000Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(orderDate) || !Number.isFinite(parsedDate.getTime()) || dateText(parsedDate) !== orderDate) {
       throw new PlanningError("INVALID_INPUT", "발주일은 유효한 YYYY-MM-DD 형식이어야 합니다.");
+    }
+    const deliveryDate = body.deliveryDate?.trim() || null;
+    if (deliveryDate && (!isValidIsoDate(deliveryDate) || deliveryDate < orderDate)) {
+      throw new PlanningError("INVALID_INPUT", `납기요청일은 발주일(${orderDate})과 같거나 뒤인 날짜여야 합니다.`);
     }
 
     const result = await prisma.$transaction(async (tx) => {
@@ -111,8 +120,21 @@ export async function POST(req: Request) {
           throw new PlanningError("UNVERIFIED_CONVERSION", `${target.materialItemId}: 구매 단위 ${item.unit} → 재고 단위 ${stockUnit} 환산을 확인하세요.`);
         }
         const qty = dec(target.suggestedQty.toString()).div(factor).toDecimalPlaces(3, Decimal.ROUND_UP);
-        return { target, item, manufacturer, vendorId, factor, qty };
+        const entered = body.unitPriceByMaterial?.[target.materialItemId];
+        const unitPrice = typeof entered === "number" && Number.isFinite(entered) && entered >= 0
+          ? entered : item.defaultUnitPrice === null ? null : Number(item.defaultUnitPrice);
+        return { target, item, manufacturer, vendorId, factor, qty, unitPrice };
       });
+
+      // 단가를 모르는 자재가 무상으로 발주되거나, 이미 지난 날짜로 납기를 요청하지 않도록 막습니다.
+      const unpriced = [...new Set(prepared.filter((line) => line.unitPrice === null).map((line) => `${line.item.name}(${line.item.ecountCode})`))];
+      if (unpriced.length) {
+        throw new PlanningError("PRICE_REQUIRED", `단가가 없는 자재입니다: ${unpriced.join(", ")}. 단가를 입력하세요. 무상이면 0을 입력합니다.`);
+      }
+      const overdue = prepared.filter((line) => { const need = dateText(line.target.needDate); return need !== null && need < orderDate; });
+      if (!deliveryDate && overdue.length) {
+        throw new PlanningError("DELIVERY_DATE_REQUIRED", `필요일이 이미 지난 자재가 ${overdue.length}건 있습니다. 업체와 협의한 납기요청일을 입력하세요.`);
+      }
 
       const groups = new Map<string, typeof prepared>();
       for (const line of prepared) {
@@ -134,19 +156,19 @@ export async function POST(req: Request) {
         const needDates = lines.map(({ target }) => dateText(target.needDate)).filter((date): date is string => date !== null).sort();
         const order = await tx.purchaseOrder.create({
           data: {
-            poNumber, vendorId, orderDate, requestedDeliveryDate: needDates[0] ?? null,
+            poNumber, vendorId, orderDate, requestedDeliveryDate: deliveryDate ?? needDates[0] ?? null,
             deliveryLocation: manufacturer.name, status: "CONFIRMED",
             note: `M7 MRP 권고 전환 (run ${latest.id.slice(0, 8)}, by ${user})`,
           },
         });
-        for (const [index, { target, item, factor, qty }] of lines.entries()) {
-          const unitPrice = item.defaultUnitPrice ?? 0;
+        for (const [index, { target, item, factor, qty, unitPrice: price }] of lines.entries()) {
+          const unitPrice = price!;
           const purchaseLine = await tx.purchaseOrderLine.create({
             data: {
               orderId: order.id, lineCode: `${poNumber}-L${String(index + 1).padStart(2, "0")}`,
               itemId: item.id, itemName: item.name, spec: item.spec, unit: item.unit,
               orderQty: qty.toString(), unitPrice, taxType: vendor.taxType,
-              paymentType: Number(unitPrice) === 0 ? "FREE" : "PAID",
+              paymentType: unitPrice === 0 ? "FREE" : "PAID",
               manufacturerId: manufacturer.id, stockUnitsPerOrderUnit: factor.toString(),
               deliveryLocation: manufacturer.name, isConsigned: true,
               note: `MRP 필요일 ${dateText(target.needDate) ?? "-"} / 발주마감 ${dateText(target.orderByDate) ?? "-"}`,

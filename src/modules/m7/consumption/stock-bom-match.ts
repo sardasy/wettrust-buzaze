@@ -1,5 +1,6 @@
 import Decimal from "decimal.js";
 import { dec } from "../shared/decimal";
+import { isSalesItem } from "./stock-material-check";
 
 export interface BomMaterialCandidate {
   ecountCode: string;
@@ -12,6 +13,8 @@ export interface StockRowForMatch {
   warehouseCode: string;
   itemCode: string;
   itemName?: string | null;
+  /** 품목 구분. 완제품·상품은 BOM 자재로 매핑할 대상이 아닙니다. */
+  itemKind?: string | null;
   qty: string;
   usable: boolean;
 }
@@ -104,6 +107,7 @@ function normTokens(s: string): string[] {
 /**
  * Find positive-qty stock rows whose itemCode does not match any EFFECTIVE BOM material,
  * and suggest the closest BOM material candidate by normalized name/code token overlap.
+ * 완제품·상품은 빼고, 서로 다른 단어가 둘 이상 겹칠 때만 추천합니다(ADR-006).
  */
 export function findUnmatchedStockRows(
   stockRows: StockRowForMatch[],
@@ -119,8 +123,9 @@ export function findUnmatchedStockRows(
   for (const r of stockRows) {
     if (!dec(r.qty).gt(0)) continue;
     if (bomCodeSet.has(r.itemCode.toUpperCase())) continue;
+    if (isSalesItem(r.itemKind)) continue;
 
-    const srcTokens = normTokens(`${r.itemCode} ${r.itemName ?? ""}`);
+    const srcTokens = [...new Set(normTokens(`${r.itemCode} ${r.itemName ?? ""}`))];
     let best: { code: string; name: string; score: number } | null = null;
     if (srcTokens.length > 0) {
       for (const cand of bomTokenized) {
@@ -128,7 +133,7 @@ export function findUnmatchedStockRows(
         for (const t of srcTokens) {
           if (cand.tokens.has(t)) score += 3;
         }
-        if (score >= 3 && (!best || score > best.score)) {
+        if (score >= 6 && (!best || score > best.score)) {
           best = { code: cand.mat.ecountCode, name: cand.mat.name, score };
         }
       }

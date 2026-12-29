@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { transferAvailability } from "@/modules/m7/planning-app/infra/available-stock";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { kstDate } from "@/modules/m7/shared/time";
 
@@ -101,32 +102,11 @@ export async function POST(req: Request) {
       const transferDateStr = (body.manual.transferDate || today).trim();
       const transferNo = `TR-${transferDateStr.replace(/-/g, "")}-${Date.now().toString().slice(-4)}`;
 
-      // T10: 세종 가용재고(스냅숏 - 미반영 진행중 이동) 초과 이동을 트랜잭션 직렬화 잠금으로 차단
+      // T10: 세종 가용재고(창고 기준일 이후 차감·입고·이동 반영) 초과 이동을 트랜잭션 직렬화 잠금으로 차단
       const txResult = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`transfer:${fromWh}:${item.ecountCode!}`}))`;
-        const latestStock = await tx.stockSnapshotImport.findFirst({
-          where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
-          orderBy: [{ asOf: "desc" }, { id: "desc" }],
-          include: {
-            rows: {
-              where: { warehouseCode: fromWh, itemCode: item.ecountCode!, usable: true },
-            },
-          },
-        });
-        if (latestStock) {
-          const snapshotAsOfStr = kstDate(latestStock.asOf);
-          const snapshotQty = latestStock.rows.reduce((s, r) => s + Number(r.qty), 0);
-          const openTransfers = await tx.warehouseTransfer.findMany({
-            where: {
-              fromWarehouseCode: fromWh,
-              materialItemCode: item.ecountCode!,
-              status: { in: ["PLANNED", "EXPORTED"] },
-            },
-          });
-          const reservedQty = openTransfers
-            .filter((t) => !(t.status === "EXPORTED" && t.transferDate.toISOString().slice(0, 10) < snapshotAsOfStr))
-            .reduce((s, t) => s + Number(t.qty), 0);
-          const availableQty = Math.max(0, snapshotQty - reservedQty);
+        const availableQty = await (await transferAvailability(tx, fromWh))(item.ecountCode!);
+        if (availableQty !== null) {
           if (qty > availableQty + 0.0005) {
             return { error: { availableQty, requestedQty: qty } as const };
           }
@@ -189,6 +169,7 @@ export async function POST(req: Request) {
       const created = [];
       let skipped = 0;
       let seq = Date.now() % 10000;
+      const availableOf = await transferAvailability(tx, fromWh);
 
       for (const line of sortedMrpLines) {
         const reqQty = Number(line.transferSuggestedQty);
@@ -213,29 +194,8 @@ export async function POST(req: Request) {
           continue;
         }
 
-        const latestStock = await tx.stockSnapshotImport.findFirst({
-          where: { fileSha256: { not: "M7-INITIAL-EMPTY-STOCK-SNAPSHOT" } },
-          orderBy: [{ asOf: "desc" }, { id: "desc" }],
-          include: {
-            rows: {
-              where: { warehouseCode: fromWh, itemCode: line.materialItemId, usable: true },
-            },
-          },
-        });
-        if (latestStock) {
-          const snapshotAsOfStr = kstDate(latestStock.asOf);
-          const snapshotQty = latestStock.rows.reduce((s, r) => s + Number(r.qty), 0);
-          const openTransfers = await tx.warehouseTransfer.findMany({
-            where: {
-              fromWarehouseCode: fromWh,
-              materialItemCode: line.materialItemId,
-              status: { in: ["PLANNED", "EXPORTED"] },
-            },
-          });
-          const reservedQty = openTransfers
-            .filter((t) => !(t.status === "EXPORTED" && t.transferDate.toISOString().slice(0, 10) < snapshotAsOfStr))
-            .reduce((s, t) => s + Number(t.qty), 0);
-          const availableQty = Math.max(0, snapshotQty - reservedQty);
+        const availableQty = await availableOf(line.materialItemId);
+        if (availableQty !== null) {
           if (reqQty > availableQty + 0.0005) {
             return {
               error: {

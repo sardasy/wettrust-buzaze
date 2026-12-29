@@ -4,6 +4,8 @@ import type { Decimal } from "../shared/decimal";
 export interface OpenPurchasePort {
   /** WT 사급 자재 중 아직 제조소에 도착하지 않은 발주(보낼 곳 = 제조소). */
   listOpen(): Promise<{ materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[]>;
+  /** 입고 확인된 수량(반품은 음수, 재고 단위). 재고 기준일 이후 것만 예상재고에 더합니다(ADR-004). */
+  listReceipts?(): Promise<{ materialItemCode: string; manufacturerId: string; qty: Decimal; receivedOn: string }[]>;
 }
 
 export const NO_OPEN_PURCHASES: OpenPurchasePort = { listOpen: async () => [] };

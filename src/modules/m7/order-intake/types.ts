@@ -5,6 +5,7 @@ export type OrderIntakeQueueStatus =
   | "NEEDS_PARSE_REVIEW"
   | "NEEDS_BODY_REVIEW"
   | "NEEDS_CHANGE_CONFIRM"
+  | "NEEDS_PRODUCTION_ADJUST"
   | "ACCEPTED"
   | "DUPLICATE_LINKED"
   | "CHANGE_CONFIRMED"
@@ -57,6 +58,9 @@ export interface OrderComparisonResult {
   /** Diff between incoming parsed snapshot and existing confirmed order values (displayed to MASTER) */
   confirmedDiffs: OrderFieldDiff[];
 }
+
+/** 변경·취소 요청 처리 방법 (ADR-003) */
+export type OrderChangeAction = "APPLY" | "CANCEL_ORDER" | "REJECT" | "PRODUCTION_ADJUSTED";
 
 export interface QueueClassificationResult {
   status: "READY_TO_ACCEPT" | "NEEDS_PARSE_REVIEW";

@@ -12,6 +12,7 @@ import {
   listItems,
 } from "@/modules/master";
 import { calculateLineAmounts } from "./math";
+import { kstDate } from "@/modules/m7/shared/time";
 
 const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -226,7 +227,7 @@ export async function exportPurchaseOrdersToEcount(params: {
     config,
   });
 
-  const fileName = `ECOUNT_발주서입력_${params.yearMonth ?? new Date().toISOString().slice(0, 10)}.xlsx`;
+  const fileName = `ECOUNT_발주서입력_${params.yearMonth ?? kstDate(new Date())}.xlsx`;
 
   await prisma.ecountUploadBatch.createMany({
     data: batchPayloads.map((b) => ({

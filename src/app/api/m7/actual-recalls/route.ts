@@ -8,6 +8,7 @@ import {
   parseIsoDateStrict,
   serializeActualRecallCase,
 } from "./_shared";
+import { kstDate } from "@/modules/m7/shared/time";
 
 export async function GET(req: Request) {
   const user = await requireM7User(req);
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
 
     const incidentId = (body.incidentId ?? "").trim();
     const initiationReason = (body.initiationReason ?? "").trim();
-    const initiatedOn = (body.initiatedOn ?? new Date().toISOString().slice(0, 10)).trim();
+    const initiatedOn = (body.initiatedOn ?? kstDate(new Date())).trim();
     const scopeAsOfDate = (body.scopeAsOfDate ?? initiatedOn).trim();
     const idempotencyKey = (body.idempotencyKey ?? "").trim() || randomUUID();
 

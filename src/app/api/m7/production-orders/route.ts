@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getM7, requireM7User, toM7Response, withM7Transaction } from "@/modules/m7/planning-app/infra/runtime";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface LineInput {
   finishedItemCode?: string;
@@ -46,7 +47,7 @@ export async function POST(req: Request) {
     }
     const orderNo = (body.orderNo || "").trim();
     const manufacturerId = (body.manufacturerId || "").trim();
-    const orderedOnStr = (body.orderedOn || new Date().toISOString().slice(0, 10)).trim();
+    const orderedOnStr = (body.orderedOn || kstDate(new Date())).trim();
     const orderedOnDate = parseIsoDateStrict(orderedOnStr);
 
     if (!orderedOnDate) {

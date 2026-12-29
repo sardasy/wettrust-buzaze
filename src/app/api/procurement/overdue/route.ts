@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
 import { requireSessionUser } from "@/lib/require-session";
 import { listOverdueUnrepliedOrders } from "@/modules/procurement";
+import { kstDate } from "@/modules/m7/shared/time";
 
 export async function GET(request: NextRequest) {
   const user = requireSessionUser(request);
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
 
   const overdue = await listOverdueUnrepliedOrders(referenceDate, thresholdDays);
   return jsonResponse({
-    referenceDate: referenceDate ?? new Date().toISOString().slice(0, 10),
+    referenceDate: referenceDate ?? kstDate(new Date()),
     thresholdDays,
     overdue,
   });

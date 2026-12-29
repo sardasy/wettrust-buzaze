@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import { parsePoPdfLayout, type PdfRow } from "@/lib/po-pdf-parser";
 import {
@@ -19,6 +19,15 @@ import {
   enqueuePdfIntake,
   resolveQueueItem,
 } from "@/modules/m7/order-intake/infra/service";
+import { resolveOrderChange } from "@/modules/m7/order-intake/infra/order-change-service";
+
+// 업무 DB의 주문을 지우지 않도록, prisma를 불러오기 전에 임시 스키마로 바꿉니다.
+const temp = await vi.hoisted(async () => (await import("./support/temp-schema")).createTempSchema("it_queue"));
+
+afterAll(async () => {
+  await prisma.$disconnect();
+  await temp?.drop();
+}, 30_000);
 
 const SAMPLE_PDF_PATH = join(
   process.cwd(),
@@ -158,11 +167,16 @@ describe("m7/order-intake pure domain rules (P-2, P-5, P-6, P-7, R-1, R-2, R-8)"
   });
 });
 
-describe("m7/order-intake DB integration (AC-01, AC-03, AC-04, AC-10, AC-11, AC-14)", () => {
+describe.skipIf(!temp)("m7/order-intake DB integration (AC-01, AC-03, AC-04, AC-10, AC-11, AC-14)", () => {
   const createdOrderIds: string[] = [];
   const createdQueueIds: string[] = [];
   const createdDocIds: string[] = [];
   const createdPoIds: string[] = [];
+
+  beforeAll(async () => {
+    await prisma.item.createMany({ data: [["MKRIA00601A0", "6PCS"], ["MKRIA01201A0", "12PCS"]].map(([ecountCode, spec]) => ({ ecountCode, spec, name: "INCLEAR VA", kind: "FINISHED" as const })) });
+    await prisma.manufacturer.create({ data: { code: "DIA", name: "다이아", kind: "CONTRACT", ecountWarehouseCode: "W-DIA" } });
+  });
 
   afterAll(async () => {
     if (createdQueueIds.length > 0) {
@@ -281,16 +295,17 @@ describe("m7/order-intake DB integration (AC-01, AC-03, AC-04, AC-10, AC-11, AC-
     expect(bodyQ.status).toBe("NEEDS_BODY_REVIEW");
     expect(bodyQ.linkedCustomerOrderId).toBe(order.id);
 
-    const closedBody = await resolveQueueItem({
+    // ADR-003: 확인과 동시에 주문을 취소한다
+    const closedBody = await resolveOrderChange({
       queueItemId: bodyQ.id,
-      targetStatus: "CHANGE_CONFIRMED",
-      reason: "담당자 확인 완료 — 취소 처리 예정",
+      action: "CANCEL_ORDER",
+      reason: "담당자 확인 완료",
       actor: "scm-staff",
     });
     expect(closedBody.status).toBe("CHANGE_CONFIRMED");
 
-    // AC-04 (part 2): Cancel order, then re-receive same order PDF -> NEEDS_CHANGE_CONFIRM (no new order!)
-    await prisma.customerOrder.update({ where: { id: order.id }, data: { status: "CANCELLED" } });
+    // AC-04 (part 2): re-receive the cancelled order's PDF -> NEEDS_CHANGE_CONFIRM (no new order!)
+    expect((await prisma.customerOrder.findUniqueOrThrow({ where: { id: order.id } })).status).toBe("CANCELLED");
     const reissue = await enqueuePdfIntake({
       fileName: "노블스_발주요청서_재발행.pdf",
       bytes: pdfBytes,
@@ -312,8 +327,7 @@ describe("m7/order-intake DB integration (AC-01, AC-03, AC-04, AC-10, AC-11, AC-
 
   it("AC-11: PDF matching an existing ProductionOrder links to it (DUPLICATE_LINKED) with 0 new CustomerOrders", async () => {
     const pdfBytes = new Uint8Array(await readFile(SAMPLE_PDF_PATH));
-    const mfr = await prisma.manufacturer.findFirst({ where: { active: true } });
-    if (!mfr) return;
+    const mfr = await prisma.manufacturer.findFirstOrThrow({ where: { active: true } });
 
     // Clean any CustomerOrder for this sample first
     const expectedSha = createHash("sha256").update(pdfBytes).digest("hex");

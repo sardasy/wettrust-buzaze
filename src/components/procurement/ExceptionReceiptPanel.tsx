@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertOctagon } from "lucide-react";
 import type { ExceptionReceiptView, PurchaseOrderView } from "./types";
+import { kstDate } from "@/modules/m7/shared/time";
 
 const SOURCE_LABELS: Record<string, { label: string; cls: string }> = {
   MANUAL: { label: "입고확인", cls: "bg-emerald-100 text-emerald-800" },
@@ -27,7 +28,7 @@ export function ExceptionReceiptPanel({
   const [exceptionType, setExceptionType] = useState<
     "PARTIAL_RECEIPT" | "SHORTAGE" | "DEFECT" | "RETURN"
   >("PARTIAL_RECEIPT");
-  const [receiptDate, setReceiptDate] = useState(new Date().toISOString().slice(0, 10));
+  const [receiptDate, setReceiptDate] = useState(kstDate(new Date()));
   const [quantity, setQuantity] = useState("");
   const [reason, setReason] = useState("");
   const [evidenceRef, setEvidenceRef] = useState("");

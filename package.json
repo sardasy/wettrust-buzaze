@@ -17,7 +17,7 @@
     "fixtures:generate": "tsx scripts/generate-nov2026-fixtures.ts",
     "test": "vitest run",
     "test:fitness": "vitest run tests/fitness-nov2026.test.ts",
-    "verify": "npm run typecheck && npm run check:deps && npm run test"
+    "verify": "tsx scripts/require-test-db.ts && npm run typecheck && npm run check:deps && npm run test"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

@@ -11,6 +11,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { Wp09Phase2Workbench } from "./Wp09Phase2Workbench";
+import { kstDate } from "@/modules/m7/shared/time";
 
 interface LotOption {
   id: string;
@@ -140,7 +141,7 @@ export function RecallWorkbench() {
   const [recallType, setRecallType] = useState<"MOCK" | "ACTUAL">("MOCK");
   const [asOfDate, setAsOfDate] = useState("");
   useEffect(() => {
-    setAsOfDate((v) => v || new Date().toISOString().slice(0, 10));
+    setAsOfDate((v) => v || kstDate(new Date()));
   }, []);
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<RecallPreviewView | null>(null);
