@@ -82,14 +82,14 @@ export interface M7LightOverview {
   }[];
 }
 
-export function useM7LightOverview() {
+export function useM7LightOverview(refreshKey = 0) {
   const [data, setData] = useState<M7LightOverview | null>(null);
   useEffect(() => {
     fetch("/api/m7/overview", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => j && setData(j))
       .catch(() => {});
-  }, []);
+  }, [refreshKey]);
   return data;
 }
 
@@ -277,8 +277,8 @@ export function ProductionScheduleView({
   );
 }
 
-export function StockDiffView() {
-  const data = useM7LightOverview();
+export function StockDiffView({ refreshKey = 0 }: { refreshKey?: number }) {
+  const data = useM7LightOverview(refreshKey);
   const issues = data?.issues ?? [];
 
   return (

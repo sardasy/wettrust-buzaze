@@ -404,7 +404,8 @@ export async function GET(
                 releaseDecisions: c.lot.decisions.map((d) => ({
                   id: d.id,
                   status: d.decision,
-                  decidedBy: d.decidedBy,
+                  decidedBy: d.decidedByName || d.decidedBy,
+                  decidedById: d.decidedBy,
                   decidedAt: d.decidedAt.toISOString(),
                 })),
                 shipments: c.lot.shipmentLines.map((sl) => ({

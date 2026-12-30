@@ -11,7 +11,10 @@ export async function GET(request: NextRequest) {
   if (user instanceof Response) return user;
 
   try {
-    const yearMonth = request.nextUrl.searchParams.get("yearMonth") ?? "2026-11";
+    const yearMonth = (request.nextUrl.searchParams.get("yearMonth") ?? "").trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) {
+      return jsonResponse({ error: "귀속월(YYYY-MM)을 먼저 선택해 주세요." }, 400);
+    }
     const preview = request.nextUrl.searchParams.get("preview") === "true";
 
     const built = await buildMonthlyBillingBundlePdf({ yearMonth, preview });

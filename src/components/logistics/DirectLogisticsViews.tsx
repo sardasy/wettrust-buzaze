@@ -427,6 +427,7 @@ export function ShipmentReportPanel() {
   const [loading, setLoading] = useState(false);
   const [diffOnlyByBatch, setDiffOnlyByBatch] = useState<Record<string, boolean>>({});
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
+  const [summaryRefreshKey, setSummaryRefreshKey] = useState(0);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -498,6 +499,7 @@ export function ShipmentReportPanel() {
           : `출하보고 ${j.batch.lines.length}행 등록 완료${j.batch.unmappedCount > 0 ? ` (미매핑 품목 ${j.batch.unmappedCount}건 — 매핑 전 엑셀 변환 차단)` : ""}${Array.isArray(j.warnings) && j.warnings.length > 0 ? ` · [경고] ${j.warnings.join(" / ")}` : ""}.`,
       });
       await load();
+      setSummaryRefreshKey((n) => n + 1);
     } catch (e) {
       setNotice({ type: "err", text: e instanceof Error ? e.message : "업로드 오류" });
     } finally {
@@ -536,6 +538,7 @@ export function ShipmentReportPanel() {
       text: `차단 행 ${j.movedLineCount}건을 보류 배치로 분리했습니다. 남은 PASS ${j.remainingPassCount}건으로 ECOUNT 판매출고 엑셀을 생성할 수 있습니다.`,
     });
     await load();
+    setSummaryRefreshKey((n) => n + 1);
   };
 
   const handleExport = async (batch: ShipmentBatchView) => {
@@ -794,7 +797,7 @@ export function ShipmentReportPanel() {
         </div>
         );
       })}
-      <SalesReconAndSummaryPanel />
+      <SalesReconAndSummaryPanel refreshKey={summaryRefreshKey} />
     </div>
   );
 }
@@ -831,7 +834,7 @@ interface ReconBatchView {
   }[];
 }
 
-export function MonthlyStockReconPanel() {
+export function MonthlyStockReconPanel({ onUploaded }: { onUploaded?: () => void } = {}) {
   useEnsureM7Session();
   const [batches, setBatches] = useState<ReconBatchView[]>([]);
   const [mfrs, setMfrs] = useState<{ code: string; name: string; ecountWarehouseCode: string }[]>([]);
@@ -915,6 +918,7 @@ export function MonthlyStockReconPanel() {
           : `ECOUNT vs ${mfrCode} 월말 재고 대조 완료 — 일치 ${j.batch.matchCount}건 · 차이/미매핑 ${j.batch.diffCount}건`,
       });
       await load();
+      onUploaded?.();
     } catch (e) {
       setNotice({ type: "err", text: e instanceof Error ? e.message : "대조 오류" });
     } finally {

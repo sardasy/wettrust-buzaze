@@ -118,6 +118,23 @@ export async function POST(req: Request) {
     }
 
     const { lot, computed } = loaded;
+    if (computed.targets.length === 0) {
+      const earliestShipment = await prisma.shipmentLine.findFirst({
+        where: { lotId: lot.id, qty: { gt: 0 } },
+        orderBy: { shipDate: "asc" },
+        select: { shipDate: true },
+      });
+      const earliestHint = earliestShipment
+        ? ` 이 LOT의 최초 출하일은 ${earliestShipment.shipDate.toISOString().slice(0, 10)}입니다.`
+        : " 이 LOT에 등록된 출하 내역이 없습니다.";
+      return NextResponse.json(
+        {
+          code: "NO_RECALL_TARGETS",
+          message: `범위 기준일(${scopeAsOfDate}) 기준 출하 대상 거래처가 0곳이어서 실제 회수를 개시할 수 없습니다.${earliestHint}`,
+        },
+        { status: 409 }
+      );
+    }
     const dateTag = initiatedOn.replace(/-/g, "");
     const suffix = createHash("sha256")
       .update(`ACT:${incident.id}:${lot.id}:${idempotencyKey}`)

@@ -1,6 +1,13 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { orderMonth, shipmentState, summarize, visibleEntries, type MonthlyEntry } from "..";
+import {
+  findPotentialLedgerOrderDuplicates,
+  orderMonth,
+  shipmentState,
+  summarize,
+  visibleEntries,
+  type MonthlyEntry,
+} from "..";
 import { validDate, validMonth } from "../workbook";
 
 type Db = Prisma.TransactionClient;
@@ -139,13 +146,22 @@ export async function getMonthlyOrders(month: string | null, filters: URLSearchP
       where: { month }, orderBy: { version: "desc" },
       select: { version: true, closedAt: true, closedBy: true, reopenedAt: true, reopenedBy: true, reopenReason: true, summary: true },
     }) : [];
+    const potentialDuplicates = findPotentialLedgerOrderDuplicates(base);
     return { rows: filtered, summary: summarize(filtered, isFiltered ? null : source?.expectedQty ?? null, month),
       wholeSummary: summarize(base, source?.expectedQty ?? null, month), source, history, closedVersion: closed?.version ?? null,
+      potentialDuplicates,
       options: Object.fromEntries((["region", "customer", "manufacturer"] as const).map((key) =>
         [key, [...new Set(allRows.map((row) => row[key]).filter(Boolean))].sort()])),
       unverifiedCount: filtered.filter((row) => !row.exclusion && row.shipStatus === "UNVERIFIED").length,
       reviewCount: filtered.filter((row) => !row.exclusion && (row.review || row.qty === null || !row.item)).length };
   }, { isolationLevel: "RepeatableRead" });
+}
+
+export async function previewPotentialDuplicates(month: string, previewRows: MonthlyEntry[]) {
+  const existing = inMonth(await entries(prisma), month).filter(
+    (r) => r.id.startsWith("order:") && Boolean(r.orderLineId)
+  );
+  return findPotentialLedgerOrderDuplicates([...existing, ...previewRows]);
 }
 
 const lock = (db: Db) => db.$queryRaw`SELECT pg_advisory_xact_lock(7, 29)::text`;
@@ -224,6 +240,14 @@ export async function applyMonthlyAction(body: {
         const summary = summarize(rows, source?.expectedQty ?? null, month);
         if (!rows.length || summary.unresolvedCount || (source && summary.difference !== 0)) {
           throw new MonthlyError("RECON_REQUIRED", "확인할 행 또는 원본 수량 차이를 먼저 해소하세요.", 409);
+        }
+        const potentialDuplicates = findPotentialLedgerOrderDuplicates(rows);
+        if (potentialDuplicates.length > 0) {
+          throw new MonthlyError(
+            "DUPLICATE_REVIEW_REQUIRED",
+            `기존 접수 주문과 중복 의심 행 ${potentialDuplicates.length}건이 있습니다. 행 관리에서 '기존 주문 연결' 또는 '중복 제외'로 정리한 뒤 월마감하세요.`,
+            409
+          );
         }
         const last = await db.monthlyOrderClose.findFirst({ where: { month }, orderBy: { version: "desc" } });
         const proofs = await evidence(db, rows);

@@ -18,6 +18,12 @@ export class MemoryBomRepository implements BomRepository {
     return this.batches.get(id) ?? null;
   }
   async saveUpload(i: SaveUploadInput) {
+    if (i.replaceRejectedBatchId) {
+      const prev = this.batches.get(i.replaceRejectedBatchId);
+      if (prev?.batch.status === "REJECTED") {
+        this.batches.delete(i.replaceRejectedBatchId);
+      }
+    }
     if ([...this.batches.values()].some((b) => b.batch.fileSha256 === i.batch.fileSha256)) throw new Error("unique fileSha256");
     for (const id of i.discardVersionIds) {
       const version = this.versions.get(id);

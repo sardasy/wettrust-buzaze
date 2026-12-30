@@ -381,7 +381,12 @@ async function evaluateAllVendorsForMonth(
         status = "REQUESTED";
         nextAction = "세금계산서 수령 및 승인번호·파일 확인 필요";
       }
-    } else if (pendingLineCount === 0 && supportingEvidenceCount >= 1 && v.lines.length > 0) {
+    } else if (
+      pendingLineCount === 0 &&
+      supportingEvidenceCount >= 1 &&
+      paidLineCount > 0 &&
+      totalAmount > 0n
+    ) {
       status = "READY";
       nextAction = isPostIssuedReview
         ? "사후 점검 발행 요청 기록 가능"
@@ -390,8 +395,12 @@ async function evaluateAllVendorsForMonth(
       status = "IN_REVIEW";
       const todos: string[] = [];
       if (v.lines.length === 0) todos.push("명세서 업로드");
-      if (pendingLineCount > 0) todos.push(`확인 필요 ${pendingLineCount}줄 처리`);
-      if (supportingEvidenceCount === 0) todos.push("근거 증빙 1개 이상 첨부");
+      else if (pendingLineCount === 0 && (paidLineCount === 0 || totalAmount <= 0n)) {
+        todos.push("무상·청구 제외 품목만 있음 (발행 요청 불필요)");
+      } else {
+        if (pendingLineCount > 0) todos.push(`확인 필요 ${pendingLineCount}줄 처리`);
+        if (supportingEvidenceCount === 0) todos.push("근거 증빙 1개 이상 첨부");
+      }
       nextAction = todos.join(" · ") || "내역 검토 필요";
     }
 
@@ -566,6 +575,13 @@ export async function issueBillingRequests(params: {
         throw new BillingRequestError(
           "UNCONFIRMED_LINES_REMAIN",
           `${ov.vendorName}: 확인하지 않은 줄이 ${ov.pendingLineCount}건 남아 있어 발행을 요청할 수 없습니다 (${ov.pendingReasons.join(", ")}).`,
+          409
+        );
+      }
+      if (ov.paidLineCount === 0 || ov.totalAmount <= 0n) {
+        throw new BillingRequestError(
+          "NO_BILLABLE_LINES",
+          `${ov.vendorName}: 유상 청구 금액이 0원(무상 품목만 존재)이어서 세금계산서 발행 요청을 생성할 수 없습니다.`,
           409
         );
       }
@@ -980,7 +996,9 @@ export async function buildMonthlyBillingBundlePdf(params: {
   preview?: boolean;
 }): Promise<BuiltBundlePdf> {
   const overviews = await listVendorBillingOverviews(params.yearMonth);
-  const billableVendors = overviews.filter((v) => v.paidLineCount > 0 || v.latestRequest !== null);
+  const billableVendors = overviews.filter(
+    (v) => v.pendingLineCount > 0 || v.paidLineCount > 0 || v.latestRequest !== null
+  );
 
   if (billableVendors.length === 0) {
     throw new BillingRequestError(
@@ -990,13 +1008,20 @@ export async function buildMonthlyBillingBundlePdf(params: {
     );
   }
 
+  const STATUS_KO: Record<LiveVendorBillingStatus, string> = {
+    IN_REVIEW: "대조 중",
+    READY: "요청 가능",
+    REQUESTED: "요청함",
+    CHANGED_AFTER_REQUEST: "요청 후 변경",
+    INVOICE_VERIFIED: "계산서 확인됨",
+  };
   const incompleteVendors = billableVendors.filter((v) => v.status !== "INVOICE_VERIFIED");
   const isPreview = Boolean(params.preview);
 
   if (!isPreview && incompleteVendors.length > 0) {
     throw new BillingRequestError(
       "BUNDLE_INCOMPLETE",
-      `모든 업체가 '계산서 확인됨' 상태여야 최종 증빙 묶음 PDF를 생성할 수 있습니다 (미완료 ${incompleteVendors.length}곳: ${incompleteVendors.map((v) => v.vendorName).join(", ")}).`,
+      `모든 업체가 '계산서 확인됨' 상태여야 최종 증빙 묶음 PDF를 생성할 수 있습니다 (미완료 ${incompleteVendors.length}곳: ${incompleteVendors.map((v) => `${v.vendorName}(${STATUS_KO[v.status]})`).join(", ")}).`,
       409
     );
   }
@@ -1039,7 +1064,7 @@ export async function buildMonthlyBillingBundlePdf(params: {
 
   const incompleteReason =
     incompleteVendors.length > 0
-      ? `Unverified vendors (${incompleteVendors.length}): ${incompleteVendors.map((v) => v.vendorId).join(", ")}`
+      ? `Unverified/Omitted vendors (${incompleteVendors.length}): ${incompleteVendors.map((v) => `${v.vendorId}[${v.status}]`).join(", ")}`
       : null;
 
   return mergeEvidenceBundlePdfs({

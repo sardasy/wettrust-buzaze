@@ -12,6 +12,9 @@ const vendorSchema = z.object({
   businessRegNo: z.string().min(10, "사업자등록번호를 입력해 주세요."),
   aliases: z.array(z.string()).optional(),
   taxType: z.enum(["TAXABLE", "ZERO_RATED", "EXEMPT"]).optional(),
+  billingBasis: z
+    .enum(["DELIVERY", "USAGE", "REBILL", "PASS_THROUGH", "GOODS"])
+    .optional(),
   bankName: z.string().optional().nullable(),
   accountNo: z.string().optional().nullable(),
   accountHolder: z.string().optional().nullable(),

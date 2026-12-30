@@ -32,7 +32,7 @@ export function ConfirmationReplyPanel({
   onChanged,
   onNotify,
 }: {
-  yearMonth: string;
+  yearMonth: string | null;
   vendors: ProcurementVendor[];
   orders: PurchaseOrderView[];
   confirmations: ConfirmationView[];
@@ -41,7 +41,7 @@ export function ConfirmationReplyPanel({
 }) {
   const [selectedVendorId, setSelectedVendorId] = useState("");
   const [activeReplyConf, setActiveReplyConf] = useState<ConfirmationView | null>(null);
-  const [replyDate, setReplyDate] = useState(`${yearMonth}-28`);
+  const [replyDate, setReplyDate] = useState(yearMonth ? `${yearMonth}-28` : "");
   const [replyRows, setReplyRows] = useState<ReplyDraftRow[]>([]);
   const [latestWarnings, setLatestWarnings] = useState<ConfirmationReplyWarningView[]>([]);
   const [busy, setBusy] = useState(false);

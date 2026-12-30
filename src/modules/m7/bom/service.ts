@@ -42,7 +42,7 @@ export class BomService {
   async upload(input: { file: Uint8Array; fileName: string; uploadedBy: string; immediately?: boolean }) {
     const sha = sha256(input.file);
     const existing = await this.d.repo.findBatchBySha(sha);
-    if (existing) {
+    if (existing && existing.status !== "REJECTED") {
       const b = await this.d.repo.getBatch(existing.id);
       return { batchId: existing.id, reused: true, status: existing.status, createdVersionIds: b?.versionIds ?? [], appliedVersionIds: [] as string[], issueCount: b?.issues.length ?? 0, plans: [] as VersionPlan[], summary: null };
     }
@@ -86,11 +86,16 @@ export class BomService {
     const status: UploadStatus = failedImmediateUpload || v.fileRejected || newVersions.length + plans.filter((p) => p.action === "SKIP_SAME").length === 0
       ? "REJECTED"
       : plans.every((p) => p.action !== "BLOCKED") ? "VALIDATED" : "PARTIAL";
+    if (existing && existing.status === "REJECTED" && status === "REJECTED") {
+      const b = await this.d.repo.getBatch(existing.id);
+      return { batchId: existing.id, reused: true, status: existing.status, createdVersionIds: b?.versionIds ?? [], appliedVersionIds: [] as string[], issueCount: b?.issues.length ?? 0, plans: [] as VersionPlan[], summary: null };
+    }
     const blobKey = `bom-uploads/${sha}.xlsx`;
     await this.d.files.put(blobKey, input.file);
     const issues: Issue[] = [...v.fileIssues, ...v.fgs.flatMap((f) => f.issues), ...plans.flatMap((p) => p.issues)];
     const applications = input.immediately ? newVersions.map((version) => this.application(version, input.uploadedBy, now, "BOM 업로드 즉시 적용")) : [];
     await this.d.repo.saveUpload({
+      replaceRejectedBatchId: existing?.status === "REJECTED" ? existing.id : undefined,
       batch: {
         id: batchId, fileName: input.fileName, fileSha256: sha, fileBlobKey: blobKey,
         templateVersion: String(sheets["작성규칙"] ? "v2" : "unknown"), status,

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireM7User, toM7Response } from "@/modules/m7/planning-app/infra/runtime";
 import { summarize, visibleEntries } from "@/modules/m7/monthly-orders";
 import { previewLedger } from "@/modules/m7/monthly-orders/workbook";
-import { applyMonthlyAction, getMonthlyOrders, importMonthlyLedger, monthlyCandidates, MonthlyError, parseMonth } from "@/modules/m7/monthly-orders/infra/service";
+import { applyMonthlyAction, getMonthlyOrders, importMonthlyLedger, monthlyCandidates, MonthlyError, parseMonth, previewPotentialDuplicates } from "@/modules/m7/monthly-orders/infra/service";
 import { writeWorkbook } from "@/modules/m7/excel-io";
 
 const command = z.object({
@@ -73,7 +73,8 @@ export async function POST(req: Request) {
         return Response.json(await importMonthlyLedger(month, file.name, preview, actor));
       }
       const visible = preview.rows.flatMap((row) => visibleEntries(row, month).map((entry) => ({ ...row, ...entry })));
-      return Response.json({ ...preview, summary: summarize(visible, preview.expectedQty, month) });
+      const potentialDuplicates = await previewPotentialDuplicates(month, visible);
+      return Response.json({ ...preview, summary: summarize(visible, preview.expectedQty, month), potentialDuplicates });
     }
     const parsed = command.safeParse(await req.json().catch(() => null));
     if (!parsed.success) throw new MonthlyError("INVALID_ACTION", "작업 종류와 처리 사유를 확인하세요.");

@@ -89,7 +89,7 @@ export function AllocationLedgerPanel({
   onChanged,
   onNotify,
 }: {
-  yearMonth: string;
+  yearMonth: string | null;
   allocations: AllocationItemView[];
   orders: PurchaseOrderView[];
   onChanged: () => Promise<void>;
@@ -140,6 +140,10 @@ export function AllocationLedgerPanel({
 
   async function handleUploadStatement(file: File | undefined) {
     if (!file) return;
+    if (!yearMonth) {
+      onNotify({ type: "err", text: "먼저 상단에서 마감 회차를 추가·선택해 주세요." });
+      return;
+    }
     setBusy(true);
     try {
       const fd = new FormData();
@@ -172,6 +176,10 @@ export function AllocationLedgerPanel({
   }
 
   async function handleRerunAllocation() {
+    if (!yearMonth) {
+      onNotify({ type: "err", text: "먼저 상단에서 마감 회차를 추가·선택해 주세요." });
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/allocations", {
@@ -266,6 +274,10 @@ export function AllocationLedgerPanel({
 
   async function handleWritebackExcel(file: File | undefined) {
     if (!file) return;
+    if (!yearMonth) {
+      onNotify({ type: "err", text: "먼저 상단에서 마감 회차를 추가·선택해 주세요." });
+      return;
+    }
     setBusy(true);
     try {
       const fd = new FormData();
@@ -314,14 +326,24 @@ export function AllocationLedgerPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
+          <label
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${
+              !yearMonth || busy
+                ? "cursor-not-allowed bg-indigo-400 opacity-60"
+                : "cursor-pointer bg-indigo-600 hover:bg-indigo-700"
+            }`}
+          >
             <Upload className="h-3.5 w-3.5" />
-            <span>{yearMonth} 명세서 엑셀 업로드 & 자동배분</span>
+            <span>
+              {yearMonth
+                ? `${yearMonth} 명세서 엑셀 업로드 & 자동배분`
+                : "회차 선택 후 명세서 업로드"}
+            </span>
             <input
               type="file"
               accept=".xlsx"
               className="hidden"
-              disabled={busy}
+              disabled={busy || !yearMonth}
               onChange={(e) => {
                 handleUploadStatement(e.target.files?.[0]);
                 e.target.value = "";
@@ -331,7 +353,7 @@ export function AllocationLedgerPanel({
 
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !yearMonth}
             onClick={handleRerunAllocation}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
@@ -339,14 +361,20 @@ export function AllocationLedgerPanel({
             배분 재실행
           </button>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
+          <label
+            className={`inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 ${
+              !yearMonth || busy || allocations.length === 0
+                ? "cursor-not-allowed opacity-60"
+                : "cursor-pointer hover:bg-emerald-100"
+            }`}
+          >
             <Download className="h-3.5 w-3.5" />
             <span>원천 발주엑셀 마감태그 역기입 (.xlsx)</span>
             <input
               type="file"
               accept=".xlsx"
               className="hidden"
-              disabled={busy || allocations.length === 0}
+              disabled={busy || !yearMonth || allocations.length === 0}
               onChange={(e) => {
                 handleWritebackExcel(e.target.files?.[0]);
                 e.target.value = "";
@@ -355,6 +383,12 @@ export function AllocationLedgerPanel({
           </label>
         </div>
       </div>
+
+      {!yearMonth && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
+          선택된 마감 회차가 없습니다. 먼저 상단에서 마감 회차를 추가·선택한 뒤 명세서를 업로드해 주세요.
+        </div>
+      )}
 
       {/* Filter & Summary Pills */}
       {removedLinesNotice.length > 0 && (
@@ -432,7 +466,9 @@ export function AllocationLedgerPanel({
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
-                  {yearMonth}월 배분 기록이 없습니다. 상단에서 명세서 엑셀(예: 11월_부자재_리스트.xlsx)을 업로드해 주세요.
+                  {yearMonth
+                    ? `${yearMonth}월 배분 기록이 없습니다. 상단에서 명세서 엑셀(예: 11월_부자재_리스트.xlsx)을 업로드해 주세요.`
+                    : "먼저 상단에서 마감 회차를 추가·선택해 주세요."}
                 </td>
               </tr>
             ) : (

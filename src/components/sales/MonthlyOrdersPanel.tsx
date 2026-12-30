@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import type { MonthlyEntry, summarize } from "@/modules/m7/monthly-orders";
+import type { MonthlyEntry, PotentialDuplicatePair, summarize } from "@/modules/m7/monthly-orders";
 
 type Summary = ReturnType<typeof summarize>;
 type Proof = { id: string; date: string; qty: string; unit: string; lot: string | null; file: string; recon: string[]; confirmed: boolean };
 type Row = MonthlyEntry & { shipStatus: string; proofs: Proof[] };
 type View = {
   rows: Row[]; summary: Summary; wholeSummary: Summary; closedVersion: number | null;
+  potentialDuplicates?: PotentialDuplicatePair[];
   options: Record<string, string[]>; unverifiedCount: number; reviewCount: number;
   history: { version: number; closedAt: string; closedBy: string; reopenedAt: string | null; reopenReason: string | null }[];
 };
-type Preview = { rows: MonthlyEntry[]; summary: Summary; errors: string[]; previewToken: string };
+type Preview = { rows: MonthlyEntry[]; summary: Summary; errors: string[]; previewToken: string; potentialDuplicates?: PotentialDuplicatePair[] };
 type Candidates = {
   shipments: (Pick<Proof, "id" | "date" | "qty" | "unit" | "lot" | "file"> & { orderNo: string | null })[];
   orders: { id: string; orderNo: string; item: string; qty: number }[];
@@ -100,6 +101,11 @@ export function MonthlyOrdersPanel() {
     {data && <>
       <Totals summary={data.summary} />
       <p className="text-sm text-slate-700">출고 미확인 {data.unverifiedCount}행 · 확인 필요 {data.reviewCount}행</p>
+      {!!data.potentialDuplicates?.length && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <strong>이중 집계 의심 {data.potentialDuplicates.length}건:</strong> 기존 접수 주문과 같은 업체·품목의 수주대장 행이 함께 정상 집계되어 있습니다. 행 관리에서 <strong>기존 주문 연결</strong> 또는 <strong>중복 제외</strong>로 정리해야 월마감이 가능합니다.
+        </div>
+      )}
       {month && <MonthClose month={month} data={data} refresh={refresh} />}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
@@ -165,6 +171,12 @@ function LedgerImport({ month, refresh }: { month: string; refresh: () => void }
       <button className={button} disabled={!file || busy} onClick={() => void send(false)}>미리보기</button>
       {preview && <>
         <Totals summary={preview.summary} />
+        {!!preview.potentialDuplicates?.length && (
+          <div role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+            <strong>기존 주문 중복 의심 {preview.potentialDuplicates.length}건:</strong>{" "}
+            {preview.potentialDuplicates.map((d) => `${d.customer} / ${d.item} (${d.orderNo ?? d.orderRowId})`).join(", ")} — 반영 후 행 관리에서 기존 주문 연결 또는 중복 제외가 필요합니다.
+          </div>
+        )}
         {preview.errors.map((error) => <p key={error} role="alert" className="text-red-700">{error}</p>)}
         <ul className="max-h-48 overflow-y-auto text-xs text-slate-700">
           {preview.rows.map((row) => <li key={row.id}>{row.sourceRef} · {row.customer} · {row.manufacturer} · {row.item} · {number(row.qty)} {row.unit} · {labels[row.exclusion ?? "INCLUDED"]} {row.review}</li>)}

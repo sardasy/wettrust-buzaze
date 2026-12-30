@@ -91,12 +91,19 @@ const EVIDENCE_KIND_OPTIONS = [
   { value: "OTHER", label: "기타" },
 ] as const;
 
+function lastDayOfYearMonth(ym: string | null): string {
+  if (!ym || !/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return "";
+  const [y, m] = ym.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${ym}-${String(lastDay).padStart(2, "0")}`;
+}
+
 export function BillingRequestPanel({
   yearMonth,
   periodLocked,
   onChanged,
 }: {
-  yearMonth: string;
+  yearMonth: string | null;
   periodLocked: boolean;
   onChanged?: () => void;
 }) {
@@ -125,6 +132,11 @@ export function BillingRequestPanel({
   } | null>(null);
 
   const load = useCallback(async () => {
+    if (!yearMonth) {
+      setRows([]);
+      setEvidences([]);
+      return;
+    }
     const res = await fetch(
       `/api/billing-requests?yearMonth=${encodeURIComponent(yearMonth)}`,
       { cache: "no-store" }
@@ -150,10 +162,17 @@ export function BillingRequestPanel({
         r.supportingEvidenceCount >= 1)
   );
   const allVerified =
-    rows.length > 0 && rows.every((r) => r.status === "INVOICE_VERIFIED" || r.paidLineCount === 0);
+    Boolean(yearMonth) &&
+    rows.length > 0 &&
+    rows.some((r) => r.paidLineCount > 0 || r.latestRequest !== null) &&
+    rows.every(
+      (r) =>
+        r.status === "INVOICE_VERIFIED" ||
+        (r.pendingLineCount === 0 && r.paidLineCount === 0 && r.latestRequest === null)
+    );
 
   const handleUploadEvidence = async (vendorId: string, file: File | undefined) => {
-    if (!file) return;
+    if (!file || !yearMonth) return;
     setBusy(true);
     setInlineNotice(null);
     try {
@@ -173,6 +192,46 @@ export function BillingRequestPanel({
         type: "ok",
         text: `증빙 첨부 완료 (${file.name}, ${data.evidence?.pageCount ?? 1}쪽)`,
       });
+      await load();
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeEvidenceKind = async (evidenceId: string, kind: string) => {
+    setBusy(true);
+    setInlineNotice(null);
+    try {
+      const res = await fetch(`/api/evidence/${evidenceId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setInlineNotice({ type: "err", text: data.error || "증빙 종류 변경 실패" });
+        return;
+      }
+      setInlineNotice({ type: "ok", text: "증빙 종류를 변경했습니다." });
+      await load();
+      onChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteEvidence = async (evidenceId: string, fileName: string) => {
+    setBusy(true);
+    setInlineNotice(null);
+    try {
+      const res = await fetch(`/api/evidence/${evidenceId}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setInlineNotice({ type: "err", text: data.error || "증빙 삭제 실패" });
+        return;
+      }
+      setInlineNotice({ type: "ok", text: `증빙(${fileName})을 삭제했습니다. 필요 시 다시 업로드할 수 있습니다.` });
       await load();
       onChanged?.();
     } finally {
@@ -253,7 +312,9 @@ export function BillingRequestPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              {yearMonth} 부자재 세금계산서 발행 요청 · 계산서 확인 · 증빙 묶음
+              {yearMonth
+                ? `${yearMonth} 부자재 세금계산서 발행 요청 · 계산서 확인 · 증빙 묶음`
+                : "부자재 세금계산서 발행 요청 · 계산서 확인 · 증빙 묶음 (회차 미선택)"}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500">
               확인 필요 0줄 · 근거 증빙 1개 이상인 업체를 일괄 선택해 발행을 요청하고, 수령한 계산서를 확인한 뒤 증빙 PDF 한 묶음을 생성합니다.
@@ -281,14 +342,16 @@ export function BillingRequestPanel({
             >
               선택 업체 요청
             </button>
-            <a
-              href={`/api/billing-requests/bundle-pdf?yearMonth=${encodeURIComponent(yearMonth)}&preview=true`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              증빙 묶음 미리보기 PDF
-            </a>
-            {allVerified && (
+            {yearMonth && (
+              <a
+                href={`/api/billing-requests/bundle-pdf?yearMonth=${encodeURIComponent(yearMonth)}&preview=true`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                증빙 묶음 미리보기 PDF
+              </a>
+            )}
+            {yearMonth && allVerified && (
               <a
                 href={`/api/billing-requests/bundle-pdf?yearMonth=${encodeURIComponent(yearMonth)}`}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
@@ -336,7 +399,9 @@ export function BillingRequestPanel({
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
-                  {yearMonth}에 업로드된 거래명세서 내역이 없습니다. 배분 원장 탭에서 거래명세서 엑셀을 먼저 업로드하세요.
+                  {yearMonth
+                    ? `${yearMonth}에 업로드된 거래명세서 내역이 없습니다. 배분 원장 탭에서 거래명세서 엑셀을 먼저 업로드하세요.`
+                    : "선택된 마감 회차가 없습니다. 먼저 상단에서 마감 회차를 추가·선택해 주세요."}
                 </td>
               </tr>
             ) : (
@@ -467,16 +532,48 @@ export function BillingRequestPanel({
                               <span className="text-slate-400">없음</span>
                             ) : (
                               vendorEvs.map((ev) => (
-                                <a
+                                <span
                                   key={ev.id}
-                                  href={`/api/evidence/${ev.id}/download`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-indigo-700 hover:bg-indigo-50"
+                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-medium text-indigo-700"
                                 >
-                                  <FilePlus2 className="h-3 w-3" />
-                                  [{ev.kind}] {ev.originalFileName} ({ev.pageCount}쪽)
-                                </a>
+                                  <a
+                                    href={`/api/evidence/${ev.id}/download`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 hover:underline"
+                                  >
+                                    <FilePlus2 className="h-3 w-3" />
+                                    {ev.originalFileName} ({ev.pageCount}쪽)
+                                  </a>
+                                  <select
+                                    aria-label={`${ev.originalFileName} 증빙 종류`}
+                                    value={ev.kind}
+                                    disabled={busy || periodLocked}
+                                    onChange={(e) =>
+                                      void handleChangeEvidenceKind(ev.id, e.target.value)
+                                    }
+                                    className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] text-slate-700"
+                                  >
+                                    {EVIDENCE_KIND_OPTIONS.map((opt) => (
+                                      <option key={opt.value} value={opt.value}>
+                                        {opt.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {!periodLocked && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void handleDeleteEvidence(ev.id, ev.originalFileName)
+                                      }
+                                      className="rounded px-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                                      title="증빙 삭제"
+                                    >
+                                      삭제
+                                    </button>
+                                  )}
+                                </span>
                               ))
                             )}
                           </div>
@@ -523,7 +620,7 @@ export function BillingRequestPanel({
                                           requestId: r.latestRequest!.id,
                                           approvalNo: "",
                                           originalApprovalNo: "",
-                                          issueDate: `${yearMonth}-30`,
+                                          issueDate: lastDayOfYearMonth(yearMonth),
                                           supplyAmount: String(Math.round(r.latestRequest!.supplyAmount)),
                                           vatAmount: String(Math.round(r.latestRequest!.vatAmount)),
                                           supplierBizNo: r.businessRegNo,

@@ -13,7 +13,7 @@ import {
 import type { NavKey } from "../layout/WettrustAppShell";
 
 interface Props {
-  yearMonth: string;
+  yearMonth: string | null;
   matchedVendors: number;
   totalVendors: number;
   totalHometax: number;
@@ -53,7 +53,7 @@ export function ExecutiveDashboardView(props: Props) {
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">
-              {props.yearMonth} 매입 마감 (VAT포함)
+              {props.yearMonth ? `${props.yearMonth} 매입 마감 (VAT포함)` : "매입 마감 (회차 미선택)"}
             </span>
             <FileSpreadsheet className="h-4 w-4 text-indigo-600" />
           </div>

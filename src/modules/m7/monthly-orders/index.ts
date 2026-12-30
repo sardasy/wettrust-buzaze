@@ -69,3 +69,56 @@ export function summarize(rows: MonthlyEntry[], expectedQty: number | null, mont
       ? sourceRows.reduce((total, row) => total + (row.qty ?? 0), 0) - expectedQty : null,
   };
 }
+
+export interface PotentialDuplicatePair {
+  ledgerRowId: string;
+  orderRowId: string;
+  customer: string;
+  item: string;
+  ledgerQty: number | null;
+  ledgerUnit: string;
+  orderQty: number | null;
+  orderUnit: string;
+  orderNo: string | null;
+  sourceRef: string | null;
+}
+
+const normCustomer = (value: string) =>
+  value.replace(/주식회사|[㈜]|\(주\)|\s+/g, "").toLowerCase();
+
+/**
+ * 동일 집계월에서 미연결 수주대장 행(ledger:*)과 시스템 접수 주문 행(order:*)이
+ * 같은 (업체, 품목)으로 동시에 정상 집계되는 이중 집계 후보를 탐지한다.
+ */
+export function findPotentialLedgerOrderDuplicates(
+  rows: MonthlyEntry[]
+): PotentialDuplicatePair[] {
+  const active = rows.filter(
+    (r) => !r.exclusion && !r.cancelled && r.qty !== 0 && Boolean(r.item)
+  );
+  const ledgerRows = active.filter((r) => Boolean(r.sourceRef) && !r.orderLineId);
+  const orderRows = active.filter(
+    (r) => r.id.startsWith("order:") && Boolean(r.orderLineId)
+  );
+  const pairs: PotentialDuplicatePair[] = [];
+  for (const l of ledgerRows) {
+    const lCust = normCustomer(l.customer);
+    for (const o of orderRows) {
+      if (o.item === l.item && normCustomer(o.customer) === lCust) {
+        pairs.push({
+          ledgerRowId: l.id,
+          orderRowId: o.id,
+          customer: l.customer,
+          item: l.item,
+          ledgerQty: l.qty,
+          ledgerUnit: l.unit,
+          orderQty: o.qty,
+          orderUnit: o.unit,
+          orderNo: o.orderNo,
+          sourceRef: l.sourceRef,
+        });
+      }
+    }
+  }
+  return pairs;
+}

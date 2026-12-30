@@ -63,7 +63,7 @@ interface ReconBatch {
   lines: ReconLine[];
 }
 
-export function SalesReconAndSummaryPanel() {
+export function SalesReconAndSummaryPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const [byCustomer, setByCustomer] = useState<CustomerAgg[]>([]);
   const [byLot, setByLot] = useState<LotAgg[]>([]);
   const [returnsNote, setReturnsNote] = useState("반품 미반영(수기 대장 참조)");
@@ -97,7 +97,7 @@ export function SalesReconAndSummaryPanel() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const handleUploadRecon = async (file: File | undefined) => {
     if (!file) return;

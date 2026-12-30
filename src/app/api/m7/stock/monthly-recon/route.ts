@@ -270,6 +270,25 @@ export async function POST(req: Request) {
       include: { lines: { orderBy: { itemCode: "asc" } } },
     });
 
+    // 월말 재고 차이 행을 재고 대조 · 차이 알림(ReconciliationIssue: MONTHLY_RETURN_DIFF)에도 자동 기록
+    const diffLines = recon.lines.filter((l) => l.status !== "MATCH");
+    if (diffLines.length > 0) {
+      await prisma.reconciliationIssue.createMany({
+        data: diffLines.map((l) => ({
+          kind: "MONTHLY_RETURN_DIFF",
+          materialItemId: l.itemCode,
+          manufacturerId: mfr.id,
+          warehouseCode: mfr.ecountWarehouseCode,
+          expectedQty: String(l.ecountQty),
+          actualQty: String(l.mfrQty),
+          diffQty: String(l.diffQty),
+          refType: "MONTHLY_STOCK_RECON",
+          refId: created.id,
+          status: "OPEN",
+        })),
+      });
+    }
+
     return NextResponse.json(
       {
         duplicate: false,

@@ -216,6 +216,28 @@ export function Wp09Phase2Workbench() {
   const [rcptQty, setRcptQty] = useState("");
   const [rcptWarehouse, setRcptWarehouse] = useState("세종 창고 (W-SJ)");
   const [rcptEvidence, setRcptEvidence] = useState("");
+  const [rcptOverReason, setRcptOverReason] = useState("");
+  const [rcptOverPrompt, setRcptOverPrompt] = useState<string | null>(null);
+
+  // Customer target confirmation form (이슈 3)
+  const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
+  const [custTargetQty, setCustTargetQty] = useState("");
+  const [custProgressStatus, setCustProgressStatus] = useState("RECOVERING");
+  const [custUnrecoveredReason, setCustUnrecoveredReason] = useState("");
+  const [custNote, setCustNote] = useState("");
+  const [custActionError, setCustActionError] = useState<string | null>(null);
+
+  // Scope change form (이슈 3)
+  const [scopeChangeType, setScopeChangeType] = useState<"ADD_SHIPMENT" | "EXCLUDE_TARGET">("ADD_SHIPMENT");
+  const [scopeAsOfDate, setScopeAsOfDate] = useState("");
+  const [scopeExcludeCustomerId, setScopeExcludeCustomerId] = useState("");
+  const [scopeReason, setScopeReason] = useState("");
+  const [scopeActionError, setScopeActionError] = useState<string | null>(null);
+
+  // Recall close form (이슈 3)
+  const [closeReason, setCloseReason] = useState("");
+  const [closeDisposition, setCloseDisposition] = useState("");
+  const [closeActionError, setCloseActionError] = useState<string | null>(null);
 
   // MFDS review & submission forms
   const [mfdsDet, setMfdsDet] = useState("NEEDS_REVIEW");
@@ -362,14 +384,20 @@ export function Wp09Phase2Workbench() {
           qty: Number(rcptQty),
           warehouseName: rcptWarehouse,
           evidenceRef: rcptEvidence || undefined,
+          ...(rcptOverReason.trim() ? { overReceiptReason: rcptOverReason.trim() } : {}),
         }),
       });
       const json = (await res.json()) as {
+        code?: string;
         message?: string;
         duplicate?: boolean;
         receipt?: { isException?: boolean; exceptionReason?: string };
       };
       if (!res.ok) {
+        if (res.status === 409 && json.code === "OVER_RECEIPT_QTY") {
+          setRcptOverPrompt(json.message ?? "기준 수량을 초과했습니다. 초과 사유를 입력해 예외 입고로 기록하세요.");
+          return;
+        }
         setNotice({ ok: false, text: json.message ?? "회수 입고 기록 실패" });
         return;
       }
@@ -381,6 +409,8 @@ export function Wp09Phase2Workbench() {
       );
       setRcptQty("");
       setRcptEvidence("");
+      setRcptOverReason("");
+      setRcptOverPrompt(null);
       setNotice({
         ok: true,
         text: json.duplicate
@@ -389,6 +419,102 @@ export function Wp09Phase2Workbench() {
             ? `입고 기록 완료 (예외 수량 분리: ${json.receipt.exceptionReason})`
             : "분할 회수 입고가 정상 기록되었습니다.",
       });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitCustomerTargetConfirm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCase || !editingCustomerId) return;
+    setBusy(true);
+    setCustActionError(null);
+    try {
+      const parsedQty = custTargetQty.trim() === "" ? null : Number(custTargetQty);
+      const res = await fetch(
+        `/api/m7/actual-recalls/${selectedCase.id}/customers/${editingCustomerId}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            eventType: parsedQty !== null ? "HOLDING_CONFIRMED" : "CONTACT_ATTEMPT",
+            confirmedTargetQty: parsedQty,
+            progressStatus: custProgressStatus,
+            unrecoveredReason: custUnrecoveredReason.trim() || null,
+            note: custNote.trim(),
+          }),
+        }
+      );
+      const json = (await res.json().catch(() => ({}))) as { message?: string };
+      if (!res.ok) {
+        setCustActionError(json.message ?? "고객 대상량 확정 실패");
+        return;
+      }
+      setEditingCustomerId(null);
+      setCustTargetQty("");
+      setCustUnrecoveredReason("");
+      setCustNote("");
+      setNotice({ ok: true, text: "거래처 대상량 및 회수 진행 기록이 저장되었습니다." });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitScopeChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCase) return;
+    setBusy(true);
+    setScopeActionError(null);
+    try {
+      const res = await fetch(`/api/m7/actual-recalls/${selectedCase.id}/scope-changes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          changeType: scopeChangeType,
+          ...(scopeChangeType === "ADD_SHIPMENT"
+            ? { newScopeAsOfDate: scopeAsOfDate || kstDate(new Date()) }
+            : { excludeCustomerTargetId: scopeExcludeCustomerId }),
+          reason: scopeReason.trim(),
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { message?: string };
+      if (!res.ok) {
+        setScopeActionError(json.message ?? "회수 범위 변경 실패");
+        return;
+      }
+      setScopeReason("");
+      setScopeExcludeCustomerId("");
+      setNotice({ ok: true, text: "실제 회수 범위 변경이 반영되었습니다." });
+      await loadAll();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitCloseRecallCase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCase) return;
+    setBusy(true);
+    setCloseActionError(null);
+    try {
+      const res = await fetch(`/api/m7/actual-recalls/${selectedCase.id}/close`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          closureReason: closeReason.trim(),
+          unrecoveredDisposition: closeDisposition.trim() || null,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { message?: string };
+      if (!res.ok) {
+        setCloseActionError(json.message ?? "실제 회수 종결 실패");
+        return;
+      }
+      setCloseReason("");
+      setCloseDisposition("");
+      setNotice({ ok: true, text: `실제 회수(${selectedCase.recallNo})가 종결되었습니다.` });
       await loadAll();
     } finally {
       setBusy(false);
@@ -747,6 +873,7 @@ export function Wp09Phase2Workbench() {
                       <th className="px-2 py-1.5 text-right">유효 입고</th>
                       <th className="px-2 py-1.5 text-right">미회수</th>
                       <th className="px-2 py-1.5">진행 상태</th>
+                      <th className="px-2 py-1.5 text-right">대상량 확정</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -789,60 +916,263 @@ export function Wp09Phase2Workbench() {
                         <td className="px-2 py-1.5 text-[11px]">
                           {PROGRESS_LABEL[cu.progressStatus] ?? cu.progressStatus}
                         </td>
+                        <td className="px-2 py-1.5 text-right">
+                          <button
+                            type="button"
+                            disabled={busy || selectedCase.status === "CLOSED"}
+                            onClick={() => {
+                              setEditingCustomerId(cu.id);
+                              setCustTargetQty(
+                                cu.confirmedTargetQty !== null
+                                  ? String(cu.confirmedTargetQty)
+                                  : String(cu.shippedQty)
+                              );
+                              setCustProgressStatus(cu.progressStatus || "RECOVERING");
+                              setCustUnrecoveredReason("");
+                              setCustNote("");
+                              setCustActionError(null);
+                            }}
+                            className="rounded border border-indigo-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-40"
+                          >
+                            대상량 확정
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
 
-              <form onSubmit={submitSplitReceipt} className="grid gap-2 rounded border border-slate-200 bg-slate-50 p-2 md:grid-cols-6">
-                <select
-                  value={rcptCustomerId}
-                  onChange={(e) => setRcptCustomerId(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+              {editingCustomerId && selectedCase.status !== "CLOSED" && (
+                <form
+                  onSubmit={submitCustomerTargetConfirm}
+                  className="space-y-2 rounded border border-indigo-200 bg-indigo-50/60 p-2.5 text-xs"
                 >
-                  <option value="">고객 선택</option>
-                  {selectedCase.customers.map((cu) => (
-                    <option key={cu.id} value={cu.id}>
-                      {cu.customerName} ({cu.unit})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  value={rcptDate}
-                  onChange={(e) => setRcptDate(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="number"
-                  placeholder="입고 수량"
-                  value={rcptQty}
-                  onChange={(e) => setRcptQty(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="입고처"
-                  value={rcptWarehouse}
-                  onChange={(e) => setRcptWarehouse(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <input
-                  type="text"
-                  placeholder="인수 증빙"
-                  value={rcptEvidence}
-                  onChange={(e) => setRcptEvidence(e.target.value)}
-                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  분할 입고 기록
-                </button>
+                  <div className="font-bold text-indigo-900">
+                    거래처 대상량 확정 및 진행 기록
+                  </div>
+                  <div className="grid gap-2 md:grid-cols-4">
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      placeholder="확정 대상량"
+                      value={custTargetQty}
+                      onChange={(e) => setCustTargetQty(e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <select
+                      value={custProgressStatus}
+                      onChange={(e) => setCustProgressStatus(e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="CONTACTING">연락·확인 중</option>
+                      <option value="RECOVERING">회수 진행</option>
+                      <option value="COMPLETED">처리 완료</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="미회수 사유 (선택)"
+                      value={custUnrecoveredReason}
+                      onChange={(e) => setCustUnrecoveredReason(e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <input
+                      type="text"
+                      required
+                      placeholder="확인 근거 / 메모 *"
+                      value={custNote}
+                      onChange={(e) => setCustNote(e.target.value)}
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      확정 저장
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCustomerId(null)}
+                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-600"
+                    >
+                      취소
+                    </button>
+                  </div>
+                  {custActionError && (
+                    <p className="text-xs font-medium text-rose-700">{custActionError}</p>
+                  )}
+                </form>
+              )}
+
+              <form onSubmit={submitSplitReceipt} className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2">
+                <div className="grid gap-2 md:grid-cols-6">
+                  <select
+                    value={rcptCustomerId}
+                    onChange={(e) => setRcptCustomerId(e.target.value)}
+                    disabled={selectedCase.status === "CLOSED"}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    <option value="">고객 선택</option>
+                    {selectedCase.customers.map((cu) => (
+                      <option key={cu.id} value={cu.id}>
+                        {cu.customerName} ({cu.unit})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={rcptDate}
+                    onChange={(e) => setRcptDate(e.target.value)}
+                    disabled={selectedCase.status === "CLOSED"}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="number"
+                    placeholder="입고 수량"
+                    value={rcptQty}
+                    onChange={(e) => setRcptQty(e.target.value)}
+                    disabled={selectedCase.status === "CLOSED"}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="입고처"
+                    value={rcptWarehouse}
+                    onChange={(e) => setRcptWarehouse(e.target.value)}
+                    disabled={selectedCase.status === "CLOSED"}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="인수 증빙"
+                    value={rcptEvidence}
+                    onChange={(e) => setRcptEvidence(e.target.value)}
+                    disabled={selectedCase.status === "CLOSED"}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy || selectedCase.status === "CLOSED"}
+                    className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    분할 입고 기록
+                  </button>
+                </div>
+                {rcptOverPrompt && (
+                  <div className="space-y-1.5 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+                    <p className="font-medium">{rcptOverPrompt}</p>
+                    <input
+                      type="text"
+                      placeholder="기준 수량 초과 예외 입고 사유 입력 후 다시 '분할 입고 기록' 클릭"
+                      value={rcptOverReason}
+                      onChange={(e) => setRcptOverReason(e.target.value)}
+                      className="w-full rounded border border-amber-300 bg-white px-2 py-1 text-xs"
+                    />
+                  </div>
+                )}
               </form>
+
+              {selectedCase.status !== "CLOSED" && (
+                <div className="grid gap-3 md:grid-cols-2">
+                  <form
+                    onSubmit={submitScopeChange}
+                    className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5 text-xs"
+                  >
+                    <div className="font-bold text-slate-800">범위 변경 (추가 출하 / 대상 제외)</div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <select
+                        value={scopeChangeType}
+                        onChange={(e) =>
+                          setScopeChangeType(
+                            e.target.value as "ADD_SHIPMENT" | "EXCLUDE_TARGET"
+                          )
+                        }
+                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="ADD_SHIPMENT">추가 출하 반영</option>
+                        <option value="EXCLUDE_TARGET">대상 거래처 제외</option>
+                      </select>
+                      {scopeChangeType === "ADD_SHIPMENT" ? (
+                        <input
+                          type="date"
+                          value={scopeAsOfDate}
+                          onChange={(e) => setScopeAsOfDate(e.target.value)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        />
+                      ) : (
+                        <select
+                          value={scopeExcludeCustomerId}
+                          onChange={(e) => setScopeExcludeCustomerId(e.target.value)}
+                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                        >
+                          <option value="">제외할 거래처 선택</option>
+                          {selectedCase.customers.map((cu) => (
+                            <option key={cu.id} value={cu.id}>
+                              {cu.customerName} ({cu.shippedQty} {cu.unit})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        placeholder="범위 변경 사유 *"
+                        value={scopeReason}
+                        onChange={(e) => setScopeReason(e.target.value)}
+                        className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy}
+                        className="rounded border border-slate-400 bg-white px-3 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                      >
+                        범위 변경
+                      </button>
+                    </div>
+                    {scopeActionError && (
+                      <p className="text-xs font-medium text-rose-700">{scopeActionError}</p>
+                    )}
+                  </form>
+
+                  <form
+                    onSubmit={submitCloseRecallCase}
+                    className="space-y-2 rounded border border-rose-200 bg-rose-50/50 p-2.5 text-xs"
+                  >
+                    <div className="font-bold text-rose-900">실제 회수 종결</div>
+                    <input
+                      type="text"
+                      required
+                      placeholder="회수 종결 사유 *"
+                      value={closeReason}
+                      onChange={(e) => setCloseReason(e.target.value)}
+                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="미회수 잔량/미확정 고객 후속 조치 근거 (미회수 존재 시 필수)"
+                      value={closeDisposition}
+                      onChange={(e) => setCloseDisposition(e.target.value)}
+                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="rounded bg-rose-700 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
+                    >
+                      실제 회수 종결
+                    </button>
+                    {closeActionError && (
+                      <p className="text-xs font-medium text-rose-700">{closeActionError}</p>
+                    )}
+                  </form>
+                </div>
+              )}
             </div>
           )}
         </div>

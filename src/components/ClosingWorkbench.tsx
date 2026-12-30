@@ -81,6 +81,7 @@ interface VendorItem {
   legalName: string | null;
   businessRegNo: string;
   taxType: "TAXABLE" | "ZERO_RATED" | "EXEMPT";
+  billingBasis?: "DELIVERY" | "USAGE" | "REBILL" | "PASS_THROUGH" | "GOODS";
   bankName: string | null;
   accountNo: string | null;
   contactPhone?: string | null;
@@ -230,6 +231,7 @@ export function ClosingWorkbench() {
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [newYearMonth, setNewYearMonth] = useState("2026-12");
+  const [stockDiffRefreshKey, setStockDiffRefreshKey] = useState(0);
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
   const [newVendor, setNewVendor] = useState({
     name: "",
@@ -237,6 +239,7 @@ export function ClosingWorkbench() {
     businessRegNo: "",
     ecountVendorCode: "",
     taxType: "TAXABLE" as "TAXABLE" | "ZERO_RATED" | "EXEMPT",
+    billingBasis: "DELIVERY" as "DELIVERY" | "USAGE" | "REBILL" | "PASS_THROUGH" | "GOODS",
     contactPhone: "",
     contactEmail: "",
   });
@@ -608,6 +611,7 @@ export function ClosingWorkbench() {
       businessRegNo: "",
       ecountVendorCode: "",
       taxType: "TAXABLE",
+      billingBasis: "DELIVERY",
       contactPhone: "",
       contactEmail: "",
     });
@@ -736,7 +740,7 @@ export function ClosingWorkbench() {
       {/* 1. 경영현황 */}
       {activeNav === "executive" && (
         <ExecutiveDashboardView
-          yearMonth={detail?.yearMonth ?? "2026-11"}
+          yearMonth={detail?.yearMonth ?? null}
           matchedVendors={matchedCount}
           totalVendors={results.length}
           totalHometax={totalHometax}
@@ -786,7 +790,7 @@ export function ClosingWorkbench() {
           vendors={vendors}
           items={items}
           orders={orders}
-          yearMonth={detail?.yearMonth ?? "2026-11"}
+          yearMonth={detail?.yearMonth ?? kstDate(new Date()).slice(0, 7)}
           onCreated={refreshProcurement}
           onNotify={setMessage}
         />
@@ -854,8 +858,10 @@ export function ClosingWorkbench() {
       {activeNav === "logi-shipments" && <ShipmentReportPanel />}
       {activeNav === "logi-stock-diff" && (
         <div className="space-y-6">
-          <MonthlyStockReconPanel />
-          <StockDiffView />
+          <MonthlyStockReconPanel
+            onUploaded={() => setStockDiffRefreshKey((n) => n + 1)}
+          />
+          <StockDiffView refreshKey={stockDiffRefreshKey} />
         </div>
       )}
 
@@ -1251,7 +1257,7 @@ export function ClosingWorkbench() {
       {/* 매입마감 Tab Content */}
       {activeTab === "allocations" && (
         <AllocationLedgerPanel
-          yearMonth={detail?.yearMonth ?? "2026-11"}
+          yearMonth={detail?.yearMonth ?? null}
           allocations={allocations}
           orders={orders}
           onChanged={refreshProcurement}
@@ -1261,7 +1267,7 @@ export function ClosingWorkbench() {
 
       {activeTab === "billingRequests" && (
         <BillingRequestPanel
-          yearMonth={detail?.yearMonth ?? "2026-11"}
+          yearMonth={detail?.yearMonth ?? null}
           periodLocked={isPeriodClosed}
           onChanged={() => {
             void refreshProcurement();
@@ -1272,7 +1278,7 @@ export function ClosingWorkbench() {
 
       {activeTab === "confirmations" && (
         <ConfirmationReplyPanel
-          yearMonth={detail?.yearMonth ?? "2026-11"}
+          yearMonth={detail?.yearMonth ?? null}
           vendors={vendors}
           orders={orders}
           confirmations={confirmations}
@@ -1614,6 +1620,7 @@ export function ClosingWorkbench() {
                             businessRegNo: v.businessRegNo,
                             ecountVendorCode: v.ecountVendorCode ?? "",
                             taxType: v.taxType,
+                            billingBasis: v.billingBasis ?? "DELIVERY",
                             contactPhone: v.contactPhone ?? "",
                             contactEmail: v.contactEmail ?? "",
                           });
@@ -1722,6 +1729,30 @@ export function ClosingWorkbench() {
                   <option value="TAXABLE">과세 (10%)</option>
                   <option value="ZERO_RATED">영세율 (0%)</option>
                   <option value="EXEMPT">면세 (0%)</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-600">청구기준</label>
+                <select
+                  value={newVendor.billingBasis}
+                  onChange={(e) =>
+                    setNewVendor((v) => ({
+                      ...v,
+                      billingBasis: e.target.value as
+                        | "DELIVERY"
+                        | "USAGE"
+                        | "REBILL"
+                        | "PASS_THROUGH"
+                        | "GOODS",
+                    }))
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="DELIVERY">납품 기준 (DELIVERY)</option>
+                  <option value="USAGE">사용량 기준 (USAGE)</option>
+                  <option value="REBILL">재청구 (REBILL)</option>
+                  <option value="PASS_THROUGH">경유 청구 (PASS_THROUGH)</option>
+                  <option value="GOODS">상품 (GOODS)</option>
                 </select>
               </div>
               <button

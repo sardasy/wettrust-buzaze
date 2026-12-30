@@ -53,6 +53,7 @@ export async function POST(
       sourceShipmentLineId?: string | null;
       evidenceRef?: string | null;
       correctionOfId?: string | null;
+      overReceiptReason?: string | null;
       note?: string | null;
     };
 
@@ -314,7 +315,36 @@ export async function POST(
               .reduce((s, r) => s + Number(r.qty), 0)
           : 0;
 
-        const { isException, exceptionReason } = evaluateReceiptException({
+        const overReceiptReason = (body.overReceiptReason ?? "").trim();
+        const basisQty =
+          target?.confirmedTargetQty !== null && target?.confirmedTargetQty !== undefined
+            ? Number(target.confirmedTargetQty)
+            : target
+              ? Number(target.shippedQty)
+              : null;
+        const exceedsBasis =
+          !correctionOfId &&
+          qty > 0 &&
+          basisQty !== null &&
+          basisQty > 0 &&
+          priorRecoveredQty + qty > basisQty + 0.0005;
+
+        if (exceedsBasis && !overReceiptReason) {
+          return {
+            error: NextResponse.json(
+              {
+                code: "OVER_RECEIPT_QTY",
+                message: `누적 회수 입고량(${priorRecoveredQty + qty} ${unit})이 회수 기준 수량(${basisQty} ${unit})을 초과합니다. 초과 사유(overReceiptReason)를 입력하면 예외 입고로 기록할 수 있습니다.`,
+                basisQty,
+                priorRecoveredQty,
+                requestedQty: qty,
+              },
+              { status: 409 }
+            ),
+          };
+        }
+
+        const evaluatedException = evaluateReceiptException({
           qty,
           priorRecoveredQty,
           confirmedTargetQty:
@@ -326,6 +356,16 @@ export async function POST(
           isCorrection: Boolean(correctionOfId),
           originalIsException,
         });
+        const isException = evaluatedException.isException || (exceedsBasis && Boolean(overReceiptReason));
+        const exceptionReason =
+          exceedsBasis && overReceiptReason
+            ? [
+                evaluatedException.exceptionReason,
+                `기준 수량 초과 입고(${priorRecoveredQty + qty}/${basisQty} ${unit}): ${overReceiptReason}`,
+              ]
+                .filter(Boolean)
+                .join(" / ")
+            : evaluatedException.exceptionReason;
 
         const receipt = await tx.actualRecallReceipt.create({
           data: {

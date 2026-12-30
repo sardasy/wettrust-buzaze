@@ -49,6 +49,8 @@ export interface SaveUploadInput {
   newVersions: BomVersionRecord[];
   discardVersionIds: string[];
   applications?: ApprovalRecord[];
+  /** 이전 REJECTED 배치를 기준정보 보완 후 재업로드로 대체할 때 지정 */
+  replaceRejectedBatchId?: string;
 }
 
 export interface BomRepository {

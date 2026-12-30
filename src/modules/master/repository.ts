@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { CompanyProfile, Item, TaxType, Vendor } from "@prisma/client";
+import type { BillingBasis, CompanyProfile, Item, TaxType, Vendor } from "@prisma/client";
 import {
   formatBizNo,
   normalizeBizNoDigits,
@@ -14,6 +14,7 @@ export interface UpsertVendorInput {
   businessRegNo: string;
   aliases?: string[];
   taxType?: TaxType;
+  billingBasis?: BillingBasis;
   bankName?: string | null;
   accountNo?: string | null;
   accountHolder?: string | null;
@@ -77,6 +78,7 @@ export async function createVendor(input: UpsertVendorInput): Promise<Vendor> {
         businessRegNoDigits: digits,
         aliases: input.aliases ?? [],
         taxType: input.taxType ?? "TAXABLE",
+        billingBasis: input.billingBasis ?? "DELIVERY",
         bankName: input.bankName ?? null,
         accountNo: input.accountNo ?? null,
         accountHolder: input.accountHolder ?? null,
@@ -130,6 +132,7 @@ export async function updateVendor(
         ? { ecountVendorCode: input.ecountVendorCode?.trim() || null }
         : {}),
       ...(input.taxType !== undefined ? { taxType: input.taxType } : {}),
+      ...(input.billingBasis !== undefined ? { billingBasis: input.billingBasis } : {}),
       ...(input.contactPhone !== undefined
         ? { contactPhone: input.contactPhone?.trim() || null }
         : {}),

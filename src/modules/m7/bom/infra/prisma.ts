@@ -150,6 +150,17 @@ export class PrismaBomRepository implements BomRepository {
 
   async saveUpload(input: SaveUploadInput): Promise<void> {
     await this.atomic(async (tx) => {
+      if (input.replaceRejectedBatchId) {
+        const old = await tx.bomUploadBatch.findUnique({
+          where: { id: input.replaceRejectedBatchId },
+          select: { id: true, status: true },
+        });
+        if (old && old.status === "REJECTED") {
+          await tx.bomValidationIssue.deleteMany({ where: { batchId: old.id } });
+          await tx.bomStagingRow.deleteMany({ where: { batchId: old.id } });
+          await tx.bomUploadBatch.delete({ where: { id: old.id } });
+        }
+      }
       if (input.discardVersionIds.length > 0) {
         await tx.bomVersion.updateMany({
           where: { id: { in: input.discardVersionIds }, status: { in: input.applications?.length ? ["DRAFT", "APPROVED"] : ["DRAFT"] } },

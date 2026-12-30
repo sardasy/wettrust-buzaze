@@ -12,6 +12,7 @@ export class EvidenceError extends Error {
       | "DUPLICATE_EVIDENCE"
       | "VENDOR_NOT_FOUND"
       | "EVIDENCE_NOT_FOUND"
+      | "EVIDENCE_IN_USE"
       | "STORAGE_IMMUTABLE_CONFLICT",
     message: string,
     public readonly status: number = 409
@@ -167,6 +168,65 @@ export async function listClosingEvidences(params: {
       ...(params.vendorId ? { vendorId: params.vendorId } : {}),
     },
     orderBy: [{ vendorId: "asc" }, { sortOrder: "asc" }, { uploadedAt: "asc" }],
+  });
+}
+
+export async function updateClosingEvidenceKind(params: {
+  evidenceId: string;
+  kind: EvidenceDocKind;
+}) {
+  return prisma.$transaction(async (tx) => {
+    const ev = await tx.closingEvidence.findUnique({
+      where: { id: params.evidenceId },
+    });
+    if (!ev) {
+      throw new EvidenceError("EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다.", 404);
+    }
+    await assertMonthUnlocked(ev.yearMonth, tx);
+
+    const linkedInvoice = await tx.billingRequestInvoice.findFirst({
+      where: { evidenceId: ev.id },
+      select: { id: true, approvalNo: true },
+    });
+    if (linkedInvoice && params.kind !== "TAX_INVOICE") {
+      throw new EvidenceError(
+        "EVIDENCE_IN_USE",
+        `이미 세금계산서(${linkedInvoice.approvalNo}) 확인에 연결된 증빙은 종류를 변경할 수 없습니다.`,
+        409
+      );
+    }
+
+    return tx.closingEvidence.update({
+      where: { id: ev.id },
+      data: { kind: params.kind },
+    });
+  });
+}
+
+export async function deleteClosingEvidence(params: { evidenceId: string }) {
+  return prisma.$transaction(async (tx) => {
+    const ev = await tx.closingEvidence.findUnique({
+      where: { id: params.evidenceId },
+    });
+    if (!ev) {
+      throw new EvidenceError("EVIDENCE_NOT_FOUND", "증빙 파일을 찾을 수 없습니다.", 404);
+    }
+    await assertMonthUnlocked(ev.yearMonth, tx);
+
+    const linkedInvoice = await tx.billingRequestInvoice.findFirst({
+      where: { evidenceId: ev.id },
+      select: { id: true, approvalNo: true },
+    });
+    if (linkedInvoice) {
+      throw new EvidenceError(
+        "EVIDENCE_IN_USE",
+        `이미 세금계산서(${linkedInvoice.approvalNo}) 확인에 연결된 증빙은 삭제할 수 없습니다.`,
+        409
+      );
+    }
+
+    await tx.closingEvidence.delete({ where: { id: ev.id } });
+    return { deleted: true, id: ev.id };
   });
 }
 
