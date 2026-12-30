@@ -250,6 +250,66 @@ module.exports = {
         path: "^src/modules/(master|procurement|statement)/(?!(index|readonly)\\.ts$)",
       },
     },
+    {
+      name: "evidence-no-business-modules",
+      severity: "error",
+      comment:
+        "ADR-002 (5장 #11): evidence module must not import any business domain modules or Next.js app layer.",
+      from: {
+        path: "^src/modules/evidence",
+      },
+      to: {
+        path: "^src/(modules/(?!evidence)|app)",
+      },
+    },
+    {
+      name: "no-upstream-to-billing-request",
+      severity: "error",
+      comment:
+        "ADR-002 (5장 #11): procurement, statement, and allocation must never import billing-request.",
+      from: {
+        path: "^src/modules/(procurement|statement|allocation)",
+      },
+      to: {
+        path: "^src/modules/billing-request",
+      },
+    },
+    {
+      name: "closing-billing-request-readonly",
+      severity: "error",
+      comment:
+        "ADR-002: closing may only access billing-request via src/modules/billing-request/readonly.ts and must not import evidence directly.",
+      from: {
+        path: "^src/modules/closing",
+      },
+      to: {
+        path: "^src/modules/(billing-request/(?!readonly\\.ts$)|evidence)",
+      },
+    },
+    {
+      name: "billing-request-independence",
+      severity: "error",
+      comment:
+        "ADR-002: billing-request must not import closing, ecount-adapter, or Next.js app layer.",
+      from: {
+        path: "^src/modules/billing-request",
+      },
+      to: {
+        path: "^src/(modules/(closing|ecount-adapter)|app)",
+      },
+    },
+    {
+      name: "billing-request-only-public-sibling-imports",
+      severity: "error",
+      comment:
+        "ADR-002: billing-request may only import public index.ts or readonly.ts of sibling modules.",
+      from: {
+        path: "^src/modules/billing-request",
+      },
+      to: {
+        path: "^src/modules/(evidence|hometax|master|allocation|statement)/(?!(index|readonly)\\.ts$)",
+      },
+    },
   ],
   options: {
     doNotFollow: {

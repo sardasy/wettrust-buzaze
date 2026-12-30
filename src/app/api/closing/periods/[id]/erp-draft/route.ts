@@ -3,6 +3,7 @@ import { z } from "zod";
 import { jsonResponse } from "@/lib/json";
 import { generatePeriodErpDraft } from "@/modules/closing";
 import { requireSessionUser } from "@/lib/require-session";
+import { toClosingErrorResponse } from "@/app/api/closing/error-response";
 
 const requestSchema = z.object({
   prevDraftRef: z.string().optional(),
@@ -46,7 +47,6 @@ export async function POST(
 
     return jsonResponse(result);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "ERP 기안자료 생성 오류";
-    return jsonResponse({ error: message }, 400);
+    return toClosingErrorResponse(err, "ERP 기안자료 생성 오류");
   }
 }

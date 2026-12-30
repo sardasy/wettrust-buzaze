@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
 import { ingestInternalPurchaseExcel } from "@/modules/closing";
 import { requireSessionUser } from "@/lib/require-session";
+import { toClosingErrorResponse } from "@/app/api/closing/error-response";
 
 export async function POST(
   request: NextRequest,
@@ -34,8 +35,6 @@ export async function POST(
 
     return jsonResponse({ ok: true, ...result });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "내부 매입 명세 업로드 실패";
-    return jsonResponse({ error: message }, 400);
+    return toClosingErrorResponse(err, "내부 매입 명세 업로드 실패");
   }
 }

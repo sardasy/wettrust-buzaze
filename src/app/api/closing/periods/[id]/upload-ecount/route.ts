@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
-import { ingestEcountPurchaseReport } from "@/modules/closing";
+import { clearEcountPurchaseLines, ingestEcountPurchaseReport } from "@/modules/closing";
 import { requireSessionUser } from "@/lib/require-session";
+import { toClosingErrorResponse } from "@/app/api/closing/error-response";
 
 export async function POST(
   request: NextRequest,
@@ -32,8 +33,22 @@ export async function POST(
 
     return jsonResponse({ ok: true, ...result });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "ECOUNT 구매현황 업로드 실패";
-    return jsonResponse({ error: message }, 400);
+    return toClosingErrorResponse(err, "ECOUNT 구매현황 업로드 실패");
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const user = requireSessionUser(request);
+  if (user instanceof Response) return user;
+
+  try {
+    const { id } = await context.params;
+    const result = await clearEcountPurchaseLines(id);
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return toClosingErrorResponse(err, "ECOUNT 구매현황 제거 실패");
   }
 }

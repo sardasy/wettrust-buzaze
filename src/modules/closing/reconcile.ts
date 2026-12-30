@@ -7,6 +7,7 @@ import {
   normalizeVendorName,
 } from "@/modules/master";
 import type {
+  BillingRequestReconcileInput,
   EvidenceApprovalInput,
   ReconcileExceptionDraft,
   ReconcileLineInput,
@@ -34,9 +35,17 @@ interface MutableVendorBucket {
   hometaxVat: bigint;
   hometaxTotal: bigint;
   hometaxApprovalNos: string[];
+  hometaxMissingApprovalCount: number;
+  hometaxRawInvoices: Array<{
+    approvalNo: string;
+    issueDate: string | null;
+    supplyAmount: bigint;
+    vatAmount: bigint;
+  }>;
   hometaxIssueDates: string[];
   hometaxBuyerAddresses: string[];
   evidenceApprovalNos: string[];
+  billingRequest?: BillingRequestReconcileInput;
   observedBizNos: Map<string, string>;
   unverifiedFreeItems: string[];
 }
@@ -70,6 +79,7 @@ export function reconcileThreeWay(params: {
   ecountLines: ReconcileLineInput[];
   hometaxInvoices: ReconcileLineInput[];
   evidenceInvoices?: EvidenceApprovalInput[];
+  billingRequests?: BillingRequestReconcileInput[];
   targetYearMonth?: string | null;
   mode?: "AUTO" | ReconciliationMode;
   companyProfile?: Pick<
@@ -84,14 +94,15 @@ export function reconcileThreeWay(params: {
       ? "TWO_WAY"
       : "THREE_WAY";
   const isTwoWay = effectiveMode === "TWO_WAY";
+  // Q03 / GAP-04: TWO_WAY 고정 회차에서는 참고용/오입력 ECOUNT 구매행이 있어도 대사 계산에서 완전히 제외한다.
+  const activeEcountLines = isTwoWay ? [] : params.ecountLines;
 
   const matcher = createVendorMatcher(params.vendors);
   const buckets = new Map<string, MutableVendorBucket>();
 
-  // Cross-source vendor name -> 10-digit businessRegNo map (from ECOUNT & Hometax)
-  // so internal purchase rows lacking businessRegNoRaw merge cleanly into the same vendor bucket.
+  // Cross-source vendor name -> 10-digit businessRegNo map
   const bizDigitsByNormName = new Map<string, string>();
-  for (const src of [...params.hometaxInvoices, ...params.ecountLines]) {
+  for (const src of [...params.hometaxInvoices, ...activeEcountLines]) {
     const digits = normalizeBizNoDigits(src.businessRegNoRaw);
     const normName = normalizeVendorName(src.vendorNameRaw);
     if (digits && normName && !bizDigitsByNormName.has(normName)) {
@@ -143,6 +154,8 @@ export function reconcileThreeWay(params: {
         hometaxVat: 0n,
         hometaxTotal: 0n,
         hometaxApprovalNos: [],
+        hometaxMissingApprovalCount: 0,
+        hometaxRawInvoices: [],
         hometaxIssueDates: [],
         hometaxBuyerAddresses: [],
         evidenceApprovalNos: [],
@@ -178,7 +191,7 @@ export function reconcileThreeWay(params: {
     }
   }
 
-  for (const line of params.ecountLines) {
+  for (const line of activeEcountLines) {
     const b = getOrCreateBucket(line);
     b.ecountCount += 1;
     b.ecountSupply += line.supplyAmount;
@@ -204,13 +217,33 @@ export function reconcileThreeWay(params: {
         normApproval,
         (hometaxApprovalCounts.get(normApproval) ?? 0) + 1
       );
+    } else if (inv.approvalNo !== undefined) {
+      b.hometaxMissingApprovalCount += 1;
     }
+    b.hometaxRawInvoices.push({
+      approvalNo: normApproval,
+      issueDate: inv.issueDate ?? null,
+      supplyAmount: inv.supplyAmount,
+      vatAmount: inv.vatAmount,
+    });
     if (inv.issueDate) {
       b.hometaxIssueDates.push(inv.issueDate);
     }
     if (inv.buyerAddress) {
       b.hometaxBuyerAddresses.push(inv.buyerAddress);
     }
+  }
+
+  for (const br of params.billingRequests ?? []) {
+    const b = getOrCreateBucket({
+      vendorId: br.vendorId,
+      vendorNameRaw: br.vendorNameRaw,
+      businessRegNoRaw: br.businessRegNoRaw,
+      supplyAmount: 0n,
+      vatAmount: 0n,
+      totalAmount: 0n,
+    });
+    b.billingRequest = br;
   }
 
   for (const ev of params.evidenceInvoices ?? []) {
@@ -277,18 +310,36 @@ export function reconcileThreeWay(params: {
       });
     }
 
+    const isBeforeBillingRequest =
+      b.billingRequest &&
+      (b.billingRequest.status === "UNREQUESTED" ||
+        b.billingRequest.status === "IN_REVIEW" ||
+        b.billingRequest.status === "READY");
+
     if (b.hometaxCount === 0 && (b.internalCount > 0 || b.ecountCount > 0)) {
-      exceptions.push({
-        vendorKey: b.vendorKey,
-        vendorName: b.vendorName,
-        businessRegNo: b.businessRegNo,
-        code: "MISSING_IN_HOMETAX",
-        severity: "ERROR",
-        message: isTwoWay
-          ? `홈택스 매입 세금계산서가 누락되었습니다 (내부 ${formatWon(b.internalTotal)}).`
-          : `홈택스 매입 세금계산서가 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 내부 ${formatWon(b.internalTotal)}).`,
-        amountDiff: isTwoWay ? b.internalTotal : b.ecountTotal || b.internalTotal,
-      });
+      if (isBeforeBillingRequest) {
+        exceptions.push({
+          vendorKey: b.vendorKey,
+          vendorName: b.vendorName,
+          businessRegNo: b.businessRegNo,
+          code: "BEFORE_BILLING_REQUEST",
+          severity: "INFO",
+          message: `발행 전: 아직 세금계산서 발행을 요청하지 않은 업체입니다 (내부 ${formatWon(b.internalTotal)}).`,
+          amountDiff: 0n,
+        });
+      } else {
+        exceptions.push({
+          vendorKey: b.vendorKey,
+          vendorName: b.vendorName,
+          businessRegNo: b.businessRegNo,
+          code: "MISSING_IN_HOMETAX",
+          severity: "ERROR",
+          message: isTwoWay
+            ? `홈택스 매입 세금계산서가 누락되었습니다 (내부 ${formatWon(b.internalTotal)}).`
+            : `홈택스 매입 세금계산서가 누락되었습니다 (ECOUNT ${formatWon(b.ecountTotal)}, 내부 ${formatWon(b.internalTotal)}).`,
+          amountDiff: isTwoWay ? b.internalTotal : b.ecountTotal || b.internalTotal,
+        });
+      }
     }
 
     if (b.internalCount === 0 && (b.ecountCount > 0 || b.hometaxCount > 0)) {
@@ -360,7 +411,72 @@ export function reconcileThreeWay(params: {
       });
     }
 
-    // Approval number validation (Item 3):
+    // Approval number validation (Item 3 & 조각 5 #3):
+    if (b.hometaxMissingApprovalCount > 0) {
+      exceptions.push({
+        vendorKey: b.vendorKey,
+        vendorName: b.vendorName,
+        businessRegNo: b.businessRegNo,
+        code: "MISSING_APPROVAL_NO",
+        severity: "ERROR",
+        message: `승인번호 누락 차단: 홈택스 매입 세금계산서 ${b.hometaxMissingApprovalCount}건에 승인번호가 없습니다.`,
+        amountDiff: 0n,
+      });
+    }
+
+    // 조각 3~5: 발행 요청 이후 변경 차단 및 확인된 계산서와 홈택스 비교
+    if (b.billingRequest) {
+      if (b.billingRequest.status === "CHANGED_AFTER_REQUEST") {
+        exceptions.push({
+          vendorKey: b.vendorKey,
+          vendorName: b.vendorName,
+          businessRegNo: b.businessRegNo,
+          code: "BILLING_REQUEST_CHANGED",
+          severity: "ERROR",
+          message: `발행 요청 후 금액/내역 변경 감지: 기존 요청액(${formatWon(b.billingRequest.totalAmount)})과 현재 배분·명세가 달라졌습니다. 새 차수로 재요청해야 합니다.`,
+          amountDiff: b.internalTotal - b.billingRequest.totalAmount,
+        });
+      }
+      if (b.billingRequest.verifiedInvoices.length > 0 && b.hometaxCount > 0) {
+        const htByAp = new Map(
+          b.hometaxRawInvoices.filter((x) => x.approvalNo).map((x) => [x.approvalNo, x])
+        );
+        for (const vi of b.billingRequest.verifiedInvoices) {
+          const normViAp = normalizeApprovalNo(vi.approvalNo);
+          const ht = htByAp.get(normViAp);
+          if (!ht) {
+            exceptions.push({
+              vendorKey: b.vendorKey,
+              vendorName: b.vendorName,
+              businessRegNo: b.businessRegNo,
+              code: "BILLING_INVOICE_MISMATCH",
+              severity: "ERROR",
+              message: `확인된 세금계산서 승인번호(${vi.approvalNo})가 홈택스 매입 내역에 없습니다.`,
+              amountDiff: 0n,
+            });
+          } else {
+            const htDate = (ht.issueDate ?? "").replace(/[./]/g, "-").slice(0, 10);
+            const viDate = vi.issueDate.replace(/[./]/g, "-").slice(0, 10);
+            if (
+              (htDate && viDate && htDate !== viDate) ||
+              ht.supplyAmount !== vi.supplyAmount ||
+              ht.vatAmount !== vi.vatAmount
+            ) {
+              exceptions.push({
+                vendorKey: b.vendorKey,
+                vendorName: b.vendorName,
+                businessRegNo: b.businessRegNo,
+                code: "BILLING_INVOICE_MISMATCH",
+                severity: "ERROR",
+                message: `홈택스 내역과 발행요청 확인 계산서(${vi.approvalNo})의 작성일 또는 금액이 다릅니다.`,
+                amountDiff: (ht.supplyAmount + ht.vatAmount) - (vi.supplyAmount + vi.vatAmount),
+              });
+            }
+          }
+        }
+      }
+    }
+
     // 1) Duplicate approval number -> BLOCKING ERROR
     const reportedDupes = new Set<string>();
     for (const apNo of b.hometaxApprovalNos) {

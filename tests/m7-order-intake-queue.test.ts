@@ -400,4 +400,76 @@ describe.skipIf(!temp)("m7/order-intake DB integration (AC-01, AC-03, AC-04, AC-
     expect(second.suppressedExcluded).toBe(true);
     expect(second.queueItem.status).toBe("EXCLUDED");
   });
+
+  it("Q01 / X-IN-08: 서로 다른 10개 큐가 동일 주문번호를 동시에 수락해도 25P02 오류 없이 주문 1건으로 수렴한다", async () => {
+    const sharedOrderNo = "Q01-CROSS-QUEUE-20261229";
+    const queueItems = await Promise.all(
+      Array.from({ length: 10 }, (_, idx) =>
+        prisma.orderIntakeQueueItem.create({
+          data: {
+            sourceType: "MAIL_PDF",
+            sourceRef: `INBOX:Q01:${idx}`,
+            status: "READY_TO_ACCEPT",
+            createdBy: "system:mail-collector",
+            orderNo: sharedOrderNo,
+            normalizedOrderNo: sharedOrderNo,
+            customerName: "주식회사 노블스",
+            businessNo: "424-88-01732",
+            customerKey: "BIZ:4248801732",
+            dueDate: new Date("2026-12-31T00:00:00.000Z"),
+            parsedSnapshot: {
+              orderNo: sharedOrderNo,
+              customerName: "주식회사 노블스",
+              businessNo: "424-88-01732",
+              dueDate: "2026-12-31",
+              lines: [
+                {
+                  lineNo: 1,
+                  rawName: "인클리어 VA 6P",
+                  spec: "6PCS",
+                  pcs: 600,
+                  ea: 100,
+                  ct: null,
+                  needsQtyReview: false,
+                  qtyWarning: null,
+                  finishedItemCode: "MKRIA00601A0",
+                  matched: true,
+                  matchReason: "EXACT",
+                },
+              ],
+            },
+          },
+        })
+      )
+    );
+    for (const q of queueItems) createdQueueIds.push(q.id);
+
+    const results = await Promise.all(
+      queueItems.map((q) =>
+        acceptQueueItem({
+          queueItemId: q.id,
+          actor: "scm-staff",
+        })
+      )
+    );
+
+    const uniqueOrderIds = new Set(results.map((r) => r.order.id));
+    expect(uniqueOrderIds.size).toBe(1);
+    const winnerId = results[0].order.id;
+    createdOrderIds.push(winnerId);
+
+    const orderCount = await prisma.customerOrder.count({
+      where: { normalizedOrderNo: sharedOrderNo },
+    });
+    expect(orderCount).toBe(1);
+
+    const updatedQueues = await prisma.orderIntakeQueueItem.findMany({
+      where: { id: { in: queueItems.map((q) => q.id) } },
+    });
+    const acceptedCount = updatedQueues.filter((q) => q.status === "ACCEPTED").length;
+    const dupLinkedCount = updatedQueues.filter((q) => q.status === "DUPLICATE_LINKED").length;
+    expect(acceptedCount).toBe(1);
+    expect(dupLinkedCount).toBe(9);
+    expect(updatedQueues.every((q) => q.linkedCustomerOrderId === winnerId)).toBe(true);
+  });
 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSessionUser } from "@/lib/require-session";
 import { exportPeriodDraftExcel } from "@/modules/closing";
+import { toClosingErrorResponse } from "@/app/api/closing/error-response";
 
 export async function GET(
   request: NextRequest,
@@ -23,7 +24,6 @@ export async function GET(
       },
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "기안용 엑셀 생성 실패";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toClosingErrorResponse(err, "기안용 엑셀 생성 실패");
   }
 }

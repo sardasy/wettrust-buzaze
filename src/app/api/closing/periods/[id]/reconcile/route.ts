@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { jsonResponse } from "@/lib/json";
 import { runPeriodReconciliation } from "@/modules/closing";
 import { requireSessionUser } from "@/lib/require-session";
+import { toClosingErrorResponse } from "@/app/api/closing/error-response";
 
 export async function POST(
   request: NextRequest,
@@ -15,7 +16,6 @@ export async function POST(
     const summary = await runPeriodReconciliation(id);
     return jsonResponse({ ok: true, summary });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "3자 대사 실행 실패";
-    return jsonResponse({ error: message }, 400);
+    return toClosingErrorResponse(err, "대사 실행 실패");
   }
 }

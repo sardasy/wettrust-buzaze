@@ -69,6 +69,12 @@ export async function POST(req: Request) {
             line.needDate !== dateText(target.needDate) || line.orderByDate !== dateText(target.orderByDate)) {
           throw new PlanningError("STALE_MRP", "현재 재고, 미입고 발주 또는 소요량이 바뀌었습니다. MRP를 다시 실행하세요.");
         }
+        if (line.attributionPending) {
+          throw new PlanningError(
+            "ATTRIBUTION_REQUIRED",
+            `${target.materialItemId}: 재고 기준일 이전에 납기가 도래한 미확인 발주(${line.unattributedOpenPurchase?.toString() ?? "0"})가 실재고에 이미 포함되었는지 귀속이 확인되지 않았습니다. 입고 확인(실제 도착일) 또는 미입고 기준일을 먼저 확정하세요.`
+          );
+        }
       }
 
       const materialCodes = [...new Set(targets.map((line) => line.materialItemId))];

@@ -141,9 +141,11 @@ export async function recordReceipt(input: {
   receiptCode: string;
   poLineId: string;
   receiptDate: string;
+  arrivedDate?: string | null;
   quantity: number;
   deliveryLocation?: string | null;
   note?: string | null;
+  registeredBy?: string | null;
 }) {
   if (input.quantity <= 0) {
     throw new Error("입고 수량은 0보다 커야 합니다.");
@@ -182,12 +184,14 @@ export async function recordReceipt(input: {
       receiptCode: input.receiptCode.trim(),
       poLineId: poLine.id,
       receiptDate: input.receiptDate,
+      arrivedDate: input.arrivedDate ?? null,
       type: "RECEIPT",
       source: "MANUAL",
       quantity: input.quantity,
       status: "CONFIRMED",
       deliveryLocation: input.deliveryLocation ?? poLine.deliveryLocation ?? null,
       note: input.note ?? null,
+      registeredBy: input.registeredBy ?? null,
     },
   });
 

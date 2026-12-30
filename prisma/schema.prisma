@@ -25,6 +25,28 @@ enum ClosingStatus {
   CLOSED
 }
 
+enum ClosingReconcileMode {
+  TWO_WAY
+  THREE_WAY
+}
+
+enum EvidenceDocKind {
+  STATEMENT
+  USAGE_SUMMARY
+  SUB_EVIDENCE
+  LEDGER
+  TAX_INVOICE
+  OTHER
+}
+
+enum BillingRequestStatus {
+  IN_REVIEW
+  READY
+  REQUESTED
+  CHANGED_AFTER_REQUEST
+  INVOICE_VERIFIED
+}
+
 enum ReconciliationStatus {
   MATCHED
   EXCEPTION
@@ -38,9 +60,13 @@ enum ExceptionCode {
   MISSING_IN_INTERNAL
   UNREGISTERED_VENDOR
   DUPLICATE_APPROVAL_NO
+  MISSING_APPROVAL_NO
   APPROVAL_NO_NOT_IN_HOMETAX
   PERIOD_MISMATCH
   LEGACY_BUYER_ADDRESS
+  BEFORE_BILLING_REQUEST
+  BILLING_REQUEST_CHANGED
+  BILLING_INVOICE_MISMATCH
 }
 
 enum ExceptionSeverity {
@@ -158,6 +184,8 @@ model Vendor {
   closingConfirmations  ClosingConfirmation[]
   vendorStatements      VendorStatement[]
   itemAliases           VendorItemAlias[]
+  closingEvidences      ClosingEvidence[]
+  billingRequests       BillingRequest[]
 }
 
 model Item {
@@ -191,10 +219,11 @@ model Item {
 }
 
 model ClosingPeriod {
-  id                    String        @id @default(cuid())
-  yearMonth             String        @unique
+  id                    String               @id @default(cuid())
+  yearMonth             String               @unique
   title                 String
-  status                ClosingStatus @default(DRAFT)
+  status                ClosingStatus        @default(DRAFT)
+  reconcileMode         ClosingReconcileMode @default(TWO_WAY)
   ecountAsOf            DateTime?
   ecountFileName        String?
   ecountTemplateVersion String?
@@ -408,6 +437,7 @@ model PurchaseOrderLine {
 
   manufacturerId         String?
   stockUnitsPerOrderUnit Decimal? @db.Decimal(18, 6)
+  unreceivedAsOfDate     String?
 
   receipts    Receipt[]
   allocations Allocation[]
@@ -421,6 +451,7 @@ model Receipt {
   poLineId         String
   poLine           PurchaseOrderLine @relation(fields: [poLineId], references: [id], onDelete: Cascade)
   receiptDate      String
+  arrivedDate      String?
   type             ReceiptType       @default(RECEIPT)
   source           ReceiptSource     @default(CONFIRMATION_REPLY)
   quantity         Decimal           @db.Decimal(14, 3)
@@ -430,6 +461,7 @@ model Receipt {
   confirmationId   String?
   deliveryLocation String?
   note             String?
+  registeredBy     String?
   createdAt        DateTime          @default(now())
 
   @@index([poLineId])
@@ -611,6 +643,88 @@ model VendorItemAlias {
 
   @@unique([vendorId, statementNorm])
   @@index([vendorId])
+}
+
+model ClosingEvidence {
+  id               String          @id @default(cuid())
+  vendorId         String
+  vendor           Vendor          @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  yearMonth        String
+  kind             EvidenceDocKind
+  sortOrder        Int             @default(0)
+  originalFileName String
+  mimeType         String
+  byteSize         Int
+  pageCount        Int             @default(1)
+  sha256           String
+  storageKey       String          @unique
+  uploadedBy       String
+  uploadedAt       DateTime        @default(now())
+
+  @@unique([vendorId, yearMonth, sha256])
+  @@index([yearMonth, vendorId])
+}
+
+model BillingRequest {
+  id                 String               @id @default(cuid())
+  vendorId           String
+  vendor             Vendor               @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  yearMonth          String
+  roundNo            Int                  @default(1)
+  status             BillingRequestStatus @default(REQUESTED)
+  isPostIssuedReview Boolean              @default(false)
+  sourceFingerprint  String
+  supplyAmount       BigInt
+  vatAmount          BigInt
+  totalAmount        BigInt
+  lineSnapshotJson   Json
+  requestMessage     String
+  requestedBy        String
+  requestedAt        DateTime             @default(now())
+  verifiedBy         String?
+  verifiedAt         DateTime?
+
+  events   BillingRequestEvent[]
+  invoices BillingRequestInvoice[]
+
+  @@unique([vendorId, yearMonth, roundNo])
+  @@index([yearMonth, vendorId])
+}
+
+model BillingRequestEvent {
+  id               String         @id @default(cuid())
+  billingRequestId String
+  billingRequest   BillingRequest @relation(fields: [billingRequestId], references: [id], onDelete: Cascade)
+  fromStatus       String?
+  toStatus         String
+  reason           String
+  actor            String
+  createdAt        DateTime       @default(now())
+
+  @@index([billingRequestId])
+}
+
+model BillingRequestInvoice {
+  id                 String         @id @default(cuid())
+  billingRequestId   String
+  billingRequest     BillingRequest @relation(fields: [billingRequestId], references: [id], onDelete: Cascade)
+  vendorId           String
+  yearMonth          String
+  approvalNo         String         @unique
+  originalApprovalNo String?
+  issueDate          String
+  supplyAmount       BigInt
+  vatAmount          BigInt
+  totalAmount        BigInt
+  supplierBizNo      String
+  buyerAddress       String?
+  evidenceId         String
+  warningsJson       Json?
+  verifiedBy         String
+  verifiedAt         DateTime       @default(now())
+
+  @@index([billingRequestId])
+  @@index([yearMonth, vendorId])
 }
 
 // ============================================================================

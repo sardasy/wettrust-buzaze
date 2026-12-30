@@ -9,6 +9,7 @@ import {
   listVendors,
 } from "@/modules/master";
 import { getMonthlyConfirmedAllocationTotals } from "@/modules/allocation/readonly";
+import { getMonthlyBillingRequestProjection } from "@/modules/billing-request/readonly";
 import { getMonthlyConfirmedVendorTotals } from "@/modules/procurement/readonly";
 import { buildDraftClosingWorkbook } from "./draft-excel";
 import {
@@ -37,7 +38,11 @@ export async function listClosingPeriods() {
   });
 }
 
-export async function createOrGetClosingPeriod(yearMonth: string, title?: string) {
+export async function createOrGetClosingPeriod(
+  yearMonth: string,
+  title?: string,
+  reconcileMode: "TWO_WAY" | "THREE_WAY" = "TWO_WAY"
+) {
   const [y, m] = yearMonth.split("-");
   const defaultTitle = `${y}년 ${Number(m)}월 매입 마감`;
   return prisma.closingPeriod.upsert({
@@ -47,6 +52,7 @@ export async function createOrGetClosingPeriod(yearMonth: string, title?: string
       yearMonth,
       title: title || defaultTitle,
       status: "DRAFT",
+      reconcileMode,
     },
   });
 }
@@ -111,12 +117,30 @@ export async function recordExclusionLogs(
   });
 }
 
+export class ClosingPeriodNotFoundError extends Error {
+  readonly code = "NOT_FOUND" as const;
+  readonly status = 404 as const;
+  constructor(periodId: string) {
+    super(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+    this.name = "ClosingPeriodNotFoundError";
+  }
+}
+
 export class ClosingPeriodLockedError extends Error {
   readonly code = "PERIOD_LOCKED" as const;
   readonly status = 409 as const;
   constructor(yearMonth: string, status: string) {
     super(`확정 잠금된 마감 회차(${yearMonth}, 상태: ${status})는 원본 재업로드·재대사할 수 없습니다.`);
     this.name = "ClosingPeriodLockedError";
+  }
+}
+
+export class ClosingNotReconciledError extends Error {
+  readonly code = "NOT_RECONCILED" as const;
+  readonly status = 409 as const;
+  constructor(yearMonth: string) {
+    super(`마감 회차(${yearMonth})는 아직 대사가 실행되지 않았습니다. 먼저 대사를 실행한 뒤 기안 자료를 생성하세요.`);
+    this.name = "ClosingNotReconciledError";
   }
 }
 
@@ -137,15 +161,53 @@ async function assertPeriodNotLocked(
 ) {
   const period = await db.closingPeriod.findUnique({
     where: { id: periodId },
-    select: { yearMonth: true, status: true },
+    select: { yearMonth: true, status: true, reconcileMode: true },
   });
   if (!period) {
-    throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+    throw new ClosingPeriodNotFoundError(periodId);
   }
   if (period.status === "APPROVED" || period.status === "CLOSED") {
     throw new ClosingPeriodLockedError(period.yearMonth, period.status);
   }
   return period;
+}
+
+export async function updateClosingPeriodMode(
+  periodId: string,
+  reconcileMode: "TWO_WAY" | "THREE_WAY"
+) {
+  return prisma.$transaction(async (tx) => {
+    await assertPeriodNotLocked(periodId, tx);
+    return tx.closingPeriod.update({
+      where: { id: periodId },
+      data: {
+        reconcileMode,
+        status: "DRAFT",
+        reconciledAt: null,
+      },
+    });
+  });
+}
+
+export async function clearEcountPurchaseLines(periodId: string) {
+  return prisma.$transaction(async (tx) => {
+    const period = await assertPeriodNotLocked(periodId, tx);
+    const deleted = await tx.ecountPurchaseLine.deleteMany({
+      where: { periodId },
+    });
+    const updated = await tx.closingPeriod.update({
+      where: { id: periodId },
+      data: {
+        ecountAsOf: null,
+        ecountFileName: null,
+        ecountTemplateVersion: null,
+        ...(period.reconcileMode === "THREE_WAY"
+          ? { status: "DRAFT" as const, reconciledAt: null }
+          : {}),
+      },
+    });
+    return { deletedCount: deleted.count, period: updated };
+  });
 }
 
 export async function ingestEcountPurchaseReport(params: {
@@ -420,14 +482,18 @@ export async function runPeriodReconciliation(
   ]);
 
   if (!period) {
-    throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+    throw new ClosingPeriodNotFoundError(periodId);
   }
   if (period.status === "APPROVED" || period.status === "CLOSED") {
     throw new ClosingPeriodLockedError(period.yearMonth, period.status);
   }
 
+  const billingRequests = await getMonthlyBillingRequestProjection(period.yearMonth);
+
   const summary = reconcileThreeWay({
     vendors,
+    mode: period.reconcileMode,
+    billingRequests,
     internalLines: period.internalLines.map((l) => ({
       vendorId: l.vendorId,
       vendorNameRaw: l.vendorNameRaw,
@@ -539,20 +605,38 @@ export async function confirmClosingPeriod(periodId: string, confirmedBy: string
       },
     });
     if (!period) {
-      throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+      throw new ClosingPeriodNotFoundError(periodId);
     }
-    if (period.status === "CLOSED") {
-      return { alreadyClosed: true, confirmedBy, period };
+    if (period.status === "CLOSED" || period.status === "APPROVED") {
+      return { alreadyClosed: true, confirmedBy: period.confirmedBy ?? confirmedBy, period };
     }
     if (period.status !== "RECONCILED") {
-      throw new Error("먼저 대사를 실행한 회차만 마감 확정할 수 있습니다.");
+      throw new ClosingNotReconciledError(period.yearMonth);
     }
 
-    const blocking = period.exceptions.filter((e) => e.severity === "ERROR");
+    const blocking = period.exceptions.filter(
+      (e) => e.severity === "ERROR" || e.code === "BEFORE_BILLING_REQUEST"
+    );
     if (blocking.length > 0) {
       throw new ClosingConfirmBlockedError(
         blocking.length,
         blocking.map((b) => `${b.vendorName}: ${b.message}`)
+      );
+    }
+
+    // Q04: 대사(RECONCILED) 이후라도 발행 요청 기준 배분·명세 금액이 1원이라도 변경됐으면 기존 회차 확정 차단
+    const liveBillingRequests = await getMonthlyBillingRequestProjection(period.yearMonth);
+    const driftedAfterRequest = liveBillingRequests.filter(
+      (r) => r.status === "CHANGED_AFTER_REQUEST" || r.status === "UNREQUESTED"
+    );
+    if (driftedAfterRequest.length > 0) {
+      throw new ClosingConfirmBlockedError(
+        driftedAfterRequest.length,
+        driftedAfterRequest.map((r) =>
+          r.status === "CHANGED_AFTER_REQUEST"
+            ? `${r.vendorNameRaw}: 발행 요청 이후 배분·명세 금액이 변경되어 기존 회차로 확정할 수 없습니다.`
+            : `${r.vendorNameRaw}: 아직 세금계산서 발행 요청이 완료되지 않았습니다.`
+        )
       );
     }
 
@@ -577,7 +661,7 @@ export async function confirmClosingPeriod(periodId: string, confirmedBy: string
 function buildSummaryFromSavedPeriod(
   period: NonNullable<Awaited<ReturnType<typeof getClosingPeriodDetail>>>
 ): ReconciliationSummary {
-  const mode = period.ecountLines.length === 0 ? "TWO_WAY" : "THREE_WAY";
+  const mode = period.reconcileMode ?? "TWO_WAY";
   const vendors = period.reconciliationResults.map((r) => ({
     vendorId: r.vendorId,
     vendorKey: r.vendorKey,
@@ -676,14 +760,15 @@ export async function exportPeriodDraftExcel(periodId: string): Promise<{
 }> {
   const period = await getClosingPeriodDetail(periodId);
   if (!period) {
-    throw new Error(`마감 회차를 찾을 수 없습니다: ${periodId}`);
+    throw new ClosingPeriodNotFoundError(periodId);
   }
 
-  // 항목 2: CLOSED/APPROVED 회차는 재대사하지 않고 저장된 대사 결과로 생성한다.
-  const summary =
-    period.status === "CLOSED" || period.status === "APPROVED"
-      ? buildSummaryFromSavedPeriod(period)
-      : await runPeriodReconciliation(periodId);
+  // Q10 (SRC-CLS-008): 대사 전(DRAFT) 다운로드 거절 및 GET 요청 시 상태·결과 불변 보장
+  if (period.status === "DRAFT") {
+    throw new ClosingNotReconciledError(period.yearMonth);
+  }
+
+  const summary = buildSummaryFromSavedPeriod(period);
 
   const draftLines: DraftListLine[] =
     period.internalLines.length > 0
@@ -854,15 +939,18 @@ export async function generatePeriodErpDraft(params: {
     },
   });
   if (!period) {
-    throw new Error(`마감 회차를 찾을 수 없습니다: ${params.periodId}`);
+    throw new ClosingPeriodNotFoundError(params.periodId);
   }
-  if (period.reconciliationResults.length === 0) {
-    throw new Error("먼저 '업체별 대사 실행'을 완료한 뒤 ERP 기안자료를 생성하세요.");
+  if (period.status === "DRAFT" || period.reconciliationResults.length === 0) {
+    throw new ClosingNotReconciledError(period.yearMonth);
   }
-  const blockingErrors = period.exceptions.filter((e) => e.severity === "ERROR");
+  const blockingErrors = period.exceptions.filter(
+    (e) => e.severity === "ERROR" || e.code === "BEFORE_BILLING_REQUEST"
+  );
   if (blockingErrors.length > 0) {
-    throw new Error(
-      `대사 오류(ERROR) ${blockingErrors.length}건이 남아 있어 ERP 기안자료를 생성할 수 없습니다. 예외·알림 탭에서 먼저 해소해 주세요.`
+    throw new ClosingConfirmBlockedError(
+      blockingErrors.length,
+      blockingErrors.map((b) => `${b.vendorName}: ${b.message}`)
     );
   }
 
@@ -871,7 +959,7 @@ export async function generatePeriodErpDraft(params: {
 
   const draft = buildErpDraftDocument({
     yearMonth: period.yearMonth,
-    reconciliationMode: period._count.ecountLines === 0 ? "TWO_WAY" : "THREE_WAY",
+    reconciliationMode: period.reconcileMode ?? "TWO_WAY",
     prevDraftRef: params.prevDraftRef,
     defaultPaymentDate: params.defaultPaymentDate,
     paymentOverrides: params.paymentOverrides,

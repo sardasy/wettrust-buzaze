@@ -28,6 +28,7 @@ const legacyReceiptSchema = z.object({
   receiptCode: z.string().min(1),
   poLineId: z.string().min(1),
   receiptDate: zodIsoDate,
+  arrivedDate: zodIsoDate.optional().nullable(),
   type: z.enum(["RECEIPT", "RETURN"]).default("RECEIPT"),
   quantity: z.number().positive(),
   returnReason: z.string().optional(),
@@ -84,9 +85,11 @@ export async function POST(request: NextRequest) {
             receiptCode: parsed.receiptCode,
             poLineId: parsed.poLineId,
             receiptDate: parsed.receiptDate,
+            arrivedDate: parsed.arrivedDate ?? null,
             quantity: parsed.quantity,
             deliveryLocation: parsed.deliveryLocation,
             note: parsed.note,
+            registeredBy: user,
           });
 
     return jsonResponse({ receipt: record }, 201);

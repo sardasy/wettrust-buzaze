@@ -39,7 +39,14 @@ export interface MrpInput {
   unpostedPostings: { warehouseCode: string; itemCode: string; qty: Decimal; postingDate?: string; /** 재고 자료에 들어 있는지. 없으면 창고 기준일로만 판단 */ inStock?: boolean }[]; // 스냅숏 이후 미반영 차감
   /** 입고 확인 수량(반품은 음수). 창고 기준일 이후 것만 재고에 더합니다. */
   receipts?: { warehouseCode: string; itemCode: string; qty: Decimal; receivedOn: string }[];
-  openPurchases: { materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[];
+  openPurchases: {
+    materialItemCode: string;
+    manufacturerId: string;
+    openQty: Decimal;
+    expectedDate: string;
+    rawDeliveryDate?: string | null;
+    unreceivedAsOfDate?: string | null;
+  }[];
   /** 이미 지시·내보내기 완료된 세종→제조소 진행중 창고이동 (재권고 방지 및 입고예정 반영) */
   openTransfers?: OpenTransfer[];
   params?: (materialItemCode: string, manufacturerId: string) => { leadTimeDays: number; minOrderQty: Decimal | null; orderMultiple: Decimal } | undefined;
@@ -62,6 +69,10 @@ export interface MrpLine {
   /** 확정 발주 수량 감소 등으로 이미 발주된 미입고 부자재가 잔여 소요를 초과하는 과잉 예정 수량 */
   excessQty: Decimal;
   excessPlanned: boolean;
+  /** Q06 (GAP-01·02): 실재고 기준일 이전에 도착 예정이었으나 입고 귀속이 미확인되어 이중 차감 방지를 위해 제외한 수량 */
+  unattributedOpenPurchase?: Decimal;
+  /** Q06: 입고 귀속 불명 상태(자동 발주 채택 보류 대상) */
+  attributionPending?: boolean;
   needDate: string | null;
   orderByDate: string | null;
   urgent: boolean;
@@ -123,6 +134,7 @@ export function runMrp(input: MrpInput): MrpResult {
   }
 
   const stockBy = new Map<string, Decimal>();
+  const rawSnapshotStockBy = new Map<string, Decimal>();
   const sejongUsablePool = new Map<string, Decimal>();
   const storageWh = input.storageWarehouseCode?.trim() || null;
   const whToMfr = new Map(Object.entries(input.warehouseOf).map(([m, w]) => [w, m]));
@@ -138,6 +150,7 @@ export function runMrp(input: MrpInput): MrpResult {
     if (s.usable === false) continue;
     const k = pairKey(s.itemCode, mfr);
     stockBy.set(k, (stockBy.get(k) ?? dec(0)).plus(s.qty));
+    rawSnapshotStockBy.set(k, (rawSnapshotStockBy.get(k) ?? dec(0)).plus(s.qty));
   }
   // 그 창고의 기준일 이전 거래는 이미 재고 자료에 들어 있으므로 다시 계산하지 않음
   const movements = [
@@ -179,8 +192,29 @@ export function runMrp(input: MrpInput): MrpResult {
   const lines: MrpLine[] = [];
   for (const [k, p] of sortedPairs) {
     const prm = input.params?.(p.m, p.w) ?? { leadTimeDays: 14, minOrderQty: null, orderMultiple: dec(1) };
-    const pos = input.openPurchases
-      .filter((x) => x.materialItemCode === p.m && x.manufacturerId === p.w)
+    const targetWh = input.warehouseOf[p.w];
+    const targetAsOf = targetWh ? asOf(targetWh) : undefined;
+    const rawSnapshotQty = rawSnapshotStockBy.get(k) ?? dec(0);
+
+    // Q06 (GAP-01·02): 실재고(>0) 기준일 이전에 납기가 도래했으나 실입고 귀속도 미입고 확인도 없는 발주는
+    // 이미 실재고에 포함되어 있을 수 있으므로 예정 입고로 이중 합산하지 않고 귀속 보류 대상으로 분리한다.
+    const allPairPos = input.openPurchases.filter((x) => x.materialItemCode === p.m && x.manufacturerId === p.w);
+    let unattributedOpenPo = dec(0);
+    const pos = allPairPos
+      .filter((x) => {
+        const isPreCutoffUnattributed = Boolean(
+          targetAsOf &&
+            x.rawDeliveryDate &&
+            x.rawDeliveryDate <= targetAsOf &&
+            rawSnapshotQty.gt(0) &&
+            !(x.unreceivedAsOfDate && x.unreceivedAsOfDate >= targetAsOf)
+        );
+        if (isPreCutoffUnattributed) {
+          unattributedOpenPo = unattributedOpenPo.plus(x.openQty);
+          return false;
+        }
+        return true;
+      })
       .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || decStr(a.openQty).localeCompare(decStr(b.openQty)));
     const incomingTransfers = openTransfers
       .filter((t) => t.materialItemCode === p.m && t.manufacturerId === p.w && !transferReflectedAt(t, t.toWarehouseCode))
@@ -254,6 +288,12 @@ export function runMrp(input: MrpInput): MrpResult {
       suggestedQty: suggested,
       excessQty,
       excessPlanned: excessQty.gt(0),
+      ...(unattributedOpenPo.gt(0)
+        ? {
+            unattributedOpenPurchase: unattributedOpenPo,
+            attributionPending: true,
+          }
+        : {}),
       needDate,
       orderByDate,
       urgent: orderByDate !== null && orderByDate < input.today && (suggested.gt(0) || totalTransfer.gt(0)),

@@ -21,3 +21,12 @@ export {
   type TraceDirection,
   type TraceEdge,
 } from "./trace-graph";
+export {
+  calculateOrderLineForecast,
+  summarizeMaterialPoSettlement,
+  type MaterialAllocationTraceInput,
+  type MaterialPoSettlementSummary,
+  type MaterialSettlementState,
+  type OrderLineForecastInput,
+  type OrderLineForecastResult,
+} from "./order-line-trace";

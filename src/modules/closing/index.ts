@@ -11,8 +11,11 @@ export {
 } from "./internal-parser";
 export { hasExplicitFreeEvidence, reconcileThreeWay } from "./reconcile";
 export {
+  clearEcountPurchaseLines,
   ClosingConfirmBlockedError,
+  ClosingNotReconciledError,
   ClosingPeriodLockedError,
+  ClosingPeriodNotFoundError,
   comparePeriodWithAllocations,
   comparePeriodWithProcurement,
   confirmClosingPeriod,
@@ -26,8 +29,10 @@ export {
   listClosingPeriods,
   recordExclusionLogs,
   runPeriodReconciliation,
+  updateClosingPeriodMode,
 } from "./service";
 export type {
+  BillingRequestReconcileInput,
   DraftListLine,
   ExclusionLogInput,
   ReconcileExceptionDraft,

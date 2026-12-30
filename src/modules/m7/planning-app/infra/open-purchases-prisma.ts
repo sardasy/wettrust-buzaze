@@ -79,14 +79,26 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
   }
 
   async listOpen() {
-    const result: { materialItemCode: string; manufacturerId: string; openQty: Decimal; expectedDate: string }[] = [];
+    const result: {
+      materialItemCode: string;
+      manufacturerId: string;
+      openQty: Decimal;
+      expectedDate: string;
+      rawDeliveryDate: string | null;
+      unreceivedAsOfDate: string | null;
+    }[] = [];
     const lines = await this.consignedLines({ order: { status: { not: "CANCELLED" } } });
     // MRP 권고를 전환한 발주는 실제 납기가 필요일보다 늦어도 그 소요를 위해 이미 낸 것이다.
     // 실제 납기로만 보면 같은 수량을 또 권고하므로, 권고 당시 필요일에 맞춘 공급으로 본다.
     const adoptions = await this.db.suggestionAdoption.findMany({ where: { purchaseOrderLineId: { in: lines.map((l) => l.line.id) } } });
-    const runLines = await this.db.mrpRunLine.findMany({ where: { id: { in: adoptions.map((a) => a.mrpRunLineId) } }, select: { id: true, needDate: true } });
+    const runLines = await this.db.mrpRunLine.findMany({
+      where: { id: { in: adoptions.map((a) => a.mrpRunLineId) } },
+      select: { id: true, needDate: true, run: { select: { runAt: true } } },
+    });
     const needByRunLine = new Map(runLines.map((r) => [r.id, r.needDate?.toISOString().slice(0, 10)]));
+    const runAtByRunLine = new Map(runLines.map((r) => [r.id, r.run.runAt]));
     const needByPoLine = new Map(adoptions.map((a) => [a.purchaseOrderLineId, needByRunLine.get(a.mrpRunLineId)]));
+    const runAtByPoLine = new Map(adoptions.map((a) => [a.purchaseOrderLineId, runAtByRunLine.get(a.mrpRunLineId)]));
     const adoptedAt = new Map(adoptions.map((a) => [a.purchaseOrderLineId, a.adoptedAt]));
     const pulledIn = adoptions.length > 0 ? await this.pulledInNeeds() : [];
     for (const { line, materialItemCode, manufacturerId } of lines) {
@@ -95,9 +107,10 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
 
       const requested = line.order.requestedDeliveryDate || line.order.orderDate;
       const adopted = adoptedAt.get(line.id);
-      // 발주를 낼 때 이미 확정돼 있던 소요의 납기를 그 뒤에 앞당겼다면, 앞당긴 필요일에 맞춘 발주로 본다(ADR-007).
+      const runAt = runAtByPoLine.get(line.id);
+      // 발주를 낼 때(채택된 MRP 실행 시점) 이미 확정돼 있던 소요의 납기를 발주 전환 뒤에 앞당겼다면, 앞당긴 필요일에 맞춘 발주로 본다(ADR-007).
       const [earliest] = [requested, needByPoLine.get(line.id), ...pulledIn
-        .filter((p) => adopted && p.materialItemCode === materialItemCode && p.manufacturerId === manufacturerId && p.fixedAt <= adopted && p.movedAt > adopted)
+        .filter((p) => adopted && runAt && p.materialItemCode === materialItemCode && p.manufacturerId === manufacturerId && p.fixedAt <= runAt && p.movedAt >= adopted)
         .map((p) => p.needDate)].filter((d): d is string => Boolean(d)).sort();
 
       result.push({
@@ -105,6 +118,8 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
         manufacturerId,
         openQty: openQty.mul(line.stockUnitsPerOrderUnit?.toString() ?? 1),
         expectedDate: earliest,
+        rawDeliveryDate: line.order.requestedDeliveryDate || null,
+        unreceivedAsOfDate: line.unreceivedAsOfDate || null,
       });
     }
 
@@ -150,12 +165,17 @@ export class PrismaOpenPurchasePort implements OpenPurchasePort {
     });
   }
 
-  /** 입고 확인 수량. 취소된 발주라도 실제로 받은 수량은 창고에 있으므로 포함합니다. */
+  /** 입고 확인 수량. 취소된 발주라도 실제로 받은 수량은 창고에 있으므로 포함합니다. 실제 도착일(arrivedDate)이 있으면 그 날짜로 재고 포함 여부를 판단합니다(DEC-01 결정 전 처리 · Q06). */
   async listReceipts() {
     const lines = await this.consignedLines({ receipts: { some: { status: "CONFIRMED" } } });
     return lines.flatMap(({ line, materialItemCode, manufacturerId }) => line.receipts.map((r) => {
       const qty = dec(String(r.quantity)).mul(line.stockUnitsPerOrderUnit?.toString() ?? 1);
-      return { materialItemCode, manufacturerId, qty: r.type === "RETURN" ? qty.neg() : qty, receivedOn: r.receiptDate };
+      return {
+        materialItemCode,
+        manufacturerId,
+        qty: r.type === "RETURN" ? qty.neg() : qty,
+        receivedOn: r.arrivedDate || r.receiptDate,
+      };
     }));
   }
 }

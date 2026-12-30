@@ -85,7 +85,7 @@ export function toM7Response(e: unknown): Response {
     const err = e as Error & { code: string; details?: unknown };
     return Response.json(
       { code: err.code, message: err.message, details: err.details ?? null },
-      { status: err.code === "NOT_FOUND" ? 404 : ["STALE_MRP", "ALREADY_ADOPTED", "EXPORT_PENDING", "STALE_BOM_PREVIEW"].includes(err.code) ? 409 : 400 }
+      { status: err.code === "NOT_FOUND" ? 404 : ["STALE_MRP", "ALREADY_ADOPTED", "EXPORT_PENDING", "STALE_BOM_PREVIEW", "ATTRIBUTION_REQUIRED"].includes(err.code) ? 409 : 400 }
     );
   }
   console.error("[m7-api-error]", e);

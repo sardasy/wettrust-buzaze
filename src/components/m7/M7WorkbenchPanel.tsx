@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { NoMaterialStockConfirm } from "./NoMaterialStockConfirm";
 import { MrpResultPanel } from "./MrpResultPanel";
 import { SejongStockRemapPanel } from "./SejongStockRemapPanel";
+import { ProductionLineTraceModal } from "./ProductionLineTraceModal";
 import {
   AlertTriangle,
   Boxes,
@@ -388,6 +389,7 @@ interface Props {
 export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTabs }: Props) {
   const [data, setData] = useState<M7Overview | null>(null);
   const [loading, setLoading] = useState(false);
+  const [traceLineId, setTraceLineId] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<SubTab>(defaultSubTab);
   const [actorId, setActorId] = useState<string | null>(null);
   const [bomApplication, setBomApplication] = useState<BomApplicationPreview | null>(null);
@@ -2628,6 +2630,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() => setTraceLineId(l.id)}
+                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  이력 추적
+                                </button>
+                                <button
+                                  type="button"
                                   disabled={loading}
                                   onClick={() => handleDeleteDraftLine(l.id, `${po.orderNo}-${l.lineNo}`)}
                                   className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
@@ -2664,6 +2673,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                                     className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                   >
                                     완료 등록
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTraceLineId(l.id)}
+                                    className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                  >
+                                    이력 추적
                                   </button>
                                 </div>
                                 {(() => {
@@ -2702,6 +2718,13 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
                             ) : (
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-[11px] text-slate-400">완료됨</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setTraceLineId(l.id)}
+                                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  이력 추적
+                                </button>
                                 {(() => {
                                   const correctable = getCorrectableCompletions(l.completions);
                                   if (correctable.length === 0) return null;
@@ -3093,6 +3116,12 @@ export function M7WorkbenchPanel({ onNotify, defaultSubTab = "bom", visibleSubTa
             </div>
           )}
         </div>
+      )}
+      {traceLineId && (
+        <ProductionLineTraceModal
+          lineId={traceLineId}
+          onClose={() => setTraceLineId(null)}
+        />
       )}
     </div>
   );

@@ -486,13 +486,16 @@ export async function acceptQueueItem(input: {
   overrides?: AcceptQueueOverrides;
   actor: string;
 }) {
-  return prisma.$transaction(async (tx) => {
-    const q = await tx.orderIntakeQueueItem.findUnique({
-      where: { id: input.queueItemId },
-      include: {
-        document: { select: { id: true, fileName: true, sha256: true } },
-      },
-    });
+  return prisma.$transaction(
+    async (tx) => {
+      // Q01: Serialize concurrent accept requests targeting the same queue item before reading its state.
+      await tx.$queryRaw`SELECT id FROM "OrderIntakeQueueItem" WHERE id = ${input.queueItemId} FOR UPDATE`;
+      const q = await tx.orderIntakeQueueItem.findUnique({
+        where: { id: input.queueItemId },
+        include: {
+          document: { select: { id: true, fileName: true, sha256: true } },
+        },
+      });
     if (!q) {
       throw new OrderIntakeError("NOT_FOUND", "대기 큐 항목을 찾을 수 없습니다.", 404);
     }
@@ -650,6 +653,9 @@ export async function acceptQueueItem(input: {
       return { reused: true, queueItem: updatedQ, order: existing };
     }
 
+    // Q01: Another queue row may concurrently insert the same (customerKey, normalizedOrderNo) or fileSha256.
+    // Use a SAVEPOINT so a P2002 unique-key conflict does not leave PostgreSQL in 25P02 aborted state.
+    await tx.$executeRaw`SAVEPOINT before_order_insert`;
     try {
       const created = await tx.customerOrder.create({
         data: {
@@ -767,8 +773,9 @@ export async function acceptQueueItem(input: {
 
       return { reused: false, queueItem: updatedQ, order: created };
     } catch (e) {
-      // AC-03 concurrency: another concurrent request created the order first -> link as DUPLICATE_LINKED & return 200
+      // AC-03 / Q01 concurrency: another concurrent request created the order first -> recover from savepoint, link & return 200
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT before_order_insert`;
         const winner =
           (await tx.customerOrder.findUnique({
             where: { customerKey_normalizedOrderNo: { customerKey, normalizedOrderNo } },
@@ -779,6 +786,26 @@ export async function acceptQueueItem(input: {
             include: { lines: { orderBy: { lineNo: "asc" } } },
           }));
         if (winner) {
+          if (snap) {
+            const { snapshot: baseline } = await loadBaselineSnapshot(tx, winner);
+            const cmp = compareParsedSnapshots(snap, baseline, buildSnapshotFromOrder(winner));
+            if (cmp.relation === "CHANGED") {
+              const changedQ = await tx.orderIntakeQueueItem.update({
+                where: { id: q.id },
+                data: {
+                  status: "NEEDS_CHANGE_CONFIRM",
+                  linkedCustomerOrderId: winner.id,
+                  diffSummary: {
+                    kind: "ORDER_CHANGED",
+                    existingOrderStatus: winner.status,
+                    originalDiffs: cmp.originalDiffs,
+                    confirmedDiffs: cmp.confirmedDiffs,
+                  } as unknown as Prisma.InputJsonValue,
+                },
+              });
+              return { reused: true, changeDetected: true, queueItem: changedQ, order: winner };
+            }
+          }
           const updatedQ = await tx.orderIntakeQueueItem.update({
             where: { id: q.id },
             data: {
@@ -794,7 +821,9 @@ export async function acceptQueueItem(input: {
       }
       throw e;
     }
-  });
+  },
+  { maxWait: 10000, timeout: 15000 }
+  );
 }
 
 export async function resolveQueueItem(input: {

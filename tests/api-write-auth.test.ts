@@ -32,7 +32,11 @@ const WRITE_ROUTES: [string, () => Promise<{ POST: unknown }>][] = [
   ["POST /api/closing/periods/[id]/upload-ecount", () => import("@/app/api/closing/periods/[id]/upload-ecount/route")],
   ["POST /api/closing/periods/[id]/upload-hometax", () => import("@/app/api/closing/periods/[id]/upload-hometax/route")],
   ["POST /api/closing/periods/[id]/reconcile", () => import("@/app/api/closing/periods/[id]/reconcile/route")],
+  ["POST /api/closing/periods/[id]/confirm", () => import("@/app/api/closing/periods/[id]/confirm/route")],
   ["POST /api/closing/periods/[id]/erp-draft", () => import("@/app/api/closing/periods/[id]/erp-draft/route")],
+  ["POST /api/evidence", () => import("@/app/api/evidence/route")],
+  ["POST /api/billing-requests", () => import("@/app/api/billing-requests/route")],
+  ["POST /api/billing-requests/[id]/verify-invoice", () => import("@/app/api/billing-requests/[id]/verify-invoice/route")],
 ];
 
 function request(headers: Record<string, string> = {}) {

@@ -183,7 +183,7 @@ describe("Closing Automatic 2-Way / 3-Way Reconciliation Mode", () => {
     ).toBe(true);
   });
 
-  it("ECOUNT 구매현황이 1행 이상 존재하면 자동으로 THREE_WAY 모드로 동작하며 ECOUNT 누락 업체를 ERROR 차단한다", () => {
+  it("명시적 THREE_WAY 회차(mode: THREE_WAY)에서만 ECOUNT 구매현황 누락 업체를 ERROR로 차단하며, TWO_WAY 회차는 ECOUNT 행과 무관하게 2자 결과를 유지한다", () => {
     const vendors = buildMockVendors();
     const { internalLines, hometaxInvoices } = buildBaselineInputs();
 
@@ -192,11 +192,25 @@ describe("Closing Automatic 2-Way / 3-Way Reconciliation Mode", () => {
       (l) => !l.vendorNameRaw.includes("좋은상자")
     );
 
+    const twoWayFixed = reconcileThreeWay({
+      vendors,
+      internalLines,
+      ecountLines: partialEcountLines,
+      hometaxInvoices,
+      mode: "TWO_WAY",
+      targetYearMonth: "2026-11",
+      companyProfile: SEED_COMPANY_PROFILE,
+    });
+    expect(twoWayFixed.mode).toBe("TWO_WAY");
+    expect(twoWayFixed.matchedCount).toBe(10);
+    expect(twoWayFixed.exceptionVendorCount).toBe(0);
+
     const summary = reconcileThreeWay({
       vendors,
       internalLines,
       ecountLines: partialEcountLines,
       hometaxInvoices,
+      mode: "THREE_WAY",
       targetYearMonth: "2026-11",
       companyProfile: SEED_COMPANY_PROFILE,
     });

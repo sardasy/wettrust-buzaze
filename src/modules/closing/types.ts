@@ -32,6 +32,28 @@ export interface EvidenceApprovalInput {
   approvalNo: string;
 }
 
+export interface BillingRequestReconcileInput {
+  vendorId: string | null;
+  vendorNameRaw: string;
+  businessRegNoRaw: string | null;
+  status:
+    | "UNREQUESTED"
+    | "IN_REVIEW"
+    | "READY"
+    | "REQUESTED"
+    | "CHANGED_AFTER_REQUEST"
+    | "INVOICE_VERIFIED";
+  supplyAmount: bigint;
+  vatAmount: bigint;
+  totalAmount: bigint;
+  verifiedInvoices: Array<{
+    approvalNo: string;
+    issueDate: string;
+    supplyAmount: bigint;
+    vatAmount: bigint;
+  }>;
+}
+
 export interface ReconcileExceptionDraft {
   vendorKey: string;
   vendorName: string;

@@ -179,11 +179,18 @@ export function getNavMeta(active: NavKey): { group: string; label: string; plan
   return { group: "Wettrust 업무관리 시스템", label: "경영현황" };
 }
 
+export interface ShellAuthState {
+  checked: boolean;
+  authenticated: boolean;
+  userId: string | null;
+}
+
 interface Props {
   activeNav: NavKey;
   onSelectNav: (key: NavKey) => void;
   counts: NavCounts;
   headerRight?: React.ReactNode;
+  onAuthChange?: (auth: ShellAuthState) => void;
   children: React.ReactNode;
 }
 
@@ -192,6 +199,7 @@ export function WettrustAppShell({
   onSelectNav,
   counts,
   headerRight,
+  onAuthChange,
   children,
 }: Props) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -216,8 +224,16 @@ export function WettrustAppShell({
   const meta = getNavMeta(activeNav);
 
   useEffect(() => {
+    onAuthChange?.({
+      checked: authState.checked,
+      authenticated: authState.authenticated,
+      userId: authState.authenticated ? authState.userId : null,
+    });
+  }, [authState.checked, authState.authenticated, authState.userId, onAuthChange]);
+
+  useEffect(() => {
     let active = true;
-    fetch("/api/m7/auth/session")
+    fetch("/api/m7/auth/session", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then(async (s) => {
         if (!active || !s) return;
@@ -443,7 +459,17 @@ export function WettrustAppShell({
     </div>
   );
 
-  if (authState.checked && !authState.authenticated && !authState.demoLoginEnabled) {
+  if (!authState.checked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-700">
+        <div className="rounded-xl border border-slate-200 bg-white px-5 py-3.5 text-xs font-medium shadow-xs">
+          인증 세션을 확인하는 중입니다...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authState.authenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
         <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
