@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { filterCustomerOrders } from "../views/order-filters";
 import { OrderDeliveryEditor } from "./OrderDeliveryEditor";
+import { MonthlyOrdersPanel } from "./MonthlyOrdersPanel";
 import { OrderIntakeQueueSection } from "./OrderIntakeQueueSection";
 import { kstDate } from "@/modules/m7/shared/time";
 
@@ -137,6 +138,7 @@ export function CustomerOrderIntakePanel({
   const [orders, setOrders] = useState<CustomerOrderView[]>([]);
   const [manufacturers, setManufacturers] = useState<{ id: string; code: string; name: string }[]>([]);
   const [finishedItems, setFinishedItems] = useState<{ id: string; ecountCode: string | null; name: string; spec: string | null }[]>([]);
+  const [showMonthly, setShowMonthly] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"ALL" | "RECEIVED" | "CONVERTED" | "CANCELLED">("ALL");
   const [orderNumberQuery, setOrderNumberQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -380,6 +382,16 @@ export function CustomerOrderIntakePanel({
 
   return (
     <div className="space-y-4">
+      <div className="flex gap-2" aria-label="주문현황 보기">
+        {[false, true].map((monthly) => (
+          <button key={String(monthly)} type="button" aria-pressed={showMonthly === monthly}
+            onClick={() => setShowMonthly(monthly)}
+            className={`rounded border px-3 py-1.5 text-sm ${showMonthly === monthly ? "border-indigo-700 bg-indigo-50 text-indigo-800" : "border-slate-300"}`}>
+            {monthly ? "월별 수주" : "접수·전환"}
+          </button>
+        ))}
+      </div>
+      {showMonthly ? <MonthlyOrdersPanel /> : <div className="space-y-4">
       <OrderIntakeQueueSection onOrderAccepted={() => void loadOrders()} />
       {/* Step 1: Upload Customer PO PDF */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
@@ -1031,6 +1043,7 @@ export function CustomerOrderIntakePanel({
           </option>
         ))}
       </datalist>
+      </div>}
     </div>
   );
 }

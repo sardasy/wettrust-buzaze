@@ -2175,3 +2175,65 @@ model MailCollectorRun {
 
   @@index([mailboxId, startedAt])
 }
+
+// 수주 집계 메타데이터. 실제 주문 및 출하 원본과 별도로 유지한다.
+model MonthlyOrderRow {
+  id              String   @id
+  orderLineId     String?  @unique
+  sourceKey       String?  @unique
+  source          Json?
+  plannedDate     String?
+  designatedMonth String?
+  region          String?
+  manufacturer    String?
+  exclusion       String?
+  carriedTo       String?
+  duplicateOf     String?
+}
+
+model MonthlyOrderSource {
+  month       String   @id
+  fileName    String
+  fileHash    String
+  expectedQty Int
+  importedBy  String
+  importedAt  DateTime @default(now())
+}
+
+model MonthlyOrderEvent {
+  id        String   @id @default(cuid())
+  rowId     String?
+  month     String?
+  action    String
+  reason    String
+  actor     String
+  createdAt DateTime @default(now())
+  payload   Json
+
+  @@index([month, createdAt])
+  @@index([rowId, createdAt])
+}
+
+model MonthlyOrderClose {
+  id        String    @id @default(cuid())
+  month     String
+  version   Int
+  rows      Json
+  summary   Json
+  closedBy  String
+  closedAt  DateTime  @default(now())
+  reopenedBy String?
+  reopenedAt DateTime?
+  reopenReason String?
+
+  @@unique([month, version])
+}
+
+model MonthlyOrderShipment {
+  shipmentLineId String   @id
+  rowId          String
+  confirmedBy    String
+  confirmedAt    DateTime @default(now())
+
+  @@index([rowId])
+}

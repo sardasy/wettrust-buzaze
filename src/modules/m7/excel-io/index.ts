@@ -1,5 +1,6 @@
 // excel-io: 엑셀 ↔ 행 객체. DB와 다른 모듈을 모릅니다(FF-06).
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 
 export type Cell = string | number | boolean | Date | null;
 
@@ -31,9 +32,20 @@ function normalizeCell(v: ExcelJS.CellValue): Cell {
 }
 
 /** 엑셀 파일을 시트별 행 배열로 읽습니다. headerRow는 머리글 행 번호(기본 1). */
-export async function readWorkbook(buf: Uint8Array, opts: { headerRow?: Record<string, number> } = {}): Promise<SheetMap> {
+export async function readWorkbook(buf: Uint8Array, opts: { headerRow?: Record<string, number>; cellsOnly?: boolean } = {}): Promise<SheetMap> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  // Chart-only drawings can have relationships that ExcelJS cannot reconcile. Ledger imports only need cells.
+  if (opts.cellsOnly) {
+    const zip = await JSZip.loadAsync(buf);
+    for (const entry of Object.keys(zip.files)) {
+      if (entry.startsWith("xl/drawings/") || entry.startsWith("xl/charts/") ||
+        /^xl\/worksheets\/_rels\//.test(entry)) zip.remove(entry);
+    }
+    buf = await zip.generateAsync({ type: "uint8array" });
+  }
+  await wb.xlsx.load(buf as unknown as ArrayBuffer, opts.cellsOnly ? {
+    ignoreNodes: ["drawing", "legacyDrawing", "picture", "hyperlinks", "tableParts"],
+  } : undefined);
   const out: SheetMap = {};
   wb.eachSheet((ws) => {
     const headerRow = opts.headerRow?.[ws.name] ?? 1;
