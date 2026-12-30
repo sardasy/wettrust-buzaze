@@ -1044,8 +1044,8 @@ export function ClosingWorkbench() {
       </div>
 
       {/* Action Bar & KPIs */}
-      <section className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs xl:flex-row xl:items-center xl:justify-between">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <section className="mb-6 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs 2xl:flex-row 2xl:items-center 2xl:justify-between">
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
           <div className="whitespace-nowrap">
             <p className="text-xs text-slate-500">대상 업체</p>
             <p className="text-lg font-bold text-slate-900">{results.length}곳</p>
